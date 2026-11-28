@@ -92,6 +92,11 @@ describe("protect-secrets hook", () => {
     "cat C:/Users/dev/.config/solana/*",
     "cat deploy/*",
     "cat .env.{loc,prod}*",
+    // third security review: names outside the sample list are still caught by pattern rules
+    "cat .env.staging*",
+    "cat my-keypair-?.json",
+    "cat ops/credentials-*.json",
+    "cat id_rsa*",
   ])("denies the glob %s", (command) => {
     expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
   });
@@ -219,6 +224,33 @@ describe("guard-commands hook", () => {
     "B=main; git push origin $B",
   ])("asks before %s", (command) => {
     expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
+  });
+
+  // third security review: inline -c aliases, alias chains, shell aliases, shell expansion
+  it.each([
+    "git -c alias.p=push p origin main",
+    "git -c alias.x=\"!git push origin main\" x",
+    "git push origin ma{in,}",
+    "git push origin ma?n",
+    "git push origin ~/x:main",
+  ])("asks before %s", (command) => {
+    expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
+  });
+
+  it("follows an alias chain and asks for a shell alias", () => {
+    const repo = mkdtempSync(path.join(os.tmpdir(), "hook-alias-chain-"));
+    try {
+      spawnSync("git", ["init", "-q"], { cwd: repo });
+      spawnSync("git", ["config", "alias.p1", "p2"], { cwd: repo });
+      spawnSync("git", ["config", "alias.p2", "push origin main"], { cwd: repo });
+      spawnSync("git", ["config", "alias.sh", "!echo hi"], { cwd: repo });
+      spawnSync("git", ["config", "alias.st", "status -s"], { cwd: repo });
+      expect(decisionOf(guardCommands({ ...shell("git p1"), cwd: repo }))).toBe("ask");
+      expect(decisionOf(guardCommands({ ...shell("git sh"), cwd: repo }))).toBe("ask");
+      expect(decisionOf(guardCommands({ ...shell("git st"), cwd: repo }))).toBe("allow");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("asks before a git alias that pushes", () => {

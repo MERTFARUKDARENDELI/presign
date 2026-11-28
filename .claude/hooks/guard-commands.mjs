@@ -123,8 +123,9 @@ function chainDecision(cmd, cwd) {
 /**
  * Splits one shell command into words the way POSIX sh does for quoting: '…' is literal, "…"
  * keeps \ escapes for " \ $ `, a backslash outside quotes escapes the next character, and
- * adjacent pieces join (ma"in" → main). A word that contains $ or ` outside single quotes is
- * marked dynamic: its value is only known at run time.
+ * adjacent pieces join (ma"in" → main). A word is marked dynamic when the shell would still
+ * change it: $ or ` outside single quotes, or an unquoted glob/brace character (* ? [ {) or a
+ * leading ~ — `ma{in,}` expands to main.
  */
 function shellWords(s) {
   const words = [];
@@ -158,7 +159,7 @@ function shellWords(s) {
       dynamic = false;
       inWord = false;
     } else {
-      if (c === "$" || c === "`") dynamic = true;
+      if (c === "$" || c === "`" || c === "*" || c === "?" || c === "[" || c === "{" || (c === "~" && !inWord)) dynamic = true;
       cur += c;
       inWord = true;
     }
@@ -167,13 +168,33 @@ function shellWords(s) {
   return words;
 }
 
-/** Git alias body, e.g. `push origin main` for `git p` after `git config alias.p "push origin main"`. */
-function gitAlias(name, cwd) {
+/** Git alias body from `-c alias.<name>=…` in the command, else from git config. */
+function gitAlias(name, cwd, inline) {
+  if (inline.has(name)) return inline.get(name);
   try {
     return execFileSync("git", ["config", "--get", `alias.${name}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }).trim() || null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Follows a git alias chain (alias → alias → …, at most 5 deep). Returns { push: args } when it
+ * ends in push, { shell: true } for a `!` shell alias (it can run anything), or null.
+ */
+function resolveAlias(name, cwd, inline) {
+  let body = gitAlias(name, cwd, inline);
+  for (let depth = 0; body && depth < 5; depth++) {
+    if (body.startsWith("!")) return { shell: true };
+    const words = shellWords(body);
+    if (words[0]?.value === "push") return { push: words.slice(1) };
+    const next = words[0]?.value;
+    if (!next || !/^[\w.-]+$/.test(next)) return null;
+    const nextBody = gitAlias(next, cwd, inline);
+    if (!nextBody) return null;
+    body = [nextBody, ...words.slice(1).map((w) => w.value)].join(" ");
+  }
+  return body ? { unresolved: true } : null;
 }
 
 /**
@@ -187,18 +208,23 @@ function parseGitPush(cmd, cwd) {
     if (g === -1) continue;
     let i = g + 1;
     let dir = null;
+    const inline = new Map(); // -c alias.<name>=<body>
     while (i < words.length && words[i].value.startsWith("-")) {
-      if (words[i].value === "-C") dir = words[++i]?.value ?? null;
-      else if (words[i].value === "-c") i++;
+      const w = words[i].value;
+      if (w === "-C") dir = words[++i]?.value ?? null;
+      else if (w === "-c") {
+        const kv = words[++i]?.value ?? "";
+        const m = kv.match(/^alias\.([^=]+)=(.*)$/s);
+        if (m) inline.set(m[1], m[2]);
+      } else if (/^--config-env=alias\./.test(w)) inline.set(w.slice("--config-env=alias.".length).split("=")[0], "!");
       i++;
     }
     const sub = words[i];
     if (!sub) continue;
     if (sub.value === "push") return { dir, args: words.slice(i + 1), viaAlias: false };
-    const alias = /^[\w.-]+$/.test(sub.value) ? gitAlias(sub.value, dir ? resolve(cwd, dir) : cwd) : null;
-    if (alias && /(^|[\s!;&|])push\b/.test(alias)) {
-      return { dir, args: [...shellWords(alias.replace(/^!?\s*(git\s+)?push\b/, "")), ...words.slice(i + 1)], viaAlias: true, alias: sub.value };
-    }
+    if (!/^[\w.-]+$/.test(sub.value)) continue;
+    const r = resolveAlias(sub.value, dir ? resolve(cwd, dir) : cwd, inline);
+    if (r?.push || r?.shell || r?.unresolved) return { dir, args: [...(r.push ?? []), ...words.slice(i + 1)], viaAlias: true, alias: sub.value, shellAlias: Boolean(r.shell) };
   }
   return null;
 }
@@ -215,7 +241,9 @@ function deployDecision(cmd, cwd) {
   const push = parseGitPush(cmd, cwd);
   if (push) {
     const reachesMain = "This push reaches main, which usually deploys production (for Presign, both Vercel production projects at once; presign-app = mainnet). Run CI first and confirm.";
-    if (push.viaAlias) return { decision: "ask", reason: `git ${push.alias} is an alias for push; its target cannot be checked reliably. Confirm where it pushes.` };
+    if (push.viaAlias) {
+      return { decision: "ask", reason: push.shellAlias ? `git ${push.alias} is a shell (!) alias, which can run anything, including a push. Confirm what it does.` : `git ${push.alias} is an alias that pushes; its target cannot be checked reliably. Confirm where it pushes.` };
+    }
     if (push.args.some((w) => w.dynamic)) return { decision: "ask", reason: "The push arguments contain $ or backticks, so the branch it pushes is only known when it runs. Confirm it does not reach main." };
     const argv = push.args.map((w) => w.value);
     const flags = argv.filter((a) => a.startsWith("-"));

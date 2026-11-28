@@ -115,6 +115,13 @@ function globReason(rawGlob, { dot }) {
       if (literal) return `${rawGlob} names ${literal}`;
       continue;
     }
+    // Pattern rules first, so names not in SECRET_NAMES (`.env.staging*`, `my-keypair-?.json`) are caught.
+    const prefix = base.split(GLOB)[0];
+    if (prefix.startsWith(".env") && !/^\.env\.(example|sample|template|defaults)$/i.test(prefix)) return `${rawGlob} can match an .env file`;
+    if (prefix.startsWith(".") && ".env".startsWith(prefix)) return `${rawGlob} can match an .env file`;
+    if (/keypair|credentials|id_(rsa|ed25519|ecdsa|dsa)/i.test(base)) return `${rawGlob} can match a key file`;
+    if (/\.(pem|p12|pfx|key)$/i.test(base)) return `${rawGlob} can match a key file`;
+    // Then the matcher, for globs whose literal parts do not name the secret (`.e[n]v.local`, `*.p?m`).
     const re = globToRegExp(base, { dot });
     const hits = SECRET_NAMES.filter((n) => re.test(n));
     if (hits.length === 0) continue;
