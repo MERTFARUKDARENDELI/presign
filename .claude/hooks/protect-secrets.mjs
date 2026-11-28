@@ -55,18 +55,31 @@ const SECRET_NAMES = [".env", ".env.local", ".env.production", ".env.development
 const SECRET_PATHS = ["guard/target/deploy/presign_guard-keypair.json", "target/deploy/presign_guard-keypair.json", ".config/solana/id.json", "home/dev/.config/solana/id.json"];
 const KEY_EXT = /^(pem|p12|pfx|key)$/i;
 
-/** Expands {a,b} alternatives (bounded), so each variant can be matched on its own. */
-function expandBraces(glob, limit = 64) {
-  const m = glob.match(/\{([^{}]*)\}/);
-  if (!m) return [glob];
-  const out = [];
-  for (const alt of m[1].split(",")) {
-    for (const g of expandBraces(glob.slice(0, m.index) + alt + glob.slice(m.index + m[0].length), limit)) {
-      if (out.length >= limit) return out;
-      out.push(g);
+const BRACE_LIMIT = 256;
+
+/**
+ * Expands {a,b} alternatives so each variant can be matched on its own. Returns null when the
+ * expansion would exceed BRACE_LIMIT: callers deny rather than check only part of it.
+ */
+function expandBraces(glob) {
+  let out = [glob];
+  for (let guard = 0; guard < 32; guard++) {
+    const next = [];
+    let expanded = false;
+    for (const g of out) {
+      const m = g.match(/\{([^{}]*)\}/);
+      if (!m) {
+        next.push(g);
+        continue;
+      }
+      expanded = true;
+      for (const alt of m[1].split(",")) next.push(g.slice(0, m.index) + alt + g.slice(m.index + m[0].length));
+      if (next.length > BRACE_LIMIT) return null;
     }
+    out = next;
+    if (!expanded) return out;
   }
-  return out;
+  return null;
 }
 
 /**
@@ -98,7 +111,9 @@ function globToRegExp(glob, { dot }) {
 
 /** Why a glob could reach a secret file, or null. */
 function globReason(rawGlob, { dot }) {
-  for (const glob of expandBraces(rawGlob.replace(/\\/g, "/").replace(/^(\.\/|~\/)/, ""))) {
+  const variants = expandBraces(rawGlob.replace(/\\/g, "/").replace(/^(\.\/|~\/)/, ""));
+  if (variants === null) return `${rawGlob} has too many brace alternatives to check`;
+  for (const glob of variants) {
     const segments = glob.split("/");
     const base = segments[segments.length - 1];
     // Whole-path check: a glob inside a keypair directory, or a recursive one that reaches it.
@@ -117,7 +132,8 @@ function globReason(rawGlob, { dot }) {
     }
     // Pattern rules first, so names not in SECRET_NAMES (`.env.staging*`, `my-keypair-?.json`) are caught.
     const prefix = base.split(GLOB)[0];
-    if (prefix.startsWith(".env") && !/^\.env\.(example|sample|template|defaults)$/i.test(prefix)) return `${rawGlob} can match an .env file`;
+    // Any wildcard after `.env` can extend past a template name (`.env.example*` → `.env.example.local`).
+    if (prefix.startsWith(".env")) return `${rawGlob} can match an .env file`;
     if (prefix.startsWith(".") && ".env".startsWith(prefix)) return `${rawGlob} can match an .env file`;
     if (/keypair|credentials|id_(rsa|ed25519|ecdsa|dsa)/i.test(base)) return `${rawGlob} can match a key file`;
     if (/\.(pem|p12|pfx|key)$/i.test(base)) return `${rawGlob} can match a key file`;

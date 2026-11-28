@@ -97,8 +97,14 @@ describe("protect-secrets hook", () => {
     "cat my-keypair-?.json",
     "cat ops/credentials-*.json",
     "cat id_rsa*",
+    "cat .env.example*",
   ])("denies the glob %s", (command) => {
     expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
+  });
+
+  it("denies a brace glob too large to check instead of checking part of it", () => {
+    const many = `cat x{${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}}{${Array.from({ length: 20 }, (_, i) => `b${i}`).join(",")}}.txt`;
+    expect(decisionOf(protectSecrets(shell(many)))).toBe("deny");
   });
 
   it.each(["ls lib/*", "cat *.json", "ls src/**/*.ts", "cat docs/*.md", "rm -f coverage/*.log"])("allows the ordinary glob %s", (command) => {
@@ -237,6 +243,25 @@ describe("guard-commands hook", () => {
     expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
   });
 
+  // fourth security review: alias case, GIT_CONFIG_* environment, external git-<name> programs
+  it.each([
+    "git -c ALIAS.P=push p origin main",
+    "git -c Alias.Ship=\"push origin main\" SHIP",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main",
+    "git pushall",
+    // fifth review: options that take a value, --config-env, non-plain subcommand words
+    "git --git-dir .git push origin main",
+    "git --work-tree . push origin main",
+    "git --config-env alias.p=PUSHCMD p",
+    "git --config-env=alias.p=PUSHCMD p",
+  ])("asks before %s", (command) => {
+    expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
+  });
+
+  it.each(["git status -s", "git log --oneline -5", "git diff --stat", "git lfs ls-files", "git worktree list"])("allows the built-in %s", (command) => {
+    expect(decisionOf(guardCommands(shell(command)))).toBe("allow");
+  });
+
   it("follows an alias chain and asks for a shell alias", () => {
     const repo = mkdtempSync(path.join(os.tmpdir(), "hook-alias-chain-"));
     try {
@@ -245,8 +270,12 @@ describe("guard-commands hook", () => {
       spawnSync("git", ["config", "alias.p2", "push origin main"], { cwd: repo });
       spawnSync("git", ["config", "alias.sh", "!echo hi"], { cwd: repo });
       spawnSync("git", ["config", "alias.st", "status -s"], { cwd: repo });
+      spawnSync("git", ["config", "alias.opt", "-c x.y=z push origin main"], { cwd: repo });
+      spawnSync("git", ["config", "alias.ext", "nonexistent-tool"], { cwd: repo });
       expect(decisionOf(guardCommands({ ...shell("git p1"), cwd: repo }))).toBe("ask");
       expect(decisionOf(guardCommands({ ...shell("git sh"), cwd: repo }))).toBe("ask");
+      expect(decisionOf(guardCommands({ ...shell("git opt"), cwd: repo }))).toBe("ask");
+      expect(decisionOf(guardCommands({ ...shell("git ext"), cwd: repo }))).toBe("ask");
       expect(decisionOf(guardCommands({ ...shell("git st"), cwd: repo }))).toBe("allow");
     } finally {
       rmSync(repo, { recursive: true, force: true });
