@@ -197,13 +197,28 @@ function resolveAlias(name, cwd, inline) {
     if (next === "push") return { push: words.slice(1) };
     // Options inside an alias (`-c x=y push`) or anything that is not a plain command name: fail closed.
     if (!next || !/^[\w.-]+$/.test(next) || words.some((w) => w.dynamic)) return { unresolved: true };
-    if (GIT_BUILTINS.has(next)) return /\bpush\b/.test(body) ? { unresolved: true } : { builtin: next };
+    if (GIT_BUILTINS.has(next)) {
+      if (words.some((w) => w.value === "push") || runsCommands(next, words.slice(1).map((w) => w.value))) return { unresolved: true };
+      return { builtin: next };
+    }
     const nextBody = gitAlias(next, cwd, inline);
     if (!nextBody) return { unresolved: true }; // an external git-<name> program
     body = [nextBody, ...words.slice(1).map((w) => w.value)].join(" ");
   }
   return { unresolved: true };
 }
+
+/** Built-in git commands that run arbitrary commands (and so may push), in the forms that do. */
+function runsCommands(sub, args) {
+  if (sub === "submodule") return args.includes("foreach");
+  if (sub === "rebase") return args.some((a) => a === "-x" || a === "--exec" || a.startsWith("--exec="));
+  if (sub === "bisect") return args.includes("run");
+  if (sub === "difftool" || sub === "mergetool") return args.some((a) => a === "-x" || a.startsWith("--extcmd") || a === "-t" || a.startsWith("--tool"));
+  return sub === "filter-branch" || sub === "for-each-repo";
+}
+
+/** Config keys that change where or what a push sends, or pull in other config. */
+const PUSH_CONFIG_KEY = /^(remote\..+\.(push|pushurl|mirror)|push\..+|branch\..+\.(merge|pushremote|remote)|remote\.pushdefault|include(if)?\..+|core\.hookspath)$/i;
 
 // Global git options that take their value as the next word.
 const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"]);
@@ -227,11 +242,13 @@ function parseGitPush(cmd, cwd) {
         const kv = words[++i]?.value ?? "";
         const m = kv.match(/^alias\.([^=]+)=(.*)$/is);
         if (m) inline.set(m[1].toLowerCase(), m[2]);
+        if (PUSH_CONFIG_KEY.test(kv.split("=")[0])) return { dir, args: [], viaAlias: true, alias: `-c ${kv.split("=")[0]}`, pushConfig: true };
       } else if (w === "--config-env" || /^--config-env=/i.test(w)) {
         // The alias body comes from an environment variable the hook cannot read: treat as a shell alias.
         const spec = w === "--config-env" ? (words[++i]?.value ?? "") : w.slice("--config-env=".length);
         const m = spec.match(/^alias\.([^=]+)=/i);
         if (m) inline.set(m[1].toLowerCase(), "!");
+        if (PUSH_CONFIG_KEY.test(spec.split("=")[0])) return { dir, args: [], viaAlias: true, alias: `--config-env ${spec.split("=")[0]}`, pushConfig: true };
       } else if (GIT_VALUE_OPTIONS.has(w)) i++;
       i++;
     }
@@ -240,6 +257,7 @@ function parseGitPush(cmd, cwd) {
     if (sub.value === "push") return { dir, args: words.slice(i + 1), viaAlias: false };
     // Not a plain command name in the subcommand position: fail closed.
     if (!/^[\w.-]+$/.test(sub.value) || sub.dynamic) return { dir, args: [], viaAlias: true, alias: sub.value, unknown: true };
+    if (runsCommands(sub.value, words.slice(i + 1).map((w) => w.value))) return { dir, args: [], viaAlias: true, alias: sub.value, runs: true };
     const r = resolveAlias(sub.value, dir ? resolve(cwd, dir) : cwd, inline);
     if (r?.push || r?.shell || r?.unresolved) return { dir, args: [...(r.push ?? []), ...words.slice(i + 1)], viaAlias: true, alias: sub.value, shellAlias: Boolean(r.shell) };
     if (!r && !GIT_BUILTINS.has(sub.value)) return { dir, args: [], viaAlias: true, alias: sub.value, unknown: true };
@@ -257,14 +275,21 @@ function deployDecision(cmd, cwd) {
     return { decision: "ask", reason: "Merging a pull request into main usually ships it to production (for Presign, both Vercel production projects deploy, and main has no branch protection)." };
   }
   // Config injected through the environment can define aliases and push settings the hook cannot see.
-  if (/\bgit\b/.test(cmd) && /\bGIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)\s*=/.test(cmd)) {
-    return { decision: "ask", reason: "The command sets GIT_CONFIG_* variables, which can redefine git commands and aliases (a push included). Confirm what it does." };
+  if (/\bGIT_CONFIG(_[A-Z0-9_]+)?\s*=|\$env:GIT_CONFIG/i.test(cmd)) {
+    return { decision: "ask", reason: "The command sets GIT_CONFIG* variables, which can redefine git commands and aliases (a push included). Confirm what it does." };
+  }
+  if (/\bgit(\.exe)?\b/i.test(cmd) && /(^|[\s;&|])(HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_EXEC_PATH)=|\$env:(HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_EXEC_PATH)\s*=/i.test(cmd)) {
+    return { decision: "ask", reason: "The command points git at another config, repository or exec path, which can change what a git command does. Confirm what it does." };
   }
   const push = parseGitPush(cmd, cwd);
   if (push) {
     const reachesMain = "This push reaches main, which usually deploys production (for Presign, both Vercel production projects at once; presign-app = mainnet). Run CI first and confirm.";
     if (push.viaAlias) {
-      const reason = push.unknown
+      const reason = push.pushConfig
+        ? `git ${push.alias} changes push or include configuration for this command, which can redirect a later push. Confirm what it does.`
+        : push.runs
+          ? `git ${push.alias} runs other commands, which can include a push. Confirm what it runs.`
+          : push.unknown
         ? `git ${push.alias} is neither a built-in git command nor a known alias; it may run an external git-${push.alias} program, which can push. Confirm what it does.`
         : push.shellAlias
           ? `git ${push.alias} is a shell (!) alias, which can run anything, including a push. Confirm what it does.`

@@ -98,6 +98,8 @@ describe("protect-secrets hook", () => {
     "cat ops/credentials-*.json",
     "cat id_rsa*",
     "cat .env.example*",
+    "cat .env{,.local}",
+    "cat x{1..9}.pem",
   ])("denies the glob %s", (command) => {
     expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
   });
@@ -105,6 +107,41 @@ describe("protect-secrets hook", () => {
   it("denies a brace glob too large to check instead of checking part of it", () => {
     const many = `cat x{${Array.from({ length: 20 }, (_, i) => `a${i}`).join(",")}}{${Array.from({ length: 20 }, (_, i) => `b${i}`).join(",")}}.txt`;
     expect(decisionOf(protectSecrets(shell(many)))).toBe("deny");
+  });
+
+  // Quoted wildcards are not expanded by sh: regexes and sed scripts are not globs.
+  it.each([
+    "grep -E '.*KEY' lib/security/engine.ts",
+    "sed -E 's/ - (.*)$/ -> \\1/' notes.txt",
+    "rg \".*\\.ts$\" -l",
+    "awk '/.e?v/ {print}' log.txt",
+  ])("does not treat the quoted pattern in %s as a glob", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("allow");
+  });
+
+  it("ignores wildcards inside a heredoc body (no pathname expansion there)", () => {
+    const commit = "git commit -F - <<'EOF'\nRefuse sequence braces ({1..9}) and .* in a commit message\nEOF\ngit log -1";
+    expect(decisionOf(protectSecrets(shell(commit)))).toBe("allow");
+  });
+
+  it("allows a quoted heredoc commit message that mentions .env files", () => {
+    expect(decisionOf(protectSecrets(shell("git commit -q -F - <<'EOF'\nGuard: deny reading .env.local and keypair files\nEOF")))).toBe("allow");
+  });
+
+  it.each([
+    "bash <<'EOF'\ncat .env.local\nEOF",
+    "node <<'EOF'\nrequire('fs').readFileSync('.env.local')\nEOF",
+    "cd x && python3 - <<'EOF'\nprint(open('.env').read())\nEOF",
+  ])("still denies a quoted heredoc fed to an interpreter: %s", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
+  });
+
+  it("still denies an env file read through a heredoc command substitution", () => {
+    expect(decisionOf(protectSecrets(shell("cat <<EOF > out.txt\n$(cat .env.local)\nEOF")))).toBe("deny");
+  });
+
+  it("still treats quoted wildcards as globs for PowerShell, whose -Path expands them", () => {
+    expect(decisionOf(protectSecrets(shell("Get-Content '.e*'", "PowerShell")))).toBe("deny");
   });
 
   it.each(["ls lib/*", "cat *.json", "ls src/**/*.ts", "cat docs/*.md", "rm -f coverage/*.log"])("allows the ordinary glob %s", (command) => {
@@ -254,6 +291,14 @@ describe("guard-commands hook", () => {
     "git --work-tree . push origin main",
     "git --config-env alias.p=PUSHCMD p",
     "git --config-env=alias.p=PUSHCMD p",
+    // sixth review: push config injection, command-running built-ins, GIT_CONFIG / HOME overrides
+    "git -c remote.origin.push=refs/heads/x:refs/heads/main push",
+    "git -c include.path=/tmp/evil status",
+    "git submodule foreach git push origin main",
+    "git rebase --exec \"git push\" HEAD~1",
+    "GIT_CONFIG_GLOBAL=/tmp/c git p",
+    "Git_Config_Count=1 GIT p",
+    "HOME=/tmp/fake git status",
   ])("asks before %s", (command) => {
     expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
   });

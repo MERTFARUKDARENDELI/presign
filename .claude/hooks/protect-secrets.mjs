@@ -28,14 +28,29 @@ function secretReason(path) {
 }
 
 /** Shell command patterns that read, copy, commit or print secrets. */
-function commandReason(command) {
+const INTERPRETERS = /^(bash|sh|zsh|dash|ksh|fish|node|deno|bun|tsx|python3?|py|ruby|perl|php|pwsh|powershell|cmd|psql|sqlite3|mysql|eval|source|\.|xargs|env|sudo)$/i;
+
+/**
+ * A heredoc with a quoted delimiter (<<'EOF') is literal text: nothing in it runs unless the command
+ * that reads it is an interpreter. Bodies fed to anything else (git commit -F -, cat > file, tee)
+ * are data and are left out; bodies fed to bash, node, python, … are code and are kept.
+ */
+function stripDataHeredocs(cmd) {
+  return cmd.replace(/(^|\n)([^\n]*?)<<-?[ \t]*(['"])([A-Za-z_][\w-]*)\3[^\n]*\n[\s\S]*?\n[ \t]*\4[ \t]*(?=\n|$)/g, (whole, lead, before) => {
+    const segment = before.split(/\|\||&&|[|;&(]/).pop().trim();
+    const first = segment.split(/\s+/)[0] ?? "";
+    return INTERPRETERS.test(first.replace(/^.*[\\/]/, "")) ? whole : `${lead}${before}<<HEREDOC`;
+  });
+}
+
+function commandReason(command, tool = "Bash") {
   if (typeof command !== "string") return null;
   // Running a program with an env file passes the secrets to it without showing them: allowed.
-  const cmd = command.replace(/--env-file(-if-exists)?(=|\s+)("[^"]*"|'[^']*'|\S+)/g, " ");
+  const cmd = stripDataHeredocs(command.replace(/--env-file(-if-exists)?(=|\s+)("[^"]*"|'[^']*'|\S+)/g, " "));
 
   const envRef = /(^|[\s'"=\/\\<>|;&(:])\.env(\.(?!example\b|sample\b|template\b|defaults\b)[\w.-]+)?(?=$|[\s'"\/\\;|&)>])/i;
   if (envRef.test(cmd)) return "the command touches an .env file, which holds API keys";
-  const glob = globHitsSecret(cmd);
+  const glob = globHitsSecret(cmd, tool);
   if (glob) return glob;
   if (/-keypair\.json\b/i.test(cmd) || /[\\/]\.config[\\/]solana([\\/]|\b)/i.test(cmd) || /\btarget[\\/]deploy\b/i.test(cmd)) return "the command touches a Solana keypair file (target/deploy holds the program keypair)";
   if (/\bid_(rsa|ed25519|ecdsa|dsa)\b(?!\.pub)/.test(cmd) || /\.(pem|p12|pfx)\b/i.test(cmd)) return "the command touches private key material";
@@ -72,6 +87,8 @@ function expandBraces(glob) {
         next.push(g);
         continue;
       }
+      // A bash sequence ({1..9}, {a..z}) is not expanded here: refuse rather than guess.
+      if (m[1].includes("..")) return null;
       expanded = true;
       for (const alt of m[1].split(",")) next.push(g.slice(0, m.index) + alt + g.slice(m.index + m[0].length));
       if (next.length > BRACE_LIMIT) return null;
@@ -158,12 +175,59 @@ function globReason(rawGlob, { dot }) {
   return null;
 }
 
+/**
+ * Words of a POSIX shell command with quotes removed, each marked `glob` when a * ? [ { reached the
+ * shell unquoted (only those are expanded: `grep -E '.*'` is a regex, `cat .*` is a glob).
+ */
+function shellGlobWords(s) {
+  const words = [];
+  let cur = "";
+  let glob = false;
+  let inWord = false;
+  const flush = () => {
+    if (inWord) words.push({ value: cur, glob });
+    cur = "";
+    glob = false;
+    inWord = false;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "'") {
+      const end = s.indexOf("'", i + 1);
+      cur += end === -1 ? s.slice(i + 1) : s.slice(i + 1, end);
+      i = end === -1 ? s.length : end;
+      inWord = true;
+    } else if (c === '"') {
+      let j = i + 1;
+      for (; j < s.length && s[j] !== '"'; j++) cur += s[j] === "\\" && /["\\$`]/.test(s[j + 1] ?? "") ? s[++j] : s[j];
+      i = j;
+      inWord = true;
+    } else if (c === "\\") {
+      cur += s[++i] ?? "";
+      inWord = true;
+    } else if (/[\s|;&<>()]/.test(c)) flush();
+    else {
+      if (/[*?[{]/.test(c)) glob = true;
+      cur += c;
+      inWord = true;
+    }
+  }
+  flush();
+  return words;
+}
+
 /** A glob word in a shell command (`.env*`, `.e?v.local`, `.*`, `*keypair*`, `*.p?m`) that can reach a secret. */
-function globHitsSecret(cmd) {
+function globHitsSecret(cmd, tool) {
   const dot = /\bshopt\s+-s\s+(dotglob|globstar)|\s-Force\b|-Hidden\b/i.test(cmd);
-  for (const raw of cmd.split(/[\s'"|;&<>()]+/)) {
-    if (!GLOB.test(raw)) continue;
-    const why = globReason(raw, { dot });
+  // PowerShell cmdlets expand wildcards in -Path arguments even when quoted, so every word counts there.
+  // Heredoc bodies never undergo pathname or brace expansion in sh, so they are left out of the glob
+  // check (the .env and keypair checks above still read them: `$(cat .env)` in a heredoc runs).
+  const words = tool === "PowerShell"
+    ? cmd.split(/[\s'"|;&<>()]+/).map((value) => ({ value, glob: GLOB.test(value) }))
+    : shellGlobWords(cmd.replace(/<<-?[ \t]*(['"]?)([A-Za-z_][\w-]*)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, "<<HEREDOC"));
+  for (const w of words) {
+    if (!w.glob) continue;
+    const why = globReason(w.value, { dot });
     if (why) return `a glob in the command: ${why}`;
   }
   return null;
@@ -199,7 +263,7 @@ export function decide(input) {
   const tool = input?.tool_name ?? "";
   const ti = input?.tool_input ?? {};
   let reason = null;
-  if (tool === "Bash" || tool === "PowerShell") reason = commandReason(ti.command);
+  if (tool === "Bash" || tool === "PowerShell") reason = commandReason(ti.command, tool);
   else if (tool === "Grep") reason = grepReason(ti);
   else reason = secretReason(ti.file_path) ?? secretReason(ti.notebook_path) ?? secretReason(ti.path);
   if (!reason) return null;
