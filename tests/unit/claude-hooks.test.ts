@@ -56,9 +56,62 @@ describe("protect-secrets hook", () => {
   });
 
   it.each([
+    // globs that expand to secret files (security review, finding 1)
+    "cat .env*",
+    "cat .e?v.local",
+    "cat .en[v].local",
+    "cat .env.{local,production}",
+    "head .*",
+    "cat guard/target/deploy/*",
+    "cat **/*keypair*.json",
+    "cat certs/*.pem",
+    // environment dumps and secret variables (finding 2)
+    "env",
+    "env -0",
+    "export -p",
+    "declare -x",
+    "set",
+    "cat /proc/self/environ",
+    "node -e \"console.log(process.env)\"",
+    "node -p process.env.HELIUS_API_KEY",
+    "python3 -c \"import os; print(os.environ)\"",
+    "curl -H \"Authorization: Bearer $GITHUB_TOKEN\" https://api.github.com/user",
+  ])("denies the shell bypass %s", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
+  });
+
+  it.each([
+    "env NODE_ENV=test npm test",
+    "set -euo pipefail && npm test",
+    "grep -rn \"process.env\" lib",
+    "ls -la",
+    "cat package.json",
+  ])("still allows %s", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("allow");
+  });
+
+  it.each([
+    { pattern: "KEY", glob: ".env*" },
+    { pattern: "KEY", glob: "**/.env.local" },
+    { pattern: "secret", glob: "*keypair*.json" },
+    { pattern: "BEGIN", glob: "**/*.pem" },
+    { pattern: "x", glob: ".*" },
+  ])("denies Grep with glob $glob (finding 3)", (tool_input) => {
+    expect(decisionOf(protectSecrets({ tool_name: "Grep", tool_input }))).toBe("deny");
+  });
+
+  it("allows Grep with an ordinary glob", () => {
+    expect(decisionOf(protectSecrets({ tool_name: "Grep", tool_input: { pattern: "gateFor", glob: "**/*.ts" } }))).toBe("allow");
+  });
+
+  it.each([
     "Get-Content .\\.env.local",
     "Get-ChildItem env:",
+    "Get-Item env:HELIUS_API_KEY",
+    "gci Env:*",
     "$env:HELIUS_API_KEY = 'x'",
+    "Write-Output $env:GITHUB_PERSONAL_ACCESS_TOKEN",
+    "[Environment]::GetEnvironmentVariables()",
     "[Environment]::SetEnvironmentVariable('HELIUS_API_KEY','x','User')",
   ])("denies the PowerShell command %s", (command) => {
     expect(decisionOf(protectSecrets(shell(command, "PowerShell")))).toBe("deny");
@@ -103,7 +156,7 @@ describe("guard-commands hook", () => {
   });
 
   it.each([
-    "anchor build && anchor test",
+    "anchor build",
     "cargo test -p presign-guard",
     "solana balance --url mainnet-beta",
     "solana program show PROG -um",
@@ -113,6 +166,37 @@ describe("guard-commands hook", () => {
     "git status && git log --oneline -3",
   ])("allows %s", (command) => {
     expect(decisionOf(guardCommands(shell(command)))).toBe("allow");
+  });
+
+  // security review, finding 4: pushes that reach main through git options, quotes or --all
+  it.each([
+    "git -C . push origin main",
+    "git -c push.default=current push origin 'main'",
+    "git push origin \"HEAD:refs/heads/main\"",
+    "git push origin +main",
+    "git push --all origin",
+    "git push --mirror origin",
+    "git push -fu origin feat/x",
+  ])("asks before %s", (command) => {
+    expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
+  });
+
+  // finding 5: guard/Anchor.toml sets provider.cluster = "devnet", so `anchor test` deploys to devnet
+  it.each([
+    "cd guard && anchor test",
+    "anchor test --skip-local-validator",
+    "anchor run deploy-script",
+  ])("asks before %s", (command) => {
+    expect(decisionOf(guardCommands({ ...shell(command), cwd: process.cwd() }))).toBe("ask");
+  });
+
+  it("names the Anchor.toml cluster when the command states none", () => {
+    const out = guardCommands({ ...shell("cd guard && anchor deploy"), cwd: process.cwd() }) as { hookSpecificOutput: { permissionDecisionReason: string } };
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain("devnet (the cluster in Anchor.toml)");
+  });
+
+  it("allows anchor test against a local validator", () => {
+    expect(decisionOf(guardCommands({ ...shell("anchor test --provider.cluster localnet"), cwd: process.cwd() }))).toBe("allow");
   });
 
   it("ignores tools other than Bash and PowerShell", () => {

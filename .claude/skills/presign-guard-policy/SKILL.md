@@ -24,6 +24,7 @@ Unaudited, **devnet only**. The DESIGN.md "Before mainnet" items (raise the dela
 
 - Build and test in WSL Ubuntu, where the toolchain lives (Agave 3.1.10, Anchor CLI, rust-toolchain.toml pin):
   `cargo build-sbf --manifest-path programs/presign-guard/Cargo.toml` and `cargo test -p presign-guard` (LiteSVM), from `guard/`. CI runs the same two commands.
+- **Do not use `anchor test` to run the tests.** `guard/Anchor.toml` sets `[provider] cluster = "devnet"`, so `anchor test` deploys the program to devnet with `~/.config/solana/id.json` before testing. The command guard hook asks before it for that reason.
 - After any Rust change: run the Solana docs MCP `program_autofixer` on the changed file (loop until it no longer asks for another pass), then `building-secure-contracts:solana-vulnerability-scanner` and `rust-review`. Check signer, owner, PDA seeds/bumps and account-type validation on every account.
 - `cargo audit` and `cargo deny check` in `guard/` (installed in WSL). Known transitive advisories (crypto-bigint, ctutils timing issues) come from Solana/Anchor dependencies; do not "fix" them by pinning unreviewed forks.
 - Never deploy, upgrade or change authority on mainnet from a session. Devnet deploys only with an explicit request; the program id and IDL in `guard/idl/` must stay in sync with the TypeScript codec (`lib/guard/codec.ts`, test `tests/unit/guard-idl.test.ts`).
