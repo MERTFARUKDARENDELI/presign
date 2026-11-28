@@ -49,17 +49,99 @@ function commandReason(command) {
 
 const GLOB = /[*?[{]/;
 
-// A glob such as `.env*`, `.e?v.local`, `.*`, `*keypair*` or a recursive `*.pem` can expand to a secret file.
+/** File names a glob must not be able to reach. */
+const SECRET_NAMES = [".env", ".env.local", ".env.production", ".env.development", ".env.production.local", ".env.test.local", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "server.pem", "private.key", "cert.p12", "cert.pfx", "presign_guard-keypair.json", "wallet-keypair.json", "keypair.json", "credentials.json", ".credentials.json"];
+/** Paths whose every file is a secret (program and CLI keypairs). */
+const SECRET_PATHS = ["guard/target/deploy/presign_guard-keypair.json", "target/deploy/presign_guard-keypair.json", ".config/solana/id.json", "home/dev/.config/solana/id.json"];
+const KEY_EXT = /^(pem|p12|pfx|key)$/i;
+
+/** Expands {a,b} alternatives (bounded), so each variant can be matched on its own. */
+function expandBraces(glob, limit = 64) {
+  const m = glob.match(/\{([^{}]*)\}/);
+  if (!m) return [glob];
+  const out = [];
+  for (const alt of m[1].split(",")) {
+    for (const g of expandBraces(glob.slice(0, m.index) + alt + glob.slice(m.index + m[0].length), limit)) {
+      if (out.length >= limit) return out;
+      out.push(g);
+    }
+  }
+  return out;
+}
+
+/**
+ * Shell glob → RegExp. `dot: false` follows the shell default (dotglob off): `*` and `?` at the
+ * start of a path segment do not match a leading dot; a literal `.` or a [class] can.
+ */
+function globToRegExp(glob, { dot }) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    const segStart = i === 0 || glob[i - 1] === "/";
+    if (c === "*" && glob[i + 1] === "*") {
+      re += dot ? "(?:[^/]*/)*[^/]*" : "(?:(?!\\.)[^/]*/)*(?!\\.)[^/]*";
+      i += glob[i + 2] === "/" ? 2 : 1;
+      if (glob[i] === "/") re += "/?";
+    } else if (c === "*") re += segStart && !dot ? "(?!\\.)[^/]*" : "[^/]*";
+    else if (c === "?") re += segStart && !dot ? "[^/.]" : "[^/]";
+    else if (c === "[") {
+      const end = glob.indexOf("]", i + 2);
+      if (end === -1) re += "\\[";
+      else {
+        re += `[${glob.slice(i + 1, end).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
+        i = end;
+      }
+    } else re += c.replace(/[.+^${}()|\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`, "i");
+}
+
+/** Why a glob could reach a secret file, or null. */
+function globReason(rawGlob, { dot }) {
+  for (const glob of expandBraces(rawGlob.replace(/\\/g, "/").replace(/^(\.\/|~\/)/, ""))) {
+    const segments = glob.split("/");
+    const base = segments[segments.length - 1];
+    // Whole-path check: a glob inside a keypair directory, or a recursive one that reaches it.
+    if (segments.length > 1 && GLOB.test(glob)) {
+      // Matched as a path suffix too: `C:/Users/x/.config/solana/*` or `deploy/*` run from guard/target.
+      const rel = glob.replace(/^\/+/, "").replace(/^[A-Za-z]:\//, "");
+      const full = globToRegExp(rel, { dot });
+      const tail = globToRegExp(`**/${rel}`, { dot: true });
+      if (SECRET_PATHS.some((p) => full.test(p) || tail.test(`x/${p}`))) return `${rawGlob} can match a Solana keypair`;
+    }
+    // After brace expansion (`.env.{local,x}`) or under `**/`, the last segment may be a plain name.
+    if (!GLOB.test(base)) {
+      const literal = secretReason(base);
+      if (literal) return `${rawGlob} names ${literal}`;
+      continue;
+    }
+    const re = globToRegExp(base, { dot });
+    const hits = SECRET_NAMES.filter((n) => re.test(n));
+    if (hits.length === 0) continue;
+    // A bare wildcard (`*`, `lib/*`) or a bare extension (`*.json`) is not aimed at a secret;
+    // literal letters that survive in a matching secret name, a dot-file pattern, or a key
+    // extension are.
+    const ext = base.includes(".") ? base.slice(base.lastIndexOf(".") + 1) : "";
+    const stem = base.includes(".") ? base.slice(0, base.lastIndexOf(".")) : base;
+    const literalStem = stem.replace(/\[[^\]]*\]|[*?]/g, "");
+    const literalAll = base.replace(/\[[^\]]*\]|[*?]/g, "");
+    const dotFile = base.startsWith(".") || /^\[[^\]]*\.[^\]]*\]/.test(base);
+    const keyExt = ext && !/^[*?]+$/.test(ext) && ["pem", "p12", "pfx", "key"].some((e) => globToRegExp(ext, { dot: true }).test(e));
+    const envHit = hits.find((n) => n.startsWith(".env"));
+    if (envHit && (dotFile || /env|local|prod|dev/i.test(literalAll))) return `${rawGlob} can match ${envHit}`;
+    const keyHit = hits.find((n) => !n.startsWith(".env"));
+    if (keyHit && (dotFile || keyExt || literalStem.length > 0 || KEY_EXT.test(ext))) return `${rawGlob} can match ${keyHit}`;
+  }
+  return null;
+}
+
+/** A glob word in a shell command (`.env*`, `.e?v.local`, `.*`, `*keypair*`, `*.p?m`) that can reach a secret. */
 function globHitsSecret(cmd) {
+  const dot = /\bshopt\s+-s\s+(dotglob|globstar)|\s-Force\b|-Hidden\b/i.test(cmd);
   for (const raw of cmd.split(/[\s'"|;&<>()]+/)) {
     if (!GLOB.test(raw)) continue;
-    const token = raw.replace(/\\/g, "/");
-    const segments = token.split("/").filter(Boolean);
-    const base = segments[segments.length - 1] ?? "";
-    const prefix = base.split(GLOB)[0];
-    if (prefix.startsWith(".") && (".env".startsWith(prefix) || prefix.startsWith(".env"))) return "a glob in the command can match .env files";
-    if (/keypair|id_(rsa|ed25519|ecdsa|dsa)|credentials/i.test(base) || /\.(pem|p12|pfx|key)$/i.test(base)) return "a glob in the command can match key files";
-    if (/(^|\/)(\.config\/solana|target\/deploy)(\/|$)/i.test(token)) return "a glob in the command can match a Solana keypair";
+    const why = globReason(raw, { dot });
+    if (why) return `a glob in the command: ${why}`;
   }
   return null;
 }
@@ -83,11 +165,11 @@ function printsEnvironment(cmd) {
 function grepReason(ti) {
   const byPath = secretReason(ti.path);
   if (byPath) return byPath;
-  const g = typeof ti.glob === "string" ? ti.glob.replace(/\\/g, "/") : "";
+  const g = typeof ti.glob === "string" ? ti.glob : "";
   if (!g) return null;
-  if (/\.env(?!\.(example|sample|template|defaults)\b)/i.test(g) || /(^|\/|\{|,)\.\*/.test(g)) return `glob ${g} can match .env files`;
-  if (/keypair|id_(rsa|ed25519|ecdsa|dsa)|credentials|\.(pem|p12|pfx|key)\b|target\/deploy|\.config\/solana/i.test(g)) return `glob ${g} can match key files`;
-  return null;
+  // Grep globs are matched with dot files included: the conservative reading.
+  const why = globReason(g, { dot: true });
+  return why ? `Grep glob ${why}` : null;
 }
 
 export function decide(input) {
@@ -102,7 +184,7 @@ export function decide(input) {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: `Presign secret guard: ${reason}. Ask the user to do this themselves if it is really needed; never paste secret values into the conversation.`,
+      permissionDecisionReason: `Secret guard: ${reason}. Ask the user to do this themselves if it is really needed; never paste secret values into the conversation.`,
     },
   };
 }

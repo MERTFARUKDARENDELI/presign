@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 // The Claude Code hooks are plain .mjs scripts; their decision functions are exported for tests.
@@ -78,6 +80,24 @@ describe("protect-secrets hook", () => {
     "curl -H \"Authorization: Bearer $GITHUB_TOKEN\" https://api.github.com/user",
   ])("denies the shell bypass %s", (command) => {
     expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
+  });
+
+  // second security review: a real glob matcher instead of a prefix check
+  it.each([
+    "cat .e[n]v.local",
+    "cat [.]env*",
+    "cat *.p?m",
+    "cat id_*",
+    "cat ~/.config/solana/*",
+    "cat C:/Users/dev/.config/solana/*",
+    "cat deploy/*",
+    "cat .env.{loc,prod}*",
+  ])("denies the glob %s", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("deny");
+  });
+
+  it.each(["ls lib/*", "cat *.json", "ls src/**/*.ts", "cat docs/*.md", "rm -f coverage/*.log"])("allows the ordinary glob %s", (command) => {
+    expect(decisionOf(protectSecrets(shell(command)))).toBe("allow");
   });
 
   it.each([
@@ -188,6 +208,43 @@ describe("guard-commands hook", () => {
     "anchor run deploy-script",
   ])("asks before %s", (command) => {
     expect(decisionOf(guardCommands({ ...shell(command), cwd: process.cwd() }))).toBe("ask");
+  });
+
+  // second security review: shell quoting, run-time values and aliases in push arguments
+  it.each([
+    "git push origin ma\"in\"",
+    "git push origin ma\\in",
+    "git push origin $(git rev-parse --abbrev-ref HEAD)",
+    "git push origin `cat branch.txt`",
+    "B=main; git push origin $B",
+  ])("asks before %s", (command) => {
+    expect(decisionOf(guardCommands(shell(command)))).toBe("ask");
+  });
+
+  it("asks before a git alias that pushes", () => {
+    const repo = mkdtempSync(path.join(os.tmpdir(), "hook-alias-"));
+    try {
+      spawnSync("git", ["init", "-q"], { cwd: repo });
+      spawnSync("git", ["config", "alias.ship", "push origin main"], { cwd: repo });
+      expect(decisionOf(guardCommands({ ...shell("git ship"), cwd: repo }))).toBe("ask");
+      expect(decisionOf(guardCommands({ ...shell("git status"), cwd: repo }))).toBe("allow");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("finds Anchor.toml in a parent directory, like Anchor does", () => {
+    const out = guardCommands({ ...shell("anchor test"), cwd: path.resolve("guard/programs/presign-guard") }) as { hookSpecificOutput: { permissionDecisionReason: string } };
+    expect(out.hookSpecificOutput.permissionDecisionReason).toContain("devnet");
+  });
+
+  it("asks before anchor test when no Anchor.toml is found (unknown is not local)", () => {
+    const empty = mkdtempSync(path.join(os.tmpdir(), "hook-anchor-"));
+    try {
+      expect(decisionOf(guardCommands({ ...shell("anchor test"), cwd: empty }))).toBe("ask");
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
   });
 
   it("names the Anchor.toml cluster when the command states none", () => {

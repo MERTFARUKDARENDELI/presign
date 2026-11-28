@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The subcommand is found anywhere after the program name within one command of a chain, so
@@ -20,23 +20,35 @@ const ANCHOR_WRITE = /\banchor(?![\w-])[^|;&\n]*?\s(deploy|upgrade|migrate|idl\s
 const ANCHOR_TEST = /\banchor(?![\w-])[^|;&\n]*?\stest(?![\w-])/;
 const ANCHOR_RUN = /\banchor(?![\w-])[^|;&\n]*?\srun\s+(\S+)/;
 
-/** The [provider] cluster of the Anchor.toml the command would use (cwd, a `cd <dir>` in it, or guard/). */
+/** [provider] cluster of an Anchor.toml, or null when the file is absent or has none. */
+function clusterIn(dir) {
+  try {
+    const toml = readFileSync(resolve(dir, "Anchor.toml"), "utf8");
+    const provider = toml.split(/^\[/m).find((s) => s.startsWith("provider]")) ?? "";
+    return provider.match(/^\s*cluster\s*=\s*["']([^"']+)["']/m)?.[1] ?? "unknown (Anchor.toml has no provider cluster)";
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The cluster of the Anchor.toml the command would use. Like Anchor, it searches the directory the
+ * command runs in (cwd, or a `cd <dir>` in the command) and then its parents; the repo's guard/
+ * workspace is checked last. null = no Anchor.toml found, which callers treat as "not known local".
+ */
 function anchorTomlCluster(cmd, cwd) {
-  const dirs = [];
+  const starts = [];
   const cd = cmd.match(/(?:^|[;&|]\s*)cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)/);
-  if (cd) dirs.push(resolve(cwd, cd[1].replace(/^["']|["']$/g, "")));
-  dirs.push(cwd, resolve(cwd, "guard"));
-  for (const dir of dirs) {
-    try {
-      const toml = readFileSync(resolve(dir, "Anchor.toml"), "utf8");
-      const provider = toml.split(/^\[/m).find((s) => s.startsWith("provider]")) ?? "";
-      const m = provider.match(/^\s*cluster\s*=\s*["']([^"']+)["']/m);
-      if (m) return m[1];
-    } catch {
-      /* no Anchor.toml here */
+  if (cd) starts.push(resolve(cwd, cd[1].replace(/^["']|["']$/g, "")));
+  starts.push(cwd);
+  for (const start of starts) {
+    for (let dir = start; ; dir = dirname(dir)) {
+      const c = clusterIn(dir);
+      if (c) return c;
+      if (dirname(dir) === dir) break;
     }
   }
-  return null;
+  return clusterIn(resolve(cwd, "guard"));
 }
 
 /** Anchor action that changes on-chain state, with the cluster it targets. */
@@ -45,7 +57,8 @@ function anchorAction(cmd, cwd) {
   const cluster = explicit ?? anchorTomlCluster(cmd, cwd);
   const w = cmd.match(ANCHOR_WRITE);
   if (w) return { action: `anchor ${w[1]}`, cluster };
-  const local = cluster === null || /^(localnet|localhost|http:\/\/(127\.0\.0\.1|localhost))/i.test(cluster);
+  // Only a cluster that is plainly a local validator counts as local; unknown is not local.
+  const local = cluster !== null && /^(localnet|localhost|http:\/\/(127\.0\.0\.1|localhost))/i.test(cluster);
   if (ANCHOR_TEST.test(cmd) && (!local || /--skip-local-validator\b/.test(cmd))) {
     return { action: "anchor test (it deploys the workspace programs before testing)", cluster };
   }
@@ -97,7 +110,7 @@ function chainDecision(cmd, cwd) {
   if (!action && SCRIPT_WRITE.test(cmd)) action = "a script that signs transactions with a local keypair";
   if (!action) return null;
   if (MAINNET.test(cmd) || (configured && /mainnet/i.test(configured))) {
-    return { decision: "deny", reason: `${action} on mainnet is not run from a Claude session. Presign Guard is unaudited and devnet-only; mainnet transactions are signed by the user, outside Claude.` };
+    return { decision: "deny", reason: `${action} on mainnet is not run from a Claude session; mainnet transactions are signed by the user, outside Claude (and Presign Guard is unaudited, devnet-only).` };
   }
   const where = NON_MAINNET.test(cmd)
     ? "a non-mainnet cluster"
@@ -107,20 +120,85 @@ function chainDecision(cmd, cwd) {
   return { decision: "ask", reason: `${action} changes on-chain state on ${where}. Confirm the cluster and the keypair before allowing it.` };
 }
 
-/** `git [global options] push [args]`: global options (-C dir, -c k=v, --git-dir=…) and the push arguments, quotes removed. */
-function parseGitPush(cmd) {
+/**
+ * Splits one shell command into words the way POSIX sh does for quoting: '…' is literal, "…"
+ * keeps \ escapes for " \ $ `, a backslash outside quotes escapes the next character, and
+ * adjacent pieces join (ma"in" → main). A word that contains $ or ` outside single quotes is
+ * marked dynamic: its value is only known at run time.
+ */
+function shellWords(s) {
+  const words = [];
+  let cur = "";
+  let dynamic = false;
+  let inWord = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === "'") {
+      const end = s.indexOf("'", i + 1);
+      cur += end === -1 ? s.slice(i + 1) : s.slice(i + 1, end);
+      i = end === -1 ? s.length : end;
+      inWord = true;
+    } else if (c === '"') {
+      let j = i + 1;
+      for (; j < s.length && s[j] !== '"'; j++) {
+        if (s[j] === "\\" && /["\\$`]/.test(s[j + 1] ?? "")) cur += s[++j];
+        else {
+          if (s[j] === "$" || s[j] === "`") dynamic = true;
+          cur += s[j];
+        }
+      }
+      i = j;
+      inWord = true;
+    } else if (c === "\\") {
+      cur += s[++i] ?? "";
+      inWord = true;
+    } else if (/\s/.test(c)) {
+      if (inWord) words.push({ value: cur, dynamic });
+      cur = "";
+      dynamic = false;
+      inWord = false;
+    } else {
+      if (c === "$" || c === "`") dynamic = true;
+      cur += c;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push({ value: cur, dynamic });
+  return words;
+}
+
+/** Git alias body, e.g. `push origin main` for `git p` after `git config alias.p "push origin main"`. */
+function gitAlias(name, cwd) {
+  try {
+    return execFileSync("git", ["config", "--get", `alias.${name}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000 }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `git [global options] push [args]` in any command of a chain: global options (-C dir, -c k=v),
+ * the push arguments as shell words, and whether a git alias expanded to push.
+ */
+function parseGitPush(cmd, cwd) {
   for (const part of cmd.split(/\|\||&&|[|;&\n]/)) {
-    const tokens = (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((t) => t.replace(/^["']|["']$/g, ""));
-    const g = tokens.findIndex((t) => /(^|[\\/])git(\.exe)?$/i.test(t));
+    const words = shellWords(part);
+    const g = words.findIndex((w) => /(^|[\\/])git(\.exe)?$/i.test(w.value));
     if (g === -1) continue;
     let i = g + 1;
     let dir = null;
-    while (i < tokens.length && tokens[i].startsWith("-")) {
-      if (tokens[i] === "-C") dir = tokens[++i] ?? null;
-      else if (tokens[i] === "-c") i++;
+    while (i < words.length && words[i].value.startsWith("-")) {
+      if (words[i].value === "-C") dir = words[++i]?.value ?? null;
+      else if (words[i].value === "-c") i++;
       i++;
     }
-    if (tokens[i] === "push") return { dir, args: tokens.slice(i + 1) };
+    const sub = words[i];
+    if (!sub) continue;
+    if (sub.value === "push") return { dir, args: words.slice(i + 1), viaAlias: false };
+    const alias = /^[\w.-]+$/.test(sub.value) ? gitAlias(sub.value, dir ? resolve(cwd, dir) : cwd) : null;
+    if (alias && /(^|[\s!;&|])push\b/.test(alias)) {
+      return { dir, args: [...shellWords(alias.replace(/^!?\s*(git\s+)?push\b/, "")), ...words.slice(i + 1)], viaAlias: true, alias: sub.value };
+    }
   }
   return null;
 }
@@ -129,16 +207,19 @@ const PROTECTED = /^(\+)?((refs\/heads\/)?(main|master)|[^:]*:(refs\/heads\/)?(m
 
 function deployDecision(cmd, cwd) {
   if (/\bvercel\b[^|;&]*(--prod\b|--production\b|\bpromote\b|\brollback\b|\benv\s+(add|rm|remove|pull)\b|\bdomains?\s+(add|rm|remove)\b|\balias\b)/.test(cmd)) {
-    return { decision: "ask", reason: "This changes a Vercel production deployment, its domains or its environment. Production serves presign-app.vercel.app (mainnet)." };
+    return { decision: "ask", reason: "This changes a Vercel production deployment, its domains or its environment (for Presign: presign-app.vercel.app, mainnet)." };
   }
   if (/\bgh\s+pr\s+merge\b/.test(cmd)) {
-    return { decision: "ask", reason: "Merging a pull request into main deploys both Vercel production projects (main has no branch protection)." };
+    return { decision: "ask", reason: "Merging a pull request into main usually ships it to production (for Presign, both Vercel production projects deploy, and main has no branch protection)." };
   }
-  const push = parseGitPush(cmd);
+  const push = parseGitPush(cmd, cwd);
   if (push) {
-    const flags = push.args.filter((a) => a.startsWith("-"));
-    const positional = push.args.filter((a, i) => !a.startsWith("-") && !/^(-o|--push-option|--repo|--receive-pack|--exec)$/.test(push.args[i - 1] ?? ""));
-    const reachesMain = "This push reaches main, which deploys both Vercel production projects at once (presign-app = mainnet). Run CI first and confirm.";
+    const reachesMain = "This push reaches main, which usually deploys production (for Presign, both Vercel production projects at once; presign-app = mainnet). Run CI first and confirm.";
+    if (push.viaAlias) return { decision: "ask", reason: `git ${push.alias} is an alias for push; its target cannot be checked reliably. Confirm where it pushes.` };
+    if (push.args.some((w) => w.dynamic)) return { decision: "ask", reason: "The push arguments contain $ or backticks, so the branch it pushes is only known when it runs. Confirm it does not reach main." };
+    const argv = push.args.map((w) => w.value);
+    const flags = argv.filter((a) => a.startsWith("-"));
+    const positional = argv.filter((a, i) => !a.startsWith("-") && !/^(-o|--push-option|--repo|--receive-pack|--exec)$/.test(argv[i - 1] ?? ""));
     if (flags.some((f) => /^(-f|--force|--force-with-lease|--force-if-includes)(=|$)/.test(f) || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(f))) return { decision: "ask", reason: "A force push rewrites published history." };
     if (flags.some((f) => /^(--all|--mirror|--branches)$/.test(f))) return { decision: "ask", reason: `It pushes every branch, including main. ${reachesMain}` };
     const refspecs = positional.slice(1);
@@ -165,7 +246,7 @@ export function decide(input) {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: verdict.decision,
-      permissionDecisionReason: `Presign command guard: ${verdict.reason}`,
+      permissionDecisionReason: `Command guard: ${verdict.reason}`,
     },
   };
 }

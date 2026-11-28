@@ -35,8 +35,17 @@ const changed = status
   .sort();
 if (changed.length === 0) process.exit(0);
 
+// Installed for every project (user settings): only projects with a `typecheck` npm script are checked.
+let hasTypecheck = false;
+try {
+  hasTypecheck = typeof JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts?.typecheck === "string";
+} catch {
+  /* no package.json */
+}
+if (!hasTypecheck) process.exit(0);
+
 if (!existsSync(join(root, "node_modules"))) {
-  out({ systemMessage: "Presign typecheck skipped: node_modules is missing (run npm ci)." });
+  out({ systemMessage: "Typecheck skipped: node_modules is missing (run npm ci)." });
 }
 
 const fingerprint = createHash("sha256")
@@ -68,7 +77,7 @@ const summary = errors.length ? errors.join("\n") : log.trim().split(/\r?\n/).sl
 const timedOut = run.error?.code === "ETIMEDOUT";
 
 if (input.stop_hook_active) {
-  out({ systemMessage: `Presign typecheck is still failing${timedOut ? " (timed out)" : ""} after a fix attempt. Do not report this work as complete.\n${summary}` });
+  out({ systemMessage: `Typecheck is still failing${timedOut ? " (timed out)" : ""} after a fix attempt. Do not report this work as complete.\n${summary}` });
 }
 out({
   decision: "block",
