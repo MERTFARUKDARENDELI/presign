@@ -1,12 +1,36 @@
 # Project Status — Presign
 
-Last updated: 2026-10-17. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
+Last updated: 2026-10-19. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
 
 "VERIFIED" = implemented, unit/integration tested, typecheck + lint + build passing, and (where noted) exercised against real mainnet data through the API. Nothing here means "production-ready".
 
 The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** and refocused on pre-sign verification for Solana multisigs. The history below the Presign section describes the original engine, which Presign builds on.
 
+## Current status (2026-10-19) — read this first
+
+The sections below are a dated log. Where an older entry disagrees with this table, this table is current.
+
+| Area | Current state | Source |
+|---|---|---|
+| Code | Audit remediation of 2026-10-18/19 on branch `fix/audit-remediation`, **uncommitted, not pushed, not deployed**; the live sites still run the code deployed before it | `git status`; audit report 2026-10-19 |
+| Tests | 1,085 tests in 82 files (2026-10-19) (`npm test`, no network, RPC mocked at the edge) | `npm test`, 2026-10-19 |
+| CI | typecheck, lint, test, build, extension build, dependency gate, Guard LiteSVM; extension e2e job added 2026-10-19 (not yet run in CI). CI does not gate Vercel or Railway deployments; branch protection on `main` is not verified | `.github/workflows/ci.yml` |
+| Live sites | https://presign-app.vercel.app (mainnet-beta), https://presign-devnet.vercel.app (devnet). The old alias https://solana-ai-defender.vercel.app serves without a redirect | live GET, 2026-10-18 |
+| AI | Anthropic key set on the deployments (2026-10-10); a live Claude explanation was produced on 2026-10-17. The Gemini backup has not produced one. Status readiness (`READY`) is per server instance; a cold instance shows "not used yet" | README "Verification status" |
+| Presign Guard | Deployed on **devnet only**, unaudited. The source tightened the veto rule on 2026-10-18; the **devnet program still runs the old rule** until it is upgraded (needs the owner's approval) | `guard/DESIGN.md` |
+| Real wallets | Phantom on devnet, in part (2026-10-10, 2026-10-17). Solflare, Backpack, mobile: not tested. The 2026-10-19 audit tested no real wallet | entries below |
+| Extension e2e | Local isolated runs recorded: 62/62 (2026-10-10), 64/64, 80/80 (2026-10-18); result of 2026-10-19 in the audit report | entries below |
+| v1 transactions | Decoded and analyzed; submitting v1 is refused | `SUPPORTED_TX_VERSION`, `lib/transaction/submit.ts` |
+| Watchtower | Live on Railway; which instance it asks (`PRESIGN_API_URL`) is set there and was last observed as devnet. Polls; informs, does not enforce | README |
+
 ## Presign (2026-09-27 →)
+
+### Late injected providers (2026-10-18, not pushed)
+
+| Item | Status |
+|---|---|
+| Extension: injected providers watched for the page's lifetime (`373363a`) | IMPLEMENTED · TESTING — accessor traps on the 11 known provider properties (and on the object holding `.solana`) from document_start, so a provider is wrapped the moment it is assigned, also when replaced; rescans every 250 ms for 10 s, then every second, at DOMContentLoaded / load and before the site's handlers see a click or key press; a Solana provider at an unknown window property is logged as NOT PROTECTED, not wrapped; reports made before the content-script handshake are queued. Unit tests: `tests/extension/late-providers.test.ts` |
+| Extension in real Chrome, isolated | 80/80 checks, twice (`node scripts/e2e/local.mjs`, 2026-10-18; `373363a` with the new checks; with the previous checks 64/64). New checks, on a test page with no provider at load: `window.solana` assigned 12 s after load (wrapped at assignment, reviewed before the wallet, cancel never reaches it); `window.solana` replaced (the second provider wrapped at once and, approved, given exactly the reviewed bytes); a provider defined with `Object.defineProperty` after 10 s and called from a click handler on a real click right after (wrapped before the handler ran, reviewed, cancel never reaches it); a Solana provider at an unknown window property (NOT PROTECTED in the toolbar menu's log, once, not wrapped). The uncaught-error check now also counts errors from scripts with the extension's URL in the page's own world, where the hook and its rescans run, and proves it sees them: none from Presign. Negative control, the same test against `f387f64`'s hook: the 62 earlier checks pass, then `window.solana` assigned 12 s after load is not wrapped and the review never opens (the run stops there). Every outside request refused (none attempted). The production extension build's `inject.js` and `content.js` are byte-identical to the tested development build; the production build itself did not run end to end |
 
 ### Durable-nonce replacements (2026-10-16)
 
@@ -103,7 +127,7 @@ The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** 
 | Rule catalog `/rules` | VERIFIED | 111 rules; a test keeps it in sync with the rule sources |
 | Simulation pre-state at the simulation slot | IMPLEMENTED | 2026-10-05, after a 0.001 SOL transfer from a busy devnet faucet was rated HIGH ("Unexpected SOL outflow"): the pre-state was read at slot N, the simulation ran at N+k after other transactions had moved the faucet's SOL. Now the simulation may not run on state older than the snapshot (`minContextSlot`), the pre-state is read again no earlier than the simulation slot (exact when the slots match), accounts that differ between the two snapshots are reported as changed concurrently (one more simulation, then `TX_SOL_CHANGE_UNCERTAIN` / `TX_TOKEN_CHANGE_UNCERTAIN`, PARTIAL; only outflow that activity cannot explain stays HIGH); if the second snapshot fails the signal is kept and the result is PARTIAL. The Presign declared-effects check (`PRESIGN_SOL_EXCEEDS_DECLARED`, `PRESIGN_TOKEN_EXCEEDS_DECLARED`, `PRESIGN_UNDECLARED_TOKEN_OUTFLOW`) uses the same bounds (`boundedOutflow`, now shared in `lib/transaction/effects.ts`): it is HIGH only if the outflow exceeds the declared amount under both readings, and the request stays PARTIAL. In both rules token outflow is bounded per token account, so opposite concurrent changes on two wallet accounts of one mint do not cancel out into a false outflow. `tests/unit/simulation-drift.test.ts` (18); not yet re-run live |
 | Presign Guard — Presign side (decode schedules, guard / action views, veto / execute preparation, own-guard recognition) | VERIFIED (devnet) | unit-tested against the program's account layouts; exercised against the deployed devnet program (schedule decoded, CRITICAL, veto prepared and submitted through the API) |
-| Presign Guard — Anchor program (`guard/`) | VERIFIED (devnet) | deployed on devnet 2026-10-02 (`A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`, slot 506577649, IDL via Program Metadata); 11 LiteSVM tests; IDL cross-checked against the TS codec; end-to-end on devnet with a real Squads v4 multisig: authority to guard → scheduled takeover (Presign: CRITICAL, gate block) → veto prepared by /api/guard/prepare, signed by an independent guardian, submitted through /api/transaction/submit → execution refused (NotPending). Also rehearsed on a local validator, including a non-vetoed execution. Unaudited. Before mainnet (recorded in `guard/DESIGN.md`, not changed in place so the source keeps matching the devnet program): raise the 60 s delay floor, keep action outcomes after `close_action`; the guard view lists closed actions as closed |
+| Presign Guard — Anchor program (`guard/`) | VERIFIED (devnet) | deployed on devnet 2026-10-02 (`A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`, slot 506577649, IDL via Program Metadata); 11 LiteSVM tests; IDL cross-checked against the TS codec; end-to-end on devnet with a real Squads v4 multisig: authority to guard → scheduled takeover (Presign: CRITICAL, gate block) → veto prepared by /api/guard/prepare, signed by an independent guardian, submitted through /api/transaction/submit → execution refused (NotPending). Also rehearsed on a local validator, including a non-vetoed execution. Unaudited. The source is ahead of the devnet program since 2026-10-18: the veto rule no longer exempts a config that swaps the vetoing guardian for another key (the deployed rule lets a compromised proposer replace a sole guardian with its own key); not deployed — devnet keeps the old rule until upgraded (see `guard/DESIGN.md`). Before mainnet (recorded in `guard/DESIGN.md`, not changed in place): raise the 60 s delay floor, keep action outcomes after `close_action`; the guard view lists closed actions as closed |
 
 ### Open items
 
@@ -362,7 +386,7 @@ New tests (+57):
 
 | Phase | Status | Implemented | Tested | Remaining / limitations |
 |---|---|---|---|---|
-| 0 Infrastructure | VERIFIED | Solana web3.js, spl-token, wallet-adapter, AI SDK v7, zod, vitest; Buffer polyfill; env template; security headers | build/lint/tests | `bigint-buffer` native binding not built (npm install scripts blocked) → pure-JS fallback |
+| 0 Infrastructure | VERIFIED | Solana web3.js, spl-token, wallet-adapter, AI SDK v7 (historical: replaced by the official Anthropic SDK and Gemini REST), zod, vitest; Buffer polyfill; env template; security headers | build/lint/tests | `bigint-buffer` native binding not built (npm install scripts blocked) → pure-JS fallback |
 | 1 Architecture | VERIFIED | layered `lib/` (solana, token, transaction, security, cleanup, ai, demo, api, validation, wallet); standard `ApiResponse` + `AppError` | unit | — |
 | 2 Solana + Helius | VERIFIED (live) | normalized wallet/token/tx data, SPL + Token-2022, u64 as strings, validated provider responses, history | unit + integration + mainnet | DAS NFT listing can fail for wallets with multi-MB spam metadata → reported PARTIAL/FAILED |
 | 3 Token scanner | VERIFIED (live) | mint/freeze authority, Token-2022 extensions (permanent delegate, hook, fee, non-transferable, default-frozen, paused), RugCheck, on-chain holder concentration, phishing-name detection, cNFT lure/injection detection, token age (deep scan: on-chain creation verified via initializeMint, else lower bound / unavailable) | unit + mainnet (token age: live 2026-09-25 — KNOWN / LOWER_BOUND / UNAVAILABLE and devnet separation, cross-checked independently) | wallet scan does not check age (cost); "new + active mint authority" combination not observed live |
@@ -381,7 +405,7 @@ New tests (+57):
 | 28 Input validation | VERIFIED | zod schemas on every route; body size caps | unit | — |
 | 29 AI security | VERIFIED (mock) | see Phase 8 | mock-model + status tests | live model not verified |
 | 30 Tests | PARTIAL | 289 deterministic tests / 23 files (incl. live-validation regressions; unit, integration with mocked providers, security incl. signing, send/submit, prepare, route-level submit/cleanup/diagnose, sign gate, explanation, CPI, analyze pipeline, no-server-signing, AI status, timeline, token age, Token-2022 extensions, URL reputation) | — | no browser E2E; no React component tests for SignPanel/CleanupDialog; no on-chain tests |
-| 31 Devnet | NOT_STARTED | `SOLANA_CLUSTER=devnet` supported in config | — | devnet E2E not done; requires a human with a devnet wallet to sign |
+| 31 Devnet | NOT_STARTED (superseded: devnet deployment and Guard demo since 2026-10-02, see Current status) | `SOLANA_CLUSTER=devnet` supported in config | — | devnet E2E not done; requires a human with a devnet wallet to sign |
 | 32 Mainnet safety | PARTIAL | guards for frozen, delegated, Token-2022, non-closeable, zero/insufficient SOL, ownership | unit | sign → send → confirm not verified on-chain; no real signatures |
 | 33 UI/UX | PARTIAL | dark, responsive layout, loading/empty/error/partial states; font variable fixed | headless desktop + 390 px mobile-viewport screenshots (2026-09-25: no horizontal overflow on /dashboard, /transaction) | no real device / wallet in-app browser testing |
 | 34 Landing | IMPLEMENTED | message + routes to scan / tx / demo | build | — |
@@ -414,7 +438,7 @@ New tests (+57):
 
 ## Open blockers
 
-1. **OpenAI key not verified** → live AI (FAZ 8/14/29) is unverified. The key exists only in `.env.local`; the last live attempt was rejected and it has not been re-checked. After replacing the key, use the header's "Verify AI" button (one `GET /v1/models` call).
+1. **(Historical, superseded: the AI provider is Anthropic since 2026-10-02, key verified 2026-10-10.) OpenAI key not verified** → live AI (FAZ 8/14/29) is unverified. The key exists only in `.env.local`; the last live attempt was rejected and it has not been re-checked. After replacing the key, use the header's "Verify AI" button (one `GET /v1/models` call).
 2. **No real wallet signature** → sign → send → confirm (FAZ 10/32) is unverified on every cluster, and devnet E2E (FAZ 31) has not started. No transaction has ever been signed, sent or confirmed.
 3. **No interactive browser / wallet-extension / mobile testing** (FAZ 9, 11, 12, 13, 33, 35, 41). Headless render only.
 4. **Anthropic key on the deployments** (FAZ 40): deployed to Vercel on 2026-10-03 with Helius; `ANTHROPIC_API_KEY` set on 2026-10-10 and verified (`READY`, no tokens) on both sites; a live explanation was generated on 2026-10-17 (Drift proposal #7 on presign-app: Claude, inspect tool, same verdict as the rules, valid citations, no fallback). The Gemini backup key is set and verified (`READY`, no tokens) on both sites.

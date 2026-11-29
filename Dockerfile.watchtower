@@ -3,12 +3,21 @@
 # Node built-ins only (fetch, node:sqlite): no npm install. Keep WATCH_DB on a persistent volume,
 # e.g. WATCH_DB=/data/watchtower.db with a volume mounted at /data, so subscriptions survive redeploys.
 # Run exactly one instance per bot token: Telegram allows a single getUpdates consumer.
-FROM node:24-slim
+#
+# Base image pinned by digest (audit 2026-10-18, CI-005): node:24-slim as of 2026-10-14, the same digest from Docker
+# Hub's tag API and the registry's Docker-Content-Digest header (checked 2026-10-19). Update it deliberately.
+FROM node:24-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5
 WORKDIR /app
 COPY package.json ./
 COPY watchtower ./watchtower
 COPY lib/policy/file.ts ./lib/policy/file.ts
 ENV NODE_ENV=production
-# Watchtower stops gracefully on SIGINT (finishes the cycle, closes the database).
-STOPSIGNAL SIGINT
+# Not root (CI-005): the image's built-in `node` user (uid 1000). /data is prepared for it; a volume mounted there must
+# be writable by uid 1000 too. OWNER CHECK BEFORE DEPLOYING: Railway mounts volumes as root — if the existing volume is
+# root-owned, either change its ownership once or set RAILWAY_RUN_UID=0 for that service, or the database cannot open.
+RUN mkdir -p /data && chown node:node /data
+USER node
+# Watchtower stops gracefully on SIGTERM (what Railway and Docker send) and SIGINT: it finishes the cycle and closes the
+# database.
+STOPSIGNAL SIGTERM
 CMD ["node", "watchtower/main.ts"]

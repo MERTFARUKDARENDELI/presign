@@ -56,8 +56,21 @@ export function recordAiSuccess(): void {
   state().lastOutcome = "READY";
 }
 
+/**
+ * A rejected key is INVALID_KEY; a provider outage (network, timeout, 429, 5xx) is UNAVAILABLE. A 4xx about the request
+ * itself (400, 404, 413, 422 …) says nothing about the provider: it leaves the status as it was, so one client's bad
+ * request cannot mark AI unavailable for everyone (audit 2026-10-18, AI-005).
+ */
 export function recordAiFailure(error: unknown): void {
-  state().lastOutcome = isAuthError(error) ? "INVALID_KEY" : "UNAVAILABLE";
+  if (isAuthError(error)) {
+    state().lastOutcome = "INVALID_KEY";
+    return;
+  }
+  const status = (error as { status?: unknown } | null)?.status;
+  // An exhausted credit balance also comes back as a 400, but it stops every request: that one is provider-wide.
+  const billing = /credit balance|billing/i.test(error instanceof Error ? error.message : "");
+  if (!billing && typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) return;
+  state().lastOutcome = "UNAVAILABLE";
 }
 
 export const AI_DIAGNOSTIC_TTL_MS = 10 * 60_000;

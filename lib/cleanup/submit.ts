@@ -23,7 +23,7 @@ export interface SubmitResult extends SendResult {
  * the one the user confirmed, instructions still match the intent, and the
  * owner's ed25519 signature is valid. Any mismatch is a SECURITY_BLOCK.
  */
-export async function submitSignedCleanup(signedBase64: string, expectedMessageHash: string, intent: CleanupIntent): Promise<SubmitResult> {
+export async function submitSignedCleanup(signedBase64: string, expectedMessageHash: string, intent: CleanupIntent, beforeSend?: () => Promise<void>): Promise<SubmitResult> {
   const bytes = Uint8Array.from(atob(signedBase64), (c) => c.charCodeAt(0));
 
   const hash = await messageHashOf(bytes).catch(() => null);
@@ -47,6 +47,8 @@ export async function submitSignedCleanup(signedBase64: string, expectedMessageH
     throw new AppError("SECURITY_BLOCK", "Transaction is not validly signed by the connected wallet.");
   }
 
+  // Every check passed: spend the prepare token (single use) only now, right before relaying.
+  if (beforeSend) await beforeSend();
   logger.info("cleanup.submit_attempt", { action: intent.action, wallet: maskAddress(intent.owner) });
   const sent = await sendSignedAndConfirm(signedBase64);
 

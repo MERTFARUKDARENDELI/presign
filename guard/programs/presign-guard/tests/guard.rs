@@ -303,6 +303,10 @@ fn a_compromised_proposer_cannot_strip_the_guardians() {
     let i = env.schedule(vec![env.update_config(p, vec![env.g(2)], DELAY)]).unwrap();
     env.veto(i, &g1).unwrap();
 
+    // Swap one guardian for another key, same proposer and delay: vetoable by the removed guardian.
+    let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2), attacker], DELAY)]).unwrap();
+    env.veto(i, &g0).unwrap();
+
     // Remove one guardian but shorten the delay: vetoable by that guardian.
     let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], 60)]).unwrap();
     env.veto(i, &g0).unwrap();
@@ -318,6 +322,14 @@ fn a_compromised_proposer_cannot_strip_the_guardians() {
     // Removing one honest guardian at a time: the others can veto.
     let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], DELAY)]).unwrap();
     env.veto(i, &g2).unwrap();
+
+    // A sole guardian replaced by another key, same proposer and delay: it can veto that.
+    let mut solo = Env::new(1);
+    let s0 = solo.guardians[0].insecure_clone();
+    let i = solo.schedule(vec![solo.update_config(solo.proposer.pubkey(), vec![attacker], DELAY)]).unwrap();
+    solo.veto(i, &s0).unwrap();
+    assert_eq!(solo.action(i).status, ActionStatus::Vetoed);
+    assert_eq!(solo.guard_account().guardians, vec![solo.g(0)]);
 }
 
 #[test]
@@ -328,6 +340,10 @@ fn a_guardian_cannot_block_its_own_removal_but_the_others_can() {
     let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], DELAY)]).unwrap();
     assert!(env.veto(i, &g0).unwrap_err().contains(&code(GuardError::CannotVetoOwnRemoval)));
     env.veto(i, &g1).unwrap();
+    // The order of the remaining guardians does not matter.
+    let i = env.schedule(vec![env.update_config(p, vec![env.g(2), env.g(1)], DELAY)]).unwrap();
+    assert!(env.veto(i, &g0).unwrap_err().contains(&code(GuardError::CannotVetoOwnRemoval)));
+    env.cancel(i).unwrap();
 
     // Not vetoed: after the delay the removal executes through the guard itself.
     let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], DELAY * 2)]).unwrap();

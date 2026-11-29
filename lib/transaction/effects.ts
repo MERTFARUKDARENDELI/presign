@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/solana/constants";
 import type { AccountStateChange, ConcurrentChange, SolBalanceChange, TokenBalanceChange } from "./types";
 
 /**
@@ -50,6 +51,18 @@ export function toLiteAccount(raw: unknown): LiteAccount | null {
   };
 }
 
+const TOKEN_PROGRAMS = new Set([TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]);
+
+/**
+ * A token-program account the RPC returned as raw bytes instead of jsonParsed: its token balance cannot be read, so
+ * it is unparsed, not "no token change" (audit 2026-10-18, SOL-013). Mints and other parsed types are not affected.
+ */
+function opaqueTokenAccount(raw: unknown, lite: LiteAccount | null): boolean {
+  if (!lite || lite.token || !TOKEN_PROGRAMS.has(lite.owner)) return false;
+  const data = (raw as { data?: unknown } | null)?.data;
+  return !(data !== null && typeof data === "object" && !Array.isArray(data) && "parsed" in data);
+}
+
 export interface SnapshotDiff {
   solChanges: SolBalanceChange[];
   tokenChanges: TokenBalanceChange[];
@@ -66,7 +79,7 @@ export function diffSnapshots(addresses: string[], pre: unknown[], post: unknown
     const rawPost = post[i] ?? null;
     const a = rawPre === null ? null : toLiteAccount(rawPre);
     const b = rawPost === null ? null : toLiteAccount(rawPost);
-    if ((rawPre !== null && !a) || (rawPost !== null && !b)) {
+    if ((rawPre !== null && !a) || (rawPost !== null && !b) || opaqueTokenAccount(rawPre, a) || opaqueTokenAccount(rawPost, b)) {
       out.unparsed.push(address);
       return;
     }

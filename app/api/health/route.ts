@@ -3,18 +3,23 @@ import { getAiStatus } from "@/lib/ai/status";
 import { withApi } from "@/lib/api/handler";
 import { alertWebhook } from "@/lib/api/alerts";
 import { ok } from "@/lib/api/response";
+import { sharedStoreStatus } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
-import { getCluster, isHeliusConfigured } from "@/lib/solana/config";
+import { clusterConfigError, getCluster, isHeliusConfigured } from "@/lib/solana/config";
 
 /** Capability status for the UI. Reports only booleans and status enums — never secrets, and never calls the AI provider. */
-export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, async () =>
-  ok({
-    cluster: getCluster(),
+export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, async () => {
+  // A misconfigured cluster is reported, not thrown: health must still answer (CONFIG-001).
+  const clusterError = clusterConfigError();
+  const cluster = clusterError ? "INVALID" : getCluster();
+  return ok({
+    cluster,
+    clusterError,
     helius: isHeliusConfigured(),
     publicRpcFallback: process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true",
     // RugCheck indexes mainnet only, so it is inactive on devnet.
-    rugcheck: process.env.RUGCHECK_DISABLED !== "true" && getCluster() === "mainnet-beta",
+    rugcheck: process.env.RUGCHECK_DISABLED !== "true" && cluster === "mainnet-beta",
     ai: getAiStatus(),
     // A backup model (Gemini) explains pre-sign reviews when Claude cannot; checked on demand by /api/ai/diagnose.
     aiBackup: geminiKey() !== null,
@@ -25,5 +30,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     canonicalOrigin: canonicalOrigin()?.origin ?? null,
     // Errors and outages are posted to an operator webhook (PRESIGN_ALERT_WEBHOOK_URL).
     alertWebhook: alertWebhook() !== null,
-  }),
-);
+    // Shared store for rate limits and single use across instances (booleans only). Not configured: single use is
+    // per instance. Configured but unreachable: approvals and relays are refused until it answers.
+    sharedStore: sharedStoreStatus(),
+  });
+});

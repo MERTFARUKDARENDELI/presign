@@ -77,7 +77,9 @@ export function AiChat({ walletAddress, demo = false, transactionInput, inspectI
             ? "The server's AI API key is invalid"
             : reply.unavailableReason === "REFUSED"
               ? "The AI model declined this request"
-              : "The AI provider returned an error";
+              : reply.unavailableReason === "CONTRADICTED_VERDICT"
+                ? "The AI answer contradicted Presign's deterministic verdict and was withheld"
+                : "The AI provider returned an error";
       const body = reply.available ? reply.text : `${why} — showing the deterministic security summary instead (no AI was used).\n\n${reply.deterministicFallback ?? ""}`;
       setMessages([...next, { role: "assistant", content: body, meta: reply }]);
     } catch (e) {

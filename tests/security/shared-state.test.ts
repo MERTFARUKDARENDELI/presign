@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isAppError } from "@/lib/api/errors";
 import { withApi } from "@/lib/api/handler";
-import { checkRateLimit, clientKey, resetRateLimits } from "@/lib/api/rate-limit";
+import { addressBucket, checkRateLimit, checkRateLimitShared, clientKey, resetRateLimits } from "@/lib/api/rate-limit";
+import { resetSharedStoreCircuit, sharedStoreStatus } from "@/lib/api/shared-store";
 import { consumeOnce, resetReplayRegistry } from "@/lib/presign/replay";
 
 const STORE = "https://presign-test.upstash.io";
@@ -9,6 +10,7 @@ const STORE = "https://presign-test.upstash.io";
 beforeEach(() => {
   resetReplayRegistry();
   resetRateLimits();
+  resetSharedStoreCircuit();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -75,14 +77,38 @@ describe("shared store (Upstash Redis REST / Vercel KV) when configured", () => 
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("if the store does not answer, single use falls back to this instance's memory", async () => {
+  // Audit 2026-10-18 (OPS-001): a configured store that did not answer made single use per instance — another
+  // instance accepted the same approval again — and every request waited 1.5 s for it, with no breaker.
+  it("if a configured store does not answer, single use is refused (503), never claimed in one instance's memory", async () => {
     configure();
     vi.stubGlobal("fetch", vi.fn(async () => {
       throw new Error("network down");
     }));
     const now = Date.now();
-    expect(await consumeOnce("own", "n-1", now + 60_000, now)).toBe(true);
-    expect(await consumeOnce("own", "n-1", now + 60_000, now)).toBe(false);
+    let error: unknown;
+    try {
+      await consumeOnce("approve", "rid-x", now + 60_000, now);
+    } catch (e) {
+      error = e;
+    }
+    expect(isAppError(error) && error.status === 503 && (error.details as { reason?: string }).reason === "SHARED_STORE_UNAVAILABLE").toBe(true);
+    resetSharedStoreCircuit();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ result: "OK" }))));
+    // Once it answers, the claim goes to the store (the failed attempt took nothing locally).
+    expect(await consumeOnce("approve", "rid-x", now + 60_000, now)).toBe(true);
+  });
+
+  it("a store that keeps failing is skipped for 30 s after 3 failures (no per-request wait); rate limits use memory", async () => {
+    configure();
+    const fetchMock = vi.fn(async () => {
+      throw new Error("timeout");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const now = Date.now();
+    for (let i = 0; i < 5; i++) expect((await checkRateLimitShared("route:x", 100, 60_000, now)).allowed).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(sharedStoreStatus(now)).toEqual({ configured: true, reachable: false, circuitOpen: true });
+    expect(sharedStoreStatus(now + 31_000).circuitOpen).toBe(false);
   });
 
   it("route limits are counted on the shared store", async () => {
@@ -103,6 +129,28 @@ describe("shared store (Upstash Redis REST / Vercel KV) when configured", () => 
   });
 });
 
+// Audit 2026-10-18 (OPS-001): per-client limits only; many clients together could run up the AI provider bill.
+describe("global caps shared by all clients", () => {
+  it("a route with a global cap refuses everyone once it is used up, whichever client asks", async () => {
+    vi.stubEnv("PRESIGN_TRUSTED_PROXY_HOPS", "1");
+    const { aiDailyCap } = await import("@/lib/api/handler");
+    vi.stubEnv("PRESIGN_AI_DAILY_LIMIT", "3");
+    const cap = aiDailyCap();
+    expect(cap).toEqual({ name: "ai", limit: 3, windowMs: 86_400_000 });
+    const a = withApi({ name: "ai-a", limit: 100, windowMs: 60_000, global: cap }, async () => new Response("ok"));
+    const b = withApi({ name: "ai-b", limit: 100, windowMs: 60_000, global: cap }, async () => new Response("ok"));
+    const from = (ip: string) => new Request("https://presign-app.vercel.app/api/x", { headers: { "x-forwarded-for": ip } });
+    expect((await a(from("1.1.1.1"))).status).toBe(200);
+    expect((await b(from("2.2.2.2"))).status).toBe(200);
+    expect((await a(from("3.3.3.3"))).status).toBe(200);
+    const refused = await b(from("4.4.4.4"));
+    expect(refused.status).toBe(429);
+    expect(await refused.text()).toContain("daily capacity");
+    vi.stubEnv("PRESIGN_AI_DAILY_LIMIT", "not-a-number");
+    expect(aiDailyCap().limit).toBe(2_000);
+  });
+});
+
 describe("client address", () => {
   it("on Vercel, the platform's own address header wins over a client-supplied X-Forwarded-For", () => {
     vi.stubEnv("VERCEL", "1");
@@ -117,6 +165,18 @@ describe("client address", () => {
     expect(clientKey(r)).toBe("10.0.0.1");
     vi.stubEnv("PRESIGN_TRUSTED_PROXY_HOPS", "2");
     expect(clientKey(r)).toBe("9.9.9.9");
+  });
+
+  // Audit 2026-10-18 (OPS-001): 50 addresses of one /64 were 50 buckets.
+  it("IPv6 addresses share the bucket of their /64; IPv4 and IPv4-mapped addresses are kept", () => {
+    const a = addressBucket("2001:db8:abcd:12:1::1");
+    expect(a).toBe("2001:db8:abcd:12::/64");
+    for (const ip of ["2001:0db8:abcd:0012:ffff:ffff:ffff:ffff", "2001:db8:abcd:12::99", "[2001:db8:abcd:12::5]:443", "2001:DB8:ABCD:12:0:0:0:7%eth0"]) expect(addressBucket(ip), ip).toBe(a);
+    expect(addressBucket("2001:db8:abcd:13::1")).not.toBe(a);
+    expect(addressBucket("::ffff:1.2.3.4")).toBe("1.2.3.4");
+    expect(addressBucket("1.2.3.4")).toBe("1.2.3.4");
+    vi.stubEnv("VERCEL", "1");
+    expect(clientKey(new Request("https://presign-app.vercel.app/api/x", { headers: { "x-vercel-forwarded-for": "2001:db8:abcd:12::77" } }))).toBe(a);
   });
 
   it("without a trusted proxy, X-Forwarded-For and X-Real-IP are client-controlled: everyone shares one bucket", () => {

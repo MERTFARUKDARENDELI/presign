@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -11,6 +14,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "build:extension": "node scripts/build-extension.mjs",
     "build:extension:dev": "node scripts/build-extension.mjs --dev",
+    "package:extension": "node scripts/build-extension.mjs && node scripts/package-extension.mjs",
     "test": "vitest run",
     "audit:gate": "node scripts/audit-gate.mjs",
     "watchtower": "node --env-file-if-exists=.env.local watchtower/main.ts",
@@ -40,11 +44,14 @@
   "devDependencies": {
     "@sqds/multisig": "^2.1.4",
     "@tailwindcss/postcss": "^4",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "^24.13.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
+    "jsdom": "30.1.2",
     "rolldown": "^1.2.9",
     "shadcn": "^4.21.2",
     "tailwindcss": "^4",

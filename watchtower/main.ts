@@ -24,13 +24,20 @@
  *   WATCH_DB             SQLite file (default .watchtower.db)
  *   ALERT_EXISTING=true  alert WATCH_* targets' already-pending items on first start
  *   PRESIGN_POLICY_FILE  team policy JSON (one policy, or an array keyed by `multisig`) checked on every proposal
+ *   PRESIGN_SERVICE_TOKEN  the Presign API's separate rate-limit budget for this Watchtower (same value on both sides)
+ *
+ * Delivery is at least once: a target's new state is saved only after every alert for it was accepted by every
+ * channel; otherwise the next cycle finds the same events and sends them again (a duplicate beats a lost alert).
+ * Polling is not real time: a proposal can be approved and executed between two polls (POLL_SECONDS), so Watchtower
+ * explains proposals to the signers; it does not stop anyone from signing.
  */
 import type { InspectResult, ProposalInspection } from "../lib/multisig/types.ts";
 import type { GuardActionInspection } from "../lib/guard/types.ts";
 import { readFileSync } from "node:fs";
-import { firstAddress, parsePolicyFile, policyFor, type PolicyJson } from "../lib/policy/file.ts";
+import { parsePolicyFile, type PolicyJson } from "../lib/policy/file.ts";
 import { handleMessage, type IncomingMessage } from "./bot.ts";
-import { diffGuard, diffOverview, formatAlert, formatGuardAlert, type Alert } from "./core.ts";
+import { diffGuard, diffOverview, formatAlert, formatGuardAlert } from "./core.ts";
+import { deliver, inspectApi, RetryAfter, sendTelegram, telegram, type IoDeps } from "./io.ts";
 import { createRateLimiter, cycleTargets, LIMITS, runLimited, type RateLimiter } from "./limits.ts";
 import { ENV_CHAT, WatchStore, type TargetKind } from "./store.ts";
 
@@ -62,6 +69,7 @@ function config() {
     token: process.env.TELEGRAM_BOT_TOKEN || null,
     envChat: process.env.TELEGRAM_CHAT_ID || null,
     webhook: process.env.ALERT_WEBHOOK_URL || null,
+    serviceToken: process.env.PRESIGN_SERVICE_TOKEN || null,
     db: process.env.WATCH_DB || ".watchtower.db",
     alertExisting: process.env.ALERT_EXISTING === "true",
     once: process.argv.includes("--once"),
@@ -79,58 +87,26 @@ function log(event: string, fields: Record<string, unknown> = {}) {
   console.log(JSON.stringify({ at: new Date().toISOString(), event, ...fields }));
 }
 
-async function inspect(cfg: Config, input: string): Promise<InspectResult> {
-  const policy = policyFor(cfg.policies, firstAddress(input)) ?? undefined;
-  const res = await fetch(`${cfg.api}/api/multisig/inspect`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input, policy }), signal: AbortSignal.timeout(90_000) });
-  const body = (await res.json()) as { success: boolean; data: InspectResult | null; error: { code: string; message: string } | null };
-  if (!res.ok || !body.success || !body.data) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
-  return body.data;
-}
+const deps: IoDeps = { fetch: (url, init) => fetch(url, init), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log };
+const inspect = (cfg: Config, input: string): Promise<InspectResult> => inspectApi(cfg, input, deps);
 
-/** Telegram Bot API call. Never log the URL: it contains the bot token. */
-async function telegram<T>(cfg: Config, method: string, body: object, timeoutMs = 15_000): Promise<T | null> {
-  if (!cfg.token) return null;
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${cfg.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
-    const j = (await res.json()) as { ok: boolean; result?: T; description?: string };
-    if (!j.ok) log("telegram.error", { method, description: j.description ?? `HTTP ${res.status}` });
-    return j.ok ? (j.result ?? null) : null;
-  } catch (error) {
-    log("telegram.unreachable", { method, error: error instanceof Error ? error.name : "unknown" });
-    return null;
-  }
-}
-
-async function sendTelegram(cfg: Config, chat: string, html: string) {
-  await telegram(cfg, "sendMessage", { chat_id: chat, text: html, parse_mode: "HTML", disable_web_page_preview: true });
-}
-
-async function deliver(cfg: Config, chats: string[], alert: Alert) {
-  console.log(`\n${alert.text}\n`);
-  for (const chat of chats) {
-    if (chat === ENV_CHAT) {
-      if (cfg.envChat) await sendTelegram(cfg, cfg.envChat, alert.html);
-      if (cfg.webhook) {
-        const res = await fetch(cfg.webhook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: alert.text, content: alert.text.slice(0, 1990) }), signal: AbortSignal.timeout(15_000) }).catch(() => null);
-        log("delivery.webhook", { ok: res?.ok ?? false, status: res?.status ?? null });
-      }
-    } else {
-      await sendTelegram(cfg, chat, alert.html);
-    }
-  }
-}
+/** Set by a 429 from the Presign API: no polling until then (OPS-004). */
+let backoffUntil = 0;
 
 async function pollTarget(cfg: Config, store: WatchStore, target: string, kind: TargetKind) {
+  if (Date.now() < backoffUntil) return;
   let r: InspectResult;
   try {
     r = await inspect(cfg, target);
   } catch (error) {
+    if (error instanceof RetryAfter) backoffUntil = Math.max(backoffUntil, Date.now() + error.ms);
     log("poll.failed", { target, error: error instanceof Error ? error.message : "unknown" });
     return;
   }
   const chats = store.chatsFor(target);
   const alertExisting = cfg.alertExisting && chats.includes(ENV_CHAT);
   const now = Math.floor(Date.now() / 1000);
+  let delivered = true;
   if (r.kind === "multisig") {
     const { events, next } = diffOverview(store.state(), r.overview, alertExisting);
     for (const event of events) {
@@ -139,10 +115,10 @@ async function pollTarget(cfg: Config, store: WatchStore, target: string, kind: 
         const d = await inspect(cfg, `${event.multisig} #${event.index}`).catch(() => null);
         inspection = d?.kind === "proposal" ? d.inspection : null;
       }
-      await deliver(cfg, chats, formatAlert(event, cfg.publicUrl, inspection));
+      if (!(await deliver(cfg, chats, formatAlert(event, cfg.publicUrl, inspection), deps))) delivered = false;
     }
-    store.saveTarget(target, next);
-    log("poll.ok", { target, kind, events: events.length });
+    if (delivered) store.saveTarget(target, next);
+    log(delivered ? "poll.ok" : "delivery.failed_will_retry", { target, kind, events: events.length });
   } else if (r.kind === "guard") {
     const { events, next } = diffGuard(store.state(), r.overview, alertExisting);
     for (const event of events) {
@@ -151,10 +127,10 @@ async function pollTarget(cfg: Config, store: WatchStore, target: string, kind: 
         const d = await inspect(cfg, event.action).catch(() => null);
         inspection = d?.kind === "guard-action" ? d.inspection : null;
       }
-      await deliver(cfg, chats, formatGuardAlert(event, cfg.publicUrl, now, inspection));
+      if (!(await deliver(cfg, chats, formatGuardAlert(event, cfg.publicUrl, now, inspection), deps))) delivered = false;
     }
-    store.saveTarget(target, next);
-    log("poll.ok", { target, kind, events: events.length });
+    if (delivered) store.saveTarget(target, next);
+    log(delivered ? "poll.ok" : "delivery.failed_will_retry", { target, kind, events: events.length });
   } else {
     log("poll.unexpected_kind", { target, kind: r.kind });
   }
@@ -167,25 +143,32 @@ interface TgUpdate {
 
 async function pollBot(cfg: Config, store: WatchStore, limiter: RateLimiter, waitSeconds: number) {
   const offset = Number(store.getMeta("telegram_offset") ?? 0);
-  const updates = (await telegram<TgUpdate[]>(cfg, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: ["message"] }, (waitSeconds + 10) * 1000)) ?? [];
+  const updates = (await telegram<TgUpdate[]>(cfg, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: ["message"] }, deps, (waitSeconds + 10) * 1000)).result ?? [];
   for (const u of updates) {
-    store.setMeta("telegram_offset", String(u.update_id + 1));
-    const m = u.message;
-    if (!m?.text || !m.from) continue;
-    const msg: IncomingMessage = { chat: String(m.chat.id), chatType: m.chat.type, user: String(m.from.id), text: m.text };
-    const reply = await handleMessage(msg, {
-      store,
-      inspect: (input) => inspect(cfg, input),
-      isAdmin: async (chat, user) => {
-        const member = await telegram<{ status: string }>(cfg, "getChatMember", { chat_id: chat, user_id: Number(user) });
-        return member?.status === "creator" || member?.status === "administrator";
-      },
-      baseUrl: cfg.publicUrl,
-      now: () => Math.floor(Date.now() / 1000),
-      limiter,
-    });
-    if (reply) await sendTelegram(cfg, msg.chat, reply);
-    log("bot.command", { chatType: msg.chatType, handled: reply !== null });
+    // The offset moves past an update only once it was handled (OPS-002: it was saved first, so a crash lost the
+    // command); a command that throws is logged and skipped, not retried forever.
+    try {
+      const m = u.message;
+      if (!m?.text || !m.from) continue;
+      const msg: IncomingMessage = { chat: String(m.chat.id), chatType: m.chat.type, user: String(m.from.id), text: m.text };
+      const reply = await handleMessage(msg, {
+        store,
+        inspect: (input) => inspect(cfg, input),
+        isAdmin: async (chat, user) => {
+          const member = (await telegram<{ status: string }>(cfg, "getChatMember", { chat_id: chat, user_id: Number(user) }, deps)).result;
+          return member?.status === "creator" || member?.status === "administrator";
+        },
+        baseUrl: cfg.publicUrl,
+        now: () => Math.floor(Date.now() / 1000),
+        limiter,
+      });
+      if (reply) await sendTelegram(cfg, msg.chat, reply, deps);
+      log("bot.command", { chatType: msg.chatType, handled: reply !== null });
+    } catch (error) {
+      log("bot.command_failed", { error: error instanceof Error ? error.name : "unknown" });
+    } finally {
+      store.setMeta("telegram_offset", String(u.update_id + 1));
+    }
   }
 }
 
@@ -198,10 +181,13 @@ async function main() {
   log("watchtower.start", { api: cfg.api, pollSeconds: cfg.pollMs / 1000, bot: Boolean(cfg.token), envTargets: cfg.multisigs.length + cfg.guards.length, webhook: Boolean(cfg.webhook), policies: cfg.policies.length });
 
   let stopping = false;
-  process.on("SIGINT", () => {
-    stopping = true;
-    log("watchtower.stop");
-  });
+  // SIGTERM is what Railway / Docker send on redeploy: stop after the current cycle, with the store closed cleanly.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      stopping = true;
+      log("watchtower.stop", { signal });
+    });
+  }
   let lastPoll = 0;
   let cursor = 0;
   do {

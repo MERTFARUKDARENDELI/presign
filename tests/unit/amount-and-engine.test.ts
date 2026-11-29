@@ -58,6 +58,27 @@ describe("deterministic risk engine", () => {
     expect(computeScore(input.signals)).toBe(100);
   });
 
+  it("one signal per code: the most severe occurrence, whatever the order, with the evidence of all of them", () => {
+    const evidence = ["e1", "e2", "e3"].map((id) => ({ id, source: "ONCHAIN_RPC" as const, label: id, observed: true }));
+    const a = buildAssessment({
+      category: "transaction",
+      signals: [
+        { code: "X", title: "mild", description: "", severity: "HIGH", evidenceIds: ["e1"] },
+        { code: "Y", title: "other", description: "", severity: "MEDIUM", evidenceIds: ["e3"] },
+        { code: "X", title: "severe", description: "", severity: "CRITICAL", evidenceIds: ["e2"] },
+        { code: "X", title: "mild again", description: "", severity: "HIGH", evidenceIds: ["e1", "e3"] },
+      ],
+      evidence,
+      sources: [],
+      status: "COMPLETE",
+    });
+    expect(a.level).toBe("CRITICAL");
+    expect(a.signals.map((s) => [s.code, s.title, s.severity, s.evidenceIds])).toEqual([
+      ["X", "severe", "CRITICAL", ["e1", "e2", "e3"]],
+      ["Y", "other", "MEDIUM", ["e3"]],
+    ]);
+  });
+
   it("refuses signals without evidence (AI/rules cannot invent facts)", () => {
     expect(() =>
       buildAssessment({ category: "token", signals: [{ code: "X", title: "", description: "", severity: "HIGH", evidenceIds: [] }], evidence: [], sources: [], status: "COMPLETE" }),

@@ -1,3 +1,4 @@
+import { assertSameOriginRequest } from "@/lib/api/same-origin";
 import { readJsonBody, withApi } from "@/lib/api/handler";
 import { ok } from "@/lib/api/response";
 import { signingAnalyzeSchema } from "@/lib/presign/schemas";
@@ -11,6 +12,7 @@ export const maxDuration = 45;
  * human decision (+ the unchanged machine gate) → session-bound analysis token.
  */
 export const POST = withApi({ name: "presign-analyze", limit: 15, windowMs: 60_000 }, async (request) => {
+  assertSameOriginRequest(request);
   const body = signingAnalyzeSchema.parse(await readJsonBody(request, 24_000));
   const { sid, setCookie } = ensureSession(request);
   const review = await analyzeSigning(body, sid);

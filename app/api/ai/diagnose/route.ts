@@ -9,7 +9,8 @@ import { ok } from "@/lib/api/response";
  * generates tokens. Cached server-side and rate limited; returns only status
  * enums and the backup's model name — never a key or provider output.
  */
-export const POST = withApi({ name: "ai-diagnose", limit: 3, windowMs: 60_000 }, async () => {
+// Also capped for all clients together (OPS-007): the check is cached, but the endpoint is public.
+export const POST = withApi({ name: "ai-diagnose", limit: 3, windowMs: 60_000, global: { name: "ai-diagnose", limit: 60, windowMs: 3_600_000 } }, async () => {
   const [claude, backup] = await Promise.all([diagnoseAi(), diagnoseGemini()]);
   return ok({ ...claude, backup });
 });

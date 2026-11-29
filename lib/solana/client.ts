@@ -29,6 +29,8 @@ export class RpcRequestError extends Error {
     message: string,
     readonly retryable: boolean,
     readonly rpcCode?: number,
+    /** This provider cannot serve the request (rejected key, plan, routing); the next provider may. Not retried on the same provider. */
+    readonly providerSpecific = false,
   ) {
     super(message);
     this.name = "RpcRequestError";
@@ -102,7 +104,9 @@ async function callProvider<T>(
 
   if (!response.ok) {
     const retryable = response.status === 429 || response.status >= 500;
-    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable);
+    // Any other HTTP rejection is about this provider, not the request: 401/403 for an invalid, expired or revoked
+    // key, 402/404/405 for a plan or URL problem. A request with bad params comes back as a JSON-RPC error instead.
+    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable, undefined, !retryable);
   }
 
   let body: unknown;
@@ -120,7 +124,8 @@ async function callProvider<T>(
     const code = typeof obj.error.code === "number" ? obj.error.code : undefined;
     // -32005 node behind / -32004 block not available / -32016 min context slot not reached / -32603 internal are transient.
     const retryable = code === -32005 || code === -32004 || code === -32016 || code === -32603 || code === 429;
-    throw new RpcRequestError(`RPC error ${code ?? "?"}: ${String(obj.error.message ?? "").slice(0, 200)}`, retryable, code);
+    // -32601 method not found: this provider (or its plan) lacks the method; another provider may have it (audit SOL-014).
+    throw new RpcRequestError(`RPC error ${code ?? "?"}: ${String(obj.error.message ?? "").slice(0, 200)}`, retryable, code, code === -32601);
   }
   if (!("result" in obj)) {
     throw new RpcRequestError("RPC response missing result", true);
@@ -159,6 +164,7 @@ export async function rpcCall<T>(
         return { result, source: provider.source, fallbackUsed: index > 0 };
       } catch (error) {
         lastError = error instanceof RpcRequestError ? error : new RpcRequestError("RPC failure", true);
+        if (lastError.providerSpecific) break;
         if (!lastError.retryable) {
           // Deterministic error (bad params, not found): another provider will answer the same.
           throw new AppError("RPC_ERROR", "The Solana RPC rejected the request.", {

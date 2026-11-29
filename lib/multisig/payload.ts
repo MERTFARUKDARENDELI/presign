@@ -5,13 +5,13 @@ import { markGuardHolders } from "@/lib/guard/holders";
 import { checkUpgrades } from "@/lib/verify/upgrade";
 import { isAppError } from "@/lib/api/errors";
 import { logger } from "@/lib/api/logger";
-import { evaluateTransactionRisk } from "@/lib/security/rules/transaction";
+import { evaluateTransactionRisk, idlUnverifiedInstructions } from "@/lib/security/rules/transaction";
 import type { AnalysisStatus } from "@/lib/security/types";
 import { toVersionedTransaction } from "@/lib/squads/decode";
 import { ephemeralSignerPda } from "@/lib/squads/pda";
 import type { SquadsMessage } from "@/lib/squads/types";
 import { decodeTransaction } from "@/lib/transaction/decoder";
-import { applyInnerInstructions } from "@/lib/transaction/inner";
+import { applyInnerInstructions, noteMalformedInner } from "@/lib/transaction/inner";
 import { resolveLookupTables, simulateTransaction } from "@/lib/transaction/simulate";
 import type { DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
 import { findPrivilegedActions } from "./privileged";
@@ -144,10 +144,10 @@ export async function buildVaultPayload(
       const sim = await simulatePayload(promoted?.message ?? message, promoted?.lookups ?? lookups, base.vault, ctx.feePayers);
       if (promoted) sim.effects.notes.push("The proposal loads program ids from an address lookup table; for this simulation they were listed directly. The instructions are the same.");
       effects = sim.effects;
-      effectsStatus = sim.effects.stale ? "PARTIAL" : "COMPLETE";
+      effectsStatus = sim.effectsStatus;
       owners = sim.tokenAccountOwners;
       payload.simulatedFeePayer = sim.feePayer;
-      applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION");
+      if (noteMalformedInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
     } catch (error) {
       payload.simulationNote = "Not simulated: the simulation could not be performed.";
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") logger.warn("multisig.payload_simulation_error", { error: error instanceof Error ? error.name : "unknown" });
@@ -155,10 +155,18 @@ export async function buildVaultPayload(
   }
 
   await enrichWithAnchorIdl(decoded);
-  const partial = !decoded.lookupTablesResolved || decoded.undecodedInstructions.length > 0;
+  // An instruction named only from an unidentified program's own IDL (or decoded partly) is not verified content.
+  const idlOnly = idlUnverifiedInstructions(decoded).filter((i) => i.parentIndex === undefined).length;
+  const partial = !decoded.lookupTablesResolved || decoded.undecodedInstructions.length > 0 || idlOnly > 0;
   payload.decoded = decoded;
   payload.status = partial ? "PARTIAL" : "DECODED";
-  payload.detail = !decoded.lookupTablesResolved ? "Address lookup tables of the proposal could not be resolved." : decoded.undecodedInstructions.length ? `${decoded.undecodedInstructions.length} instruction(s) of the proposal could not be decoded.` : null;
+  payload.detail = !decoded.lookupTablesResolved
+    ? "Address lookup tables of the proposal could not be resolved."
+    : decoded.undecodedInstructions.length
+      ? `${decoded.undecodedInstructions.length} instruction(s) of the proposal could not be decoded.`
+      : idlOnly
+        ? `${idlOnly} instruction(s) of the proposal are named only from an IDL that does not verify them (an unidentified program's own IDL, or a partial decode).`
+        : null;
   payload.privileged = await markGuardHolders(findPrivilegedActions(decoded, ctx.label, ctx.controlled, ctx.members), base.vault ? [base.vault] : []);
   payload.scheduled = await analyzeGuardSchedules(decoded, ctx.controlled, ctx.members, ctx.label);
   payload.upgrades = await checkUpgrades(decoded);

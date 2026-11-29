@@ -55,10 +55,21 @@ export function assertSignalsHaveEvidence(
   }
 }
 
+/**
+ * One signal per code. A rule that fires several times under one code (an approval or a close per account,
+ * an upgrade authority made immutable here and handed to another key there) keeps its most severe
+ * occurrence and the evidence of all of them, whichever order they were emitted in.
+ */
 function dedupeSignals(signals: RiskSignal[]): RiskSignal[] {
   const seen = new Map<string, RiskSignal>();
   for (const s of signals) {
-    if (!seen.has(s.code)) seen.set(s.code, s);
+    const kept = seen.get(s.code);
+    if (!kept) {
+      seen.set(s.code, s);
+      continue;
+    }
+    const evidenceIds = [...new Set([...kept.evidenceIds, ...s.evidenceIds])];
+    seen.set(s.code, { ...(SEVERITY_WEIGHT[s.severity] > SEVERITY_WEIGHT[kept.severity] ? s : kept), evidenceIds });
   }
   return [...seen.values()];
 }

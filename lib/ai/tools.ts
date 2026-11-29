@@ -8,7 +8,7 @@ import type { TokenSecurityReport } from "@/lib/token/report";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { isValidPublicKey } from "@/lib/validation/schemas";
 import type { WalletSecurityScan } from "@/lib/wallet/scan-core";
-import { sanitizeForAi } from "./sanitize";
+import { sanitizeForAi, untrustedDeep, wrapUntrusted } from "./sanitize";
 
 /**
  * Deterministic backend tools exposed to the model. Tools only READ and
@@ -36,7 +36,8 @@ function riskView(r: RiskAssessment) {
     status: r.status,
     score: r.score,
     summary: r.summary,
-    signals: r.signals.map((s) => ({ code: s.code, title: s.title, severity: s.severity, description: s.description, evidenceIds: s.evidenceIds })),
+    // Titles and descriptions quote token names, memos and program-supplied names: data, not instructions (AI-004).
+    signals: r.signals.map((s) => ({ code: s.code, title: wrapUntrusted(s.title), severity: s.severity, description: wrapUntrusted(s.description), evidenceIds: s.evidenceIds })),
     evidence: r.evidence,
     sources: r.sources,
   };
@@ -86,7 +87,11 @@ export function transactionView(a: TransactionAnalysis) {
       signers: a.decoded.signers,
       programs: a.decoded.programs,
       usesDurableNonce: a.decoded.usesDurableNonce,
-      instructions: a.decoded.instructions.map((i) => ({ index: i.index, type: i.type, program: i.programName, info: i.info })),
+      // A name taken from a program's own IDL, or of an unidentified program, is what its author chose (AI-004).
+      instructions: a.decoded.instructions.map((i) => {
+        const authorNamed = Boolean(i.info._decodedBy) || i.programTrust === "unknown";
+        return { index: i.index, type: authorNamed ? wrapUntrusted(i.type) : i.type, program: authorNamed ? wrapUntrusted(i.programName) : i.programName, info: authorNamed ? untrustedDeep(i.info) : i.info };
+      }),
       solTransfers: a.decoded.solTransfers,
       tokenTransfers: a.decoded.tokenTransfers,
       approvals: a.decoded.approvals,
@@ -115,11 +120,11 @@ export function proposalView(i: ProposalInspection) {
       : "UNAVAILABLE",
     gate: i.gate,
     gateMeaning: GATE_MEANING[i.gate],
-    signerBrief: i.brief,
+    signerBrief: untrustedDeep(i.brief),
     authorityChanges: i.analysis.payloads.flatMap((p) =>
       p.privileged.map((a) => ({
-        action: a.action,
-        program: a.programName,
+        action: a.source === "ANCHOR_IDL" ? wrapUntrusted(a.action) : a.action,
+        program: a.source === "ANCHOR_IDL" ? wrapUntrusted(a.programName) : a.programName,
         target: a.target,
         newAuthority: a.newAuthority,
         whoControlsItAfterwards: a.control ? CONTROL_TEXT[a.control] : "unknown",
@@ -151,9 +156,10 @@ export function multisigView(o: MultisigOverview) {
 function inspectView(r: InspectResult) {
   if (r.kind === "proposal") return proposalView(r.inspection);
   if (r.kind === "multisig") return multisigView(r.overview);
-  if (r.kind === "guard") return { kind: "PRESIGN_GUARD", guard: r.overview.guard, account: r.overview.account, posture: riskView(r.overview.posture), actions: r.overview.actions };
+  if (r.kind === "guard") return { kind: "PRESIGN_GUARD", guard: r.overview.guard, account: r.overview.account, posture: riskView(r.overview.posture), actions: r.overview.actions.map((x) => ({ ...x, memo: wrapUntrusted(x.memo) })) };
   const g = r.inspection;
-  return { kind: "PRESIGN_GUARD_ACTION", guard: g.guard, address: g.address, action: g.action, scheduled: g.scheduled, gate: g.gate, gateMeaning: GATE_MEANING[g.gate], now: g.now, risk: riskView(g.risk) };
+  // The scheduled instructions and their memo are the proposer's: untrusted as a whole.
+  return { kind: "PRESIGN_GUARD_ACTION", guard: g.guard, address: g.address, action: { ...g.action, memo: wrapUntrusted(g.action.memo) }, scheduled: untrustedDeep(g.scheduled), gate: g.gate, gateMeaning: GATE_MEANING[g.gate], now: g.now, risk: riskView(g.risk) };
 }
 
 type ToolInput = Record<string, unknown>;

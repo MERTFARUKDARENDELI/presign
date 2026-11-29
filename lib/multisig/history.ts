@@ -24,8 +24,14 @@ import type { NonceSignedAction, ProposalHistory } from "./types";
  */
 
 /** Landed transactions checked per proposal (the oldest one, which usually creates it, plus the most recent). */
-export const HISTORY_LIMIT = 10;
-const SIGNATURE_PAGE = 25;
+export const HISTORY_LIMIT = 24;
+/**
+ * Signatures are read page by page back to the proposal's creation. One 25-row page could be buried by ~25 cheap
+ * transactions that merely reference the proposal, and the history still read as complete (audit 2026-10-18,
+ * SOL-005). Past the page cap, or past HISTORY_LIMIT landed transactions, the history is PARTIAL — never OK.
+ */
+export const SIGNATURE_PAGE = 1_000;
+const MAX_SIGNATURE_PAGES = 3;
 const CONCURRENCY = 4;
 /** SystemInstruction::AdvanceNonceAccount, as a little-endian u32. */
 const ADVANCE_NONCE = 4;
@@ -150,13 +156,24 @@ async function check(signature: string, proposal: string): Promise<NonceSignedAc
 }
 
 export async function loadProposalHistory(proposal: string): Promise<ProposalHistory> {
-  let rows: SignatureRow[];
+  const rows: SignatureRow[] = [];
+  let reachedStart = false;
   try {
-    const res = await rpcCall<unknown[]>("getSignaturesForAddress", [proposal, { limit: SIGNATURE_PAGE, commitment: "confirmed" }]);
-    rows = (Array.isArray(res.result) ? res.result : []).filter(isRow);
+    let before: string | undefined;
+    for (let page = 0; page < MAX_SIGNATURE_PAGES; page++) {
+      const res = await rpcCall<unknown[]>("getSignaturesForAddress", [proposal, { limit: SIGNATURE_PAGE, commitment: "confirmed", ...(before ? { before } : {}) }]);
+      if (!Array.isArray(res.result)) throw new Error("malformed signature list");
+      const batch = res.result.filter(isRow);
+      rows.push(...batch);
+      if (res.result.length < SIGNATURE_PAGE || batch.length === 0) {
+        reachedStart = true;
+        break;
+      }
+      before = batch[batch.length - 1].signature;
+    }
   } catch {
-    logger.warn("multisig.history_unavailable", { stage: "signatures" });
-    return { status: "FAILED", checked: 0, nonceSigned: [] };
+    logger.warn("multisig.history_unavailable", { stage: "signatures", pages: rows.length ? "partial" : "none" });
+    if (rows.length === 0) return { status: "FAILED", checked: 0, nonceSigned: [] };
   }
   // Newest first. Failed transactions changed nothing.
   const landed = rows.filter((r) => r.err === null || r.err === undefined);
@@ -171,8 +188,16 @@ export async function loadProposalHistory(proposal: string): Promise<ProposalHis
     }
   }
   if (failed) logger.warn("multisig.history_unavailable", { stage: "transactions", failed });
-  const complete = failed === 0 && landed.length === picked.length && rows.length < SIGNATURE_PAGE;
+  const complete = failed === 0 && landed.length === picked.length && reachedStart;
   // Oldest first reads like a timeline.
   found.sort((a, b) => a.slot - b.slot);
   return { status: picked.length > 0 && failed === picked.length ? "FAILED" : complete ? "OK" : "PARTIAL", checked: picked.length - failed, nonceSigned: found };
+}
+
+/** The histories of several proposals as one: the worst status, every vote signed in advance. */
+export function combineHistories(histories: ProposalHistory[]): ProposalHistory | null {
+  if (histories.length === 0) return null;
+  const status = histories.some((h) => h.status === "FAILED") ? "FAILED" : histories.some((h) => h.status === "PARTIAL") ? "PARTIAL" : "OK";
+  const nonceSigned = histories.flatMap((h) => h.nonceSigned).sort((a, b) => a.slot - b.slot);
+  return { status, checked: histories.reduce((n, h) => n + h.checked, 0), nonceSigned };
 }

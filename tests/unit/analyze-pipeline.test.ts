@@ -9,11 +9,19 @@ import type { TransactionEffects } from "@/lib/transaction/types";
 import { messageHashOfTx } from "@/lib/wallet/signing";
 import { ATTACKER, buildTx, MINT, WALLET, WALLET_ATA } from "../helpers/fixtures";
 
-// Full input → decode → simulate → CPI → risk pipeline; only the simulation RPC edge is mocked.
+// Full input → decode → simulate → CPI → risk pipeline; only the RPC edge is mocked: the simulation, and the
+// recipients' history (address-poisoning check, which the analysis API runs since audit API-001) — no earlier contact.
 vi.mock("@/lib/transaction/simulate", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   simulateTransaction: vi.fn(),
   resolveLookupTables: vi.fn(),
+}));
+vi.mock("@/lib/solana/client", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  rpcCall: vi.fn(async (method: string) => {
+    if (method === "getSignaturesForAddress") return { result: [], source: "HELIUS_RPC", fallbackUsed: false };
+    throw new Error(`unexpected rpc ${method}`);
+  }),
 }));
 
 const simulate = vi.mocked(simulateTransaction);
@@ -31,7 +39,7 @@ function effects(overrides: Partial<TransactionEffects> = {}): TransactionEffect
 }
 
 function sim(e: TransactionEffects, extra: Partial<SimulationOutput> = {}) {
-  simulate.mockResolvedValue({ effects: e, tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null, ...extra });
+  simulate.mockResolvedValue({ effects: e, effectsStatus: e.stale ? "PARTIAL" : "COMPLETE", tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null, ...extra });
 }
 
 const tiny = () => buildTx([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 1 })]);

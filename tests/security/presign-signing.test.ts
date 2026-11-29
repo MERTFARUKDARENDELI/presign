@@ -32,7 +32,7 @@ function effects(o: Partial<TransactionEffects> = {}): TransactionEffects {
   return { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1_000, slot: 101, preStateSlot: 100, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [], tokenChanges: [], accountChanges: [], notes: [], ...o };
 }
 function sim(e: TransactionEffects, extra: Partial<SimulationOutput> = {}) {
-  simulate.mockResolvedValue({ effects: e, tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null, ...extra });
+  simulate.mockResolvedValue({ effects: e, effectsStatus: e.stale ? "PARTIAL" : "COMPLETE", tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null, ...extra });
 }
 
 const memo = (text = "hello") => new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM_ID), keys: [], data: Buffer.from(text) });

@@ -12,7 +12,7 @@ import { createConnection, openConnection, validateReturnUrl } from "@/lib/presi
 import { analyzeDomain } from "@/lib/presign/domain";
 import { createOwnershipChallenge, verifiedWalletFrom, verifyOwnership } from "@/lib/presign/ownership";
 import { resetReplayRegistry } from "@/lib/presign/replay";
-import { sealToken } from "@/lib/presign/tokens";
+import { sealToken, sessionBinding } from "@/lib/presign/tokens";
 import { ATTACKER, keypair, WALLET } from "../helpers/fixtures";
 
 const W = WALLET.toBase58();
@@ -120,10 +120,10 @@ describe("pre-connect context", () => {
     expect(reason(() => openConnection(ctx.connectionToken, null))).toBe("SESSION_MISMATCH");
     expect(reason(() => openConnection(ctx.connectionToken, SID, Date.now() + 11 * 60_000))).toBe("REQUEST_EXPIRED");
     const [body, mac] = ctx.connectionToken.split(".");
-    const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, "base64url").toString()), d: { r: { ...ctx.request, targetOrigin: "https://evil.example" }, sid: SID } })).toString("base64url");
+    const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, "base64url").toString()), d: { r: { ...ctx.request, targetOrigin: "https://evil.example" }, sb: sessionBinding(SID) } })).toString("base64url");
     expect(reason(() => openConnection(`${forged}.${mac}`, SID))).toBe("REQUEST_INVALID");
     // A genuine token of another kind cannot be replayed as a connection.
-    expect(reason(() => openConnection(sealToken("analysis", { r: ctx.request, sid: SID }, 60_000), SID))).toBe("REQUEST_INVALID");
+    expect(reason(() => openConnection(sealToken("analysis", { r: ctx.request, sb: sessionBinding(SID) }, 60_000), SID))).toBe("REQUEST_INVALID");
   });
 
   it("in-app return paths cannot become open redirects", () => {
@@ -162,7 +162,7 @@ describe("wallet ownership verification", () => {
   });
 
   it("the verified-wallet seal is bound to its session", () => {
-    const token = sealToken("wallet", { w: W, sid: SID, vat: new Date().toISOString() }, 60_000);
+    const token = sealToken("wallet", { w: W, sb: sessionBinding(SID), vat: new Date().toISOString() }, 60_000);
     expect(verifiedWalletFrom(token, SID)?.wallet).toBe(W);
     expect(verifiedWalletFrom(token, "session-bbbbbbbbbbbbbbbbbbbbbbbb")).toBeNull();
     expect(verifiedWalletFrom(`${token}x`, SID)).toBeNull();

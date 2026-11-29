@@ -1,0 +1,8 @@
+# Template for https://presign-app.vercel.app/.well-known/security.txt (RFC 9116). NOT SERVED YET.
+# Before publishing: replace every TODO with real values, then copy this file to public/.well-known/security.txt.
+# A security.txt with a placeholder contact must not be published.
+Contact: TODO (owner input required: mailto: or https: address for security reports)
+Expires: TODO (owner input required: RFC 3339 date, at most one year ahead)
+Preferred-Languages: en, tr
+Canonical: https://presign-app.vercel.app/.well-known/security.txt
+Policy: https://github.com/MERTFARUKDARENDELI/presign/blob/main/SECURITY.md

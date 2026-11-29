@@ -102,8 +102,8 @@ export function transactionIssues(a: TransactionAnalysis, wallet: string): Techn
 }
 
 /** Recomputes the machine gate from the risk (identical to /api/transaction/analyze). */
-export function machineGate(risk: Pick<RiskAssessment, "level" | "status">): Gate {
-  return gateFor(risk.level, risk.status);
+export function machineGate(risk: Pick<RiskAssessment, "level" | "status"> & { signals?: RiskAssessment["signals"] }): Gate {
+  return gateFor(risk.level, risk.status, risk.signals ?? []);
 }
 
 const EXPECTED_EFFECT_CODES = /^(TX_SOL_OUTFLOW|TX_TOKEN_OUTFLOW|TX_RENT_DEPOSIT)/;

@@ -28,7 +28,7 @@ export interface PolicySubject {
   payloads: VaultPayload[];
   configActions: Array<{ origin: string; action: ConfigAction }>;
   usesDurableNonce: boolean;
-  /** Proposal mode: how the votes already on chain were signed. */
+  /** How the votes already on chain were signed: the inspected proposal, or those this transaction approves or executes. */
   history?: ProposalHistory | null;
 }
 
@@ -46,7 +46,7 @@ export function subjectFromAnalysis(ms: MultisigAnalysis | null, mode: PolicySub
     payloads: ms?.payloads ?? [],
     configActions: ms?.configActions ?? [],
     usesDurableNonce,
-    history,
+    history: history ?? ms?.history ?? null,
   };
 }
 
@@ -227,6 +227,12 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
       for (const x of d.closes) {
         if (own.has(x.authority) && !ok.has(x.destination)) c.violate(`${where}: closes ${short(x.account)} and sends its balance to ${x.destination}.`);
       }
+      // Staked SOL and program / buffer rent leave through their own instructions, not transfers (audit 2026-10-18, SOL-021).
+      for (const i of [...d.instructions, ...d.innerInstructions]) {
+        const f = i.info;
+        if (i.type === "stake:withdraw" && f.authority && own.has(f.authority) && f.to && !ok.has(f.to)) c.violate(`${where}: withdraws ${formatRawAmount(f.lamports ?? "0", 9)} staked SOL to ${f.to}.`);
+        if (i.type === "bpfLoader:close" && f.authority && own.has(f.authority) && f.recipient && !ok.has(f.recipient)) c.violate(`${where}: closes program account ${short(f.account)} and sends its SOL to ${f.recipient}.`);
+      }
     };
     payloads.forEach((p, i) => {
       if (!p.decoded) return c.unknown(`${labels[i]}: contents could not be loaded.`);
@@ -251,11 +257,31 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
       c.applicable = true;
       for (const s of p.effects.solChanges) if (controlled.has(s.address)) add("SOL", -BigInt(s.deltaLamports), 9);
       for (const t of p.effects.tokenChanges) if (t.owner && controlled.has(t.owner)) add(t.mint, -BigInt(t.deltaRaw), t.decimals);
+      // Accounts the vault controls by authority, not by address: stake accounts it withdraws from, programs or buffers it
+      // closes. Their SOL leaves without a vault balance change (audit 2026-10-18, SOL-021).
+      for (const ix of p.decoded ? [...p.decoded.instructions, ...p.decoded.innerInstructions] : []) {
+        const f = ix.info;
+        if (!f.authority || !controlled.has(f.authority)) continue;
+        if (ix.type === "stake:withdraw" && f.to && !controlled.has(f.to)) add("SOL", BigInt(f.lamports ?? "0"), 9);
+        if (ix.type === "bpfLoader:close" && f.recipient && !controlled.has(f.recipient)) {
+          const closed = p.effects.solChanges.find((s) => s.address === f.account);
+          if (closed) add("SOL", -BigInt(closed.deltaLamports), 9);
+          else c.unknown(`${labels[i]}: closes ${short(f.account)}; the SOL it releases is not in the simulation.`);
+        }
+      }
     });
     // Scheduled actions run later and are not simulated: count the transfers they would make.
     for (const s of scheduled) {
       const own = new Set([s.guardSigner, ...controlled]);
       for (const t of s.decoded.solTransfers) if (own.has(t.from)) add("SOL", BigInt(t.lamports), 9);
+      for (const ix of s.decoded.instructions) {
+        if (!ix.info.authority || !own.has(ix.info.authority)) continue;
+        if (ix.type === "stake:withdraw" && ix.info.to && !own.has(ix.info.to)) {
+          add("SOL", BigInt(ix.info.lamports ?? "0"), 9);
+          c.applicable = true;
+        }
+        if (ix.type === "bpfLoader:close" && ix.info.recipient && !own.has(ix.info.recipient)) c.unknown(`${s.origin} (scheduled): closes ${short(ix.info.account)}; the SOL it releases is known only when it executes.`);
+      }
       for (const t of s.decoded.tokenTransfers) {
         if (!own.has(t.authority)) continue;
         if (t.mint && t.decimals !== null) add(t.mint, BigInt(t.amountRaw), t.decimals);
@@ -297,10 +323,13 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
     if (subject.mode === "transaction") {
       c.applicable = true;
       if (subject.usesDurableNonce) c.violate("This transaction uses a durable nonce or one of its replacements: the signature does not expire and can be executed at any later time.");
-    } else if (subject.mode === "proposal" && subject.history) {
+    }
+    // A proposal's votes already on chain: inspected directly, or loaded because this transaction approves or executes it.
+    if ((subject.mode === "proposal" || subject.mode === "transaction") && subject.history) {
       c.applicable = true;
       for (const n of subject.history.nonceSigned) c.violate(`${n.actions.join(" + ")} landed ${n.envelope ? `through ${n.envelope}` : "in a durable-nonce transaction"} (${short(n.signature)}): it may have been signed long before.`);
       if (subject.history.status === "FAILED") c.unknown("The proposal's history could not be loaded, so its votes were not checked for durable nonces.");
+      else if (subject.history.status === "PARTIAL") c.unknown(`Only ${subject.history.checked} of the proposal's transactions were checked for durable nonces; the others could not be (unreadable, or past the inspection cap).`);
     }
     checks.push(c.done());
   }

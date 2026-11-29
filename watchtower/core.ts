@@ -79,6 +79,31 @@ export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+const HIDDEN = /[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g;
+/** "https://x" → "https:⁄⁄x": chat apps no longer turn it into a link. */
+const defangUrls = (s: string) => s.replace(/\b([a-z][a-z0-9+.-]*):\/\//gi, "$1:⁄⁄");
+
+/**
+ * Text Watchtower did not write — memos, program-supplied (IDL) names, signal titles that quote names — as it goes
+ * into the plain-text alert for Slack / Discord: no mention (<!channel>, @everyone, <@id>), no link markup
+ * ([text](url), <url|text>, bare URLs), no control or bidi characters (audit 2026-10-18, OPS-003). A memo could
+ * otherwise post a fake "[Verified by Presign](https://…)" link and ping the whole signers' channel.
+ */
+export function plainUntrusted(s: string): string {
+  return defangUrls(s.replace(HIDDEN, " "))
+    .replace(/</g, "‹")
+    .replace(/>/g, "›")
+    .replace(/&/g, "＆")
+    .replace(/\[/g, "［")
+    .replace(/\]/g, "］")
+    .replace(/@/g, "@⁠");
+}
+
+/** The same text for Telegram HTML: escaped, links defanged, hidden characters removed. */
+export function htmlUntrusted(s: string): string {
+  return escapeHtml(defangUrls(s.replace(HIDDEN, " ")));
+}
+
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export interface Alert {
@@ -121,13 +146,13 @@ export function formatAlert(event: WatchEvent, baseUrl: string, inspection: Prop
         for (const x of p.privileged.filter((y) => y.newAuthority !== undefined).slice(0, 3)) {
           const who = x.newAuthority ? short(x.newAuthority) : "nobody";
           const control = x.control === "outside" ? "NOT controlled by the multisig" : x.control === "member" ? "a single member" : x.control === "none" ? "removed" : x.control === "guard" ? "the multisig's Presign Guard" : "the multisig";
-          lines.push(`• ${x.programName} ${x.action} → ${who} (${control})`);
-          html.push(`• ${escapeHtml(x.programName)} <code>${escapeHtml(x.action)}</code> → <code>${who}</code> (${control})`);
+          lines.push(`• ${plainUntrusted(x.programName)} ${plainUntrusted(x.action)} → ${who} (${control})`);
+          html.push(`• ${htmlUntrusted(x.programName)} <code>${htmlUntrusted(x.action)}</code> → <code>${who}</code> (${control})`);
         }
       }
       for (const s of inspection.risk.signals.slice(0, 3)) {
-        lines.push(`• ${s.severity}: ${s.title}`);
-        html.push(`• <b>${escapeHtml(s.severity)}</b>: ${escapeHtml(s.title)}`);
+        lines.push(`• ${s.severity}: ${plainUntrusted(s.title)}`);
+        html.push(`• <b>${escapeHtml(s.severity)}</b>: ${htmlUntrusted(s.title)}`);
       }
       const policy = inspection.policy;
       if (policy) {
@@ -195,13 +220,13 @@ export function formatGuardAlert(event: GuardWatchEvent, baseUrl: string, nowSec
   const lines = [`${icon} Guard ${short(event.guard)} scheduled action #${event.index} — ${level}`, `Executes in ${left} unless a guardian vetoes.`];
   const html = [`${icon} Guard ${short(event.guard)} scheduled action <b>#${escapeHtml(event.index)}</b> — <b>${escapeHtml(level)}</b>`, `Executes in <b>${left}</b> unless a guardian vetoes.`];
   if (event.memo) {
-    lines.push(`Memo (untrusted): ${event.memo}`);
-    html.push(`<i>Memo (untrusted): ${escapeHtml(event.memo)}</i>`);
+    lines.push(`Memo (untrusted): ${plainUntrusted(event.memo)}`);
+    html.push(`<i>Memo (untrusted): ${htmlUntrusted(event.memo)}</i>`);
   }
   for (const x of inspection?.scheduled.privileged.filter((y) => y.newAuthority !== undefined).slice(0, 3) ?? []) {
     const who = x.newAuthority ? short(x.newAuthority) : "nobody";
-    lines.push(`• ${x.programName} ${x.action} → ${who} (${controlText(x.control)})`);
-    html.push(`• ${escapeHtml(x.programName)} <code>${escapeHtml(x.action)}</code> → <code>${who}</code> (${controlText(x.control)})`);
+    lines.push(`• ${plainUntrusted(x.programName)} ${plainUntrusted(x.action)} → ${who} (${controlText(x.control)})`);
+    html.push(`• ${htmlUntrusted(x.programName)} <code>${htmlUntrusted(x.action)}</code> → <code>${who}</code> (${controlText(x.control)})`);
   }
   if (!inspection) {
     lines.push("The action could not be inspected. Treat it as unverified.");
@@ -237,7 +262,7 @@ export function parseCommand(text: string): BotCommand {
 }
 
 export const HELP_TEXT = [
-  "<b>Presign Watchtower</b> — every new multisig proposal, explained before anyone signs.",
+  "<b>Presign Watchtower</b> — new multisig proposals, explained to this chat as soon as Watchtower sees them. It checks every few seconds to a minute, so a proposal with no time lock can be approved and executed before the alert; it never stops a signature.",
   "",
   "/watch &lt;multisig or guard address, or Squads link&gt; — alert this chat about new proposals",
   "/unwatch &lt;address&gt; — stop",
@@ -252,8 +277,8 @@ export const HELP_TEXT = [
 export function formatInspectSummary(r: InspectResult, baseUrl: string, nowSeconds: number): string {
   if (r.kind === "proposal") {
     const i = r.inspection;
-    const lines = [`${VERDICT_ICON[i.risk.level] ?? "❔"} <b>${escapeHtml(i.risk.level)}</b> · ${escapeHtml(i.brief?.headline ?? `Proposal #${i.transactionIndex}`)}`];
-    for (const s of i.risk.signals.slice(0, 4)) lines.push(`• <b>${escapeHtml(s.severity)}</b>: ${escapeHtml(s.title)}`);
+    const lines = [`${VERDICT_ICON[i.risk.level] ?? "❔"} <b>${escapeHtml(i.risk.level)}</b> · ${htmlUntrusted(i.brief?.headline ?? `Proposal #${i.transactionIndex}`)}`];
+    for (const s of i.risk.signals.slice(0, 4)) lines.push(`• <b>${escapeHtml(s.severity)}</b>: ${htmlUntrusted(s.title)}`);
     lines.push(`<a href="${escapeHtml(verifyLink(baseUrl, i.multisig, i.transactionIndex))}">Full brief</a>`);
     return lines.join("\n");
   }
@@ -261,7 +286,7 @@ export function formatInspectSummary(r: InspectResult, baseUrl: string, nowSecon
     const o = r.overview;
     const pending = o.proposals.filter((p) => PENDING.has(p.status) && !p.stale);
     const lines = [`Multisig ${short(o.multisig)} — setup <b>${escapeHtml(o.posture.level)}</b>${o.account ? ` · ${o.account.threshold} of ${o.account.members.length} · time lock ${o.account.timeLock === 0 ? "none" : `${o.account.timeLock}s`}` : ""}`];
-    for (const s of o.posture.signals.slice(0, 3)) lines.push(`• ${escapeHtml(s.title)}`);
+    for (const s of o.posture.signals.slice(0, 3)) lines.push(`• ${htmlUntrusted(s.title)}`);
     lines.push(`${pending.length} pending proposal(s)${pending.length ? `: ${pending.map((p) => `#${p.transactionIndex} ${p.verdict ?? "?"}`).join(", ")}` : ""}`);
     lines.push(`<a href="${escapeHtml(verifyLink(baseUrl, o.multisig))}">Open</a>`);
     return lines.join("\n");

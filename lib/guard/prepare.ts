@@ -1,9 +1,10 @@
 import "server-only";
-import { PublicKey, Transaction } from "@solana/web3.js";
+import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { AppError } from "@/lib/api/errors";
+import { consumeOnce } from "@/lib/presign/replay";
 import { openToken, sealToken } from "@/lib/presign/tokens";
 import { rpcCall } from "@/lib/solana/client";
-import { messageHashOfTx } from "@/lib/wallet/signing";
+import { messageHashOfTx, verifyTransactionSignatures } from "@/lib/wallet/signing";
 import { bytesToBase64 } from "@/lib/transaction/input";
 import { fetchGuardProgramAccount, loadGuard } from "./analyze";
 import { decodeActionAccount, decodeGuardInstruction, executeInstruction, vetoInstruction, type ActionAccountData, type GuardAccountData } from "./codec";
@@ -34,8 +35,8 @@ interface SealedPrepared {
   k: "veto" | "execute";
 }
 
-/** Submission check for a Guard transaction: the token must be genuine, unexpired and for this exact message. */
-export function verifyPreparedForSubmit(preparedToken: string, expectedMessageHash: string, now: number = Date.now()): void {
+/** The token is genuine, unexpired and for this exact message. */
+function openPrepared(preparedToken: string, expectedMessageHash: string, now: number) {
   const opened = openToken<SealedPrepared>("prepared", preparedToken, now);
   if (!opened.ok) {
     throw new AppError("SECURITY_BLOCK", opened.reason === "EXPIRED" ? "The prepared transaction expired. Prepare it again; it was not submitted." : "The prepared-transaction token is invalid. It was not submitted.", { reason: opened.reason === "EXPIRED" ? "REQUEST_EXPIRED" : "REQUEST_INVALID" });
@@ -43,11 +44,38 @@ export function verifyPreparedForSubmit(preparedToken: string, expectedMessageHa
   if (opened.data.mh !== expectedMessageHash) {
     throw new AppError("SECURITY_BLOCK", "The transaction differs from the one Presign prepared. It was not submitted.", { reason: "PAYLOAD_MISMATCH" });
   }
+  return opened;
+}
+
+/**
+ * Submission check for a Guard transaction: the token is genuine, unexpired and for this exact message; the signed
+ * transaction carries a valid signature of the wallet it was prepared for; and the token is used once. The token was
+ * reusable and its signer never checked (audit 2026-10-18, API-003): the message hash already pins the fee payer, but
+ * the signer is now checked explicitly and a second submission of the same prepared message is refused.
+ */
+export async function verifyPreparedForSubmit(preparedToken: string, signedTransaction: string, expectedMessageHash: string, now: number = Date.now()): Promise<void> {
+  const opened = openPrepared(preparedToken, expectedMessageHash, now);
+  let bytes: Uint8Array;
+  let signers: string[];
+  try {
+    bytes = Uint8Array.from(Buffer.from(signedTransaction, "base64"));
+    const tx = VersionedTransaction.deserialize(bytes);
+    signers = tx.message.staticAccountKeys.slice(0, tx.message.header.numRequiredSignatures).map((k) => k.toBase58());
+  } catch {
+    throw new AppError("INVALID_TRANSACTION", "Signed transaction could not be parsed.");
+  }
+  if (!signers.includes(opened.data.s) || !verifyTransactionSignatures(bytes, [opened.data.s]).ok) {
+    throw new AppError("SECURITY_BLOCK", "The transaction is not validly signed by the wallet it was prepared for. It was not submitted.", { reason: "WALLET_MISMATCH" });
+  }
+  if (!(await consumeOnce("prepared", opened.data.mh, opened.exp, now))) {
+    throw new AppError("SECURITY_BLOCK", "This prepared transaction was already submitted. Prepare it again to retry.", { reason: "REQUEST_REPLAYED" });
+  }
 }
 
 /**
  * Mirrors the program's veto rule: a guardian cannot veto an action whose single instruction is an update_config
- * that removes that guardian and weakens nothing else (same proposer, delay not shortened, every other guardian kept).
+ * that removes that guardian and weakens nothing else (same proposer, delay not shortened, the new guardians exactly
+ * the current ones minus that guardian — none added).
  */
 export function removesOnlyGuardian(action: ActionAccountData, guard: GuardAccountData, guardian: string, programId: string): boolean {
   if (action.instructions.length !== 1) return false;
@@ -60,6 +88,8 @@ export function removesOnlyGuardian(action: ActionAccountData, guard: GuardAccou
     !next.guardians.includes(guardian) &&
     next.proposer === guard.proposer &&
     next.delaySeconds >= guard.delaySeconds &&
+    next.guardians.length + 1 === guard.guardians.length &&
+    next.guardians.every((k) => guard.guardians.includes(k)) &&
     guard.guardians.every((k) => k === guardian || next.guardians.includes(k))
   );
 }

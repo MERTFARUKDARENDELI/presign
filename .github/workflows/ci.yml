@@ -1,7 +1,9 @@
 name: ci
 
+# Pushes to main, and every pull request: a PR branch is checked once (pull_request), not twice (audit CI-004).
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -10,12 +12,14 @@ permissions:
 jobs:
   web:
     name: Typecheck, lint, test, build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       # Third-party actions are pinned to full commit SHAs (tag in the comment); a moved tag cannot change what runs.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      # 2026-10-19: checkout v7.0.1, setup-node v7.1.0, cache v6.1.0 — tag commits read with `git ls-remote`, each
+      # action.yml at that commit runs on node24 (v4 ran on the deprecated node20). The runner image is pinned too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: npm
@@ -29,11 +33,11 @@ jobs:
 
   audit:
     name: Dependency gate (high / critical)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       # Blocking. npm audit over the whole tree (production and development dependencies), read from the lockfile.
@@ -43,14 +47,14 @@ jobs:
 
   guard:
     name: Guard program — build and LiteSVM tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
         working-directory: guard
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -72,3 +76,22 @@ jobs:
       # rust-toolchain.toml pins the host toolchain; cargo build-sbf uses the Agave platform tools.
       - run: cargo build-sbf --manifest-path programs/presign-guard/Cargo.toml
       - run: cargo test -p presign-guard
+
+  extension-e2e:
+    name: Extension end-to-end (headless Chrome, local mock RPC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # scripts/e2e/local.mjs: production server build, development extension build (the only one that accepts
+      # localhost), a deterministic local mock RPC, every non-loopback request refused; no wallet, key or chain.
+      - run: npm run build
+      - run: npm run build:extension:dev
+      - run: node scripts/e2e/local.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome

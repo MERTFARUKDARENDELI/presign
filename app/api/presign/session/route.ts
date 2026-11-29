@@ -1,3 +1,4 @@
+import { assertSameOriginRequest } from "@/lib/api/same-origin";
 import { withApi } from "@/lib/api/handler";
 import { ok } from "@/lib/api/response";
 import { verifiedWalletFrom } from "@/lib/presign/ownership";
@@ -13,6 +14,7 @@ export const GET = withApi({ name: "presign-session", limit: 60, windowMs: 60_00
 
 /** Forgets the verified wallet (on disconnect). The wallet's own connection is managed by the wallet. */
 export const DELETE = withApi({ name: "presign-session", limit: 60, windowMs: 60_000 }, async (request) => {
+  assertSameOriginRequest(request, { body: false });
   const session: PresignSession = { sessionActive: sessionIdFrom(request) !== null, verified: null };
   return ok(session, { headers: { "Set-Cookie": cookieHeader(request, WALLET_COOKIE, "", 0) } });
 });

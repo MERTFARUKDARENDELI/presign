@@ -7,7 +7,7 @@ import { PRESIGN_ORIGINS, type ReviewRequest } from "@/extension/src/lib/protoco
 import { resetRateLimits } from "@/lib/api/rate-limit";
 import { payloadHashOf } from "@/lib/presign/payload";
 import { resetReplayRegistry } from "@/lib/presign/replay";
-import { sealToken } from "@/lib/presign/tokens";
+import { sealToken, sessionBinding } from "@/lib/presign/tokens";
 import { ATTACKER, BLOCKHASH, buildTx, keypair, WALLET } from "../helpers/fixtures";
 
 const digest: ConfirmDeps["digest"] = (bytes) => crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -22,7 +22,7 @@ const reviewRequest = (type: "TRANSACTION" | "MESSAGE", bytes: Uint8Array, walle
 
 /** An approval exactly as approveSigning seals it. */
 const approvalFor = (ph: string, t: "TRANSACTION" | "MESSAGE", o: { rid?: string; ttl?: number; now?: number; wallet?: string; to?: string | null } = {}) =>
-  sealToken("approval", { rid: o.rid ?? "rid-1", w: o.wallet ?? W, sid: "s".repeat(32), ph, t, choice: "OVERRIDE", lvl: "CRITICAL", to: o.to === undefined ? SITE : o.to }, o.ttl ?? 120_000, o.now ?? Date.now());
+  sealToken("approval", { rid: o.rid ?? "rid-1", w: o.wallet ?? W, sb: sessionBinding("s".repeat(32)), ph, t, choice: "OVERRIDE", lvl: "CRITICAL", to: o.to === undefined ? SITE : o.to }, o.ttl ?? 120_000, o.now ?? Date.now());
 
 /** The extension's request, answered by the real route handler in-process; every call is recorded. */
 let calls: Array<{ url: string; init: RequestInit }>;

@@ -1,6 +1,9 @@
 import type { ScheduledActions } from "@/lib/guard/types";
 import type { MultisigAnalysis, PrivilegedAction, ProposalHistory } from "@/lib/multisig/types";
+import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
+import { SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import type { MultisigAccount } from "@/lib/squads/types";
+import { SYSTEM_PROGRAM_ID } from "@/lib/solana/constants";
 import { envelopeLabel, type OfflineSignerEnvelope } from "@/lib/transaction/offline-signers";
 import { formatLamports } from "@/lib/token/amount";
 import { buildAssessment } from "../engine";
@@ -202,9 +205,32 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
     });
   }
 
+  // 1a. Spending-limit use: assets leave the vault without a proposal or vote. The rules above see only the signer's own
+  // balance, so the vault's outflow and its recipient are rated here (audit 2026-10-18, SOL-009).
+  for (const i of ms.instructions) {
+    if (!i.spend) continue;
+    const { vault, destination, mint, spendingLimit, amount, decimals } = i.spend;
+    // Anchor passes the program id for an optional account that is absent: no mint means SOL.
+    const sol = !mint || mint === SQUADS_V4_PROGRAM_ID;
+    const asset = sol ? `${formatLamports(amount)} SOL` : `${amount} raw units (${decimals} decimals) of ${mint}`;
+    const toVault = destination !== null && ms.controlled.includes(destination);
+    const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${i.index} spendingLimitUse`, observed: `${asset} from vault ${vault ?? "?"} to ${destination ?? "?"}, used by ${i.member ?? "?"} (spending limit ${spendingLimit ?? "?"})`, condition: "moves vault funds without a proposal or vote" });
+    if (nonce) {
+      signals.push({ code: `MS_DURABLE_NONCE_SPENDING:${i.index}`, title: "Pre-signed vault spending that never expires", description: `This spending-limit use (${asset} to ${destination ?? "an unknown address"}) is signed with a durable nonce: whoever holds the signature can submit it at any later time, without any vote. Treat it like a governance action signed in advance.`, severity: "CRITICAL", evidenceIds: [id] });
+    } else {
+      signals.push({ code: `MS_SPENDING_LIMIT_USE:${i.index}`, title: toVault ? "Spending limit moves funds between the multisig's vaults" : "Funds leave the vault without a vote", description: `${asset} leaves vault ${short(vault)} for ${destination ?? "an unknown address"} through a spending limit, with no proposal or vote. Confirm the recipient and amount.`, severity: toVault ? "LOW" : "MEDIUM", evidenceIds: [id] });
+    }
+  }
+
   // 1b. Votes already on chain that landed inside a durable nonce (or a replacement): they may have been signed long before.
   if (history) {
     sources.push({ source: "ONCHAIN_RPC", status: history.status === "FAILED" ? "FAILED" : "OK", detail: history.status === "FAILED" ? "Proposal history could not be loaded: votes were not checked for durable nonces" : `Proposal history: ${history.checked} transaction(s) checked for durable nonces${history.status === "PARTIAL" ? " (not all of them)" : ""}` });
+    // A history that is unreadable or incomplete (cut off, buried under spam) may hide a vote signed in advance:
+    // the analysis is not complete (audit 2026-10-18, SOL-005).
+    if (history.status !== "OK") {
+      statuses.push("PARTIAL");
+      ev({ source: "ONCHAIN_RPC", label: "Proposal history incomplete", observed: history.status === "FAILED" ? "the proposal's transactions could not be loaded" : `${history.checked} of the proposal's transactions were checked; the rest were not (unreadable, or past the inspection cap)`, condition: "votes not checked cannot be cleared of durable-nonce signing" });
+    }
     if (history.nonceSigned.length) {
       const when = (t: number | null) => (t === null ? "unknown time" : new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC");
       const ids = history.nonceSigned.map((n) =>
@@ -250,7 +276,8 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
       } else if (u.bufferStatus !== "OK") {
         signals.push({ code: `UPGRADE_CODE_UNAVAILABLE:${scope}`, title: "New program code could not be read", description: "The buffer holding the new code could not be loaded, so the upgrade cannot be verified. Do not approve an upgrade you cannot check.", severity: "HIGH", evidenceIds: [codeId] });
       } else {
-        signals.push({ code: `UPGRADE_UNVERIFIED_CODE:${scope}`, title: "New code is not a verified build", description: `The new code (sha256 ${u.bufferHash!.slice(0, 16)}…) matches no build in the verified-builds registry. Build the release commit with \`solana-verify build\` and compare the hash before approving.`, severity: "MEDIUM", evidenceIds: [codeId, regId] });
+        const unverifiedEntry = reg !== null && !reg.verified && reg.executableHash === u.bufferHash;
+        signals.push({ code: `UPGRADE_UNVERIFIED_CODE:${scope}`, title: "New code is not a verified build", description: `${unverifiedEntry ? `The new code (sha256 ${u.bufferHash!.slice(0, 16)}…) hashes to the build the registry recorded, but the registry does not mark that build as verified.` : `The new code (sha256 ${u.bufferHash!.slice(0, 16)}…) matches no build in the verified-builds registry.`} Build the release commit with \`solana-verify build\` and compare the hash before approving.`, severity: "MEDIUM", evidenceIds: [codeId, regId] });
       }
     }
   }
@@ -272,8 +299,26 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
       signals.push({ code: `GUARD_UNVERIFIED:${s.guard}`, title: "Guard could not be verified", description: "The proposal schedules through an account that could not be loaded as a Presign Guard, so the delay and veto are not confirmed.", severity: "MEDIUM", evidenceIds: [gid] });
       statuses.push("PARTIAL");
     }
+    // Scheduled instructions that cannot be read: the delay and veto only help if someone can see the action. The proposal
+    // is not complete, and approving it is not "no risk" (audit 2026-10-18, SOL-007).
+    const unread = [...new Set([...s.decoded.undecodedInstructions, ...idlUnverifiedInstructions(s.decoded).filter((i) => i.parentIndex === undefined).map((i) => i.index)])].sort((a, b) => a - b);
+    if (unread.length || !s.decoded.lookupTablesResolved) {
+      statuses.push("PARTIAL");
+      const uid = ev({ source: "TRANSACTION_DECODER", label: `${s.origin}: scheduled instructions not verified`, observed: unread.length ? `scheduled instruction(s) ${unread.map((i) => `#${i}`).join(", ")} not decoded (or named only by an unverified IDL)` : "address lookup tables of the scheduled instructions unresolved", condition: "their effect is unknown" });
+      signals.push({ code: `GUARD_SCHEDULED_UNDECODED:${s.guard}:${n}`, title: "Scheduled instructions could not be decoded", description: "This proposal schedules instructions through Presign Guard that could not be decoded, so what they will do after the delay is unknown. A guardian can only veto what someone can read: do not approve what you cannot see.", severity: "HIGH", evidenceIds: [uid, gid] });
+    }
     for (const [i, p] of s.privileged.entries()) signals.push(privilegedSignal(p, i, ev, account !== null, [gid], g ? { delaySeconds: g.delaySeconds, guardians: g.guardians.length, key: `${s.guard}:${n}` } : null, `scheduled:${s.guard}:${n}`));
     signals.push(...guardConfigSignals(s, ev, `${s.guard}:${n}`, [gid], new Set(ms.controlled)));
+  }
+
+  // A Guard schedule whose scheduled instructions could not be read at all is not analyzed above: say so.
+  for (const p of ms.payloads) {
+    const schedules = p.decoded?.instructions.filter((i) => i.type === "guard:schedule").length ?? 0;
+    if (schedules > (p.scheduled?.length ?? 0)) {
+      statuses.push("PARTIAL");
+      const id = ev({ source: "TRANSACTION_DECODER", label: `Proposal #${p.transactionIndex ?? "?"}: Presign Guard schedule`, observed: `${schedules - (p.scheduled?.length ?? 0)} schedule instruction(s) whose scheduled instructions could not be read`, condition: "their effect is unknown" });
+      signals.push({ code: `GUARD_SCHEDULED_UNDECODED:${p.transaction ?? "?"}`, title: "Scheduled instructions could not be decoded", description: "This proposal schedules instructions through Presign Guard that could not be read, so what they will do after the delay is unknown. Do not approve what you cannot see.", severity: "HIGH", evidenceIds: [id] });
+    }
   }
 
   // Asset movements out of the vault: from the payload's simulation when it ran, otherwise from the decoded instructions.
@@ -326,6 +371,10 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
     } else if (p.effects && !p.effects.success) {
       statuses.push("PARTIAL");
       ev({ source: "SIMULATION", label: `Proposal #${p.transactionIndex ?? "?"} simulation`, observed: p.effects.error ?? "failed", condition: "the proposal would fail if executed now; balance changes unknown" });
+    } else if (p.effects && p.effectsStatus !== "COMPLETE") {
+      // Stale, untracked or unparsed accounts, missing post-states, undecodable CPI records: some changes are not shown.
+      statuses.push("PARTIAL");
+      ev({ source: "SIMULATION", label: `Proposal #${p.transactionIndex ?? "?"} simulation`, observed: p.effectsStatus ?? "not rated", condition: "some vault account changes are not shown; see the simulation notes" });
     }
   }
 
@@ -343,6 +392,9 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
     if (voters > 0 && account.threshold * 100 < voters * MULTISIG_THRESHOLDS.minorityPct) {
       signals.push({ code: "MS_MINORITY_THRESHOLD", title: "A minority of members can execute", description: `${account.threshold} of ${voters} voting members are enough. Fewer compromised or deceived signers are needed to pass a proposal.`, severity: dangerous ? "MEDIUM" : "LOW", evidenceIds: [accId()] });
     }
+    // MEDIUM here, HIGH as POSTURE_CONTROLLED: the config authority can do the same with or without this proposal, so it
+    // is context for the signer, not a risk of this proposal. At HIGH the gate would block every proposal of every
+    // controlled multisig, routine or not; what a proposal itself changes is rated by the rules above.
     if (account.configAuthority) {
       signals.push({ code: "MS_CONTROLLED_MULTISIG", title: "Configuration controlled by a single key", description: `Config authority ${account.configAuthority} can change members, threshold and time lock without a vote.`, severity: "MEDIUM", evidenceIds: [accId()] });
     }
@@ -382,18 +434,64 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
         signals.push({ code: `MS_MEMBER_REMOVED:${i}`, title: "Member removed", description: `${action.member} loses their seat.`, severity: "MEDIUM", evidenceIds: [id] });
         break;
       case "SetConfigAuthority":
-        signals.push({ code: `MS_CONFIG_AUTHORITY_SET:${i}`, title: "Single key gains control of the multisig", description: `${action.newConfigAuthority} could change members, threshold and time lock without any vote.`, severity: "CRITICAL", evidenceIds: [id] });
+        // Pubkey::default (the System program id) removes the config authority: the multisig becomes autonomous, which is
+        // the safer setup, not a single key gaining control (audit 2026-10-18, SOL-024; the policy check agrees).
+        if (action.newConfigAuthority === SYSTEM_PROGRAM_ID) {
+          signals.push({ code: `MS_CONFIG_AUTHORITY_REMOVED:${i}`, title: "Config authority removed", description: `The multisig becomes autonomous: members, threshold and time lock can then change only through a proposal and vote${cur?.configAuthority ? ` (currently ${cur.configAuthority} can change them alone)` : ""}.`, severity: "LOW", evidenceIds: [id] });
+        } else {
+          signals.push({ code: `MS_CONFIG_AUTHORITY_SET:${i}`, title: "Single key gains control of the multisig", description: `${action.newConfigAuthority} could change members, threshold and time lock without any vote.`, severity: "CRITICAL", evidenceIds: [id] });
+        }
         break;
-      case "AddSpendingLimit":
-        signals.push({ code: `MS_SPENDING_LIMIT_ADDED:${i}`, title: "Spending limit added", description: `${action.members.length} member(s) may spend up to ${action.amount} (raw) of ${action.mint} per ${action.period} without a vote${action.destinations.length ? "" : ", to ANY destination"}.`, severity: action.destinations.length ? "LOW" : "MEDIUM", evidenceIds: [id] });
+      case "AddSpendingLimit": {
+        // A spending limit's keys need not be multisig members, and its amount can be u64::MAX: rate who can spend, how
+        // much and where, not only whether destinations are listed (audit 2026-10-18, SOL-019).
+        const memberKeys = new Set([...(cur?.members.map((m) => m.key) ?? []), ...ms.configActions.flatMap((c) => (c.action.type === "AddMember" ? [c.action.member.key] : []))]);
+        const outsiders = cur ? action.members.filter((m) => !memberKeys.has(m)) : [];
+        const unlimited = BigInt(action.amount) >= U64_MAX_HALF;
+        const anywhere = action.destinations.length === 0;
+        const severity: RiskSignal["severity"] = outsiders.length && unlimited && anywhere ? "CRITICAL" : outsiders.length || (unlimited && anywhere) ? "HIGH" : anywhere ? "MEDIUM" : "LOW";
+        const notes = [outsiders.length ? ` ${outsiders.map(short).join(", ")} ${outsiders.length === 1 ? "is" : "are"} not a member of the multisig.` : "", unlimited ? " The amount is effectively unlimited." : ""].join("");
+        signals.push({ code: `MS_SPENDING_LIMIT_ADDED:${i}`, title: severity === "CRITICAL" ? "Outside key may drain the vault without a vote" : "Spending limit added", description: `${action.members.length} key(s) may spend up to ${unlimited ? "an unlimited amount" : `${action.amount} (raw)`} of ${action.mint} per ${action.period} without a vote${anywhere ? ", to ANY destination" : ""}.${notes}`, severity, evidenceIds: [id] });
         break;
+      }
       case "RemoveSpendingLimit":
       case "SetRentCollector":
         signals.push({ code: `MS_CONFIG_MINOR:${i}`, title: action.type === "SetRentCollector" ? "Rent collector changed" : "Spending limit removed", description: "Minor configuration change.", severity: "LOW", evidenceIds: [id] });
         break;
     }
   }
+
+  // 5b. The configuration the changes leave behind. Each action alone looked MEDIUM, while two added keys could reach a
+  // 2-of-3 threshold on their own, or replace the honest members (audit 2026-10-18, SOL-008).
+  if (account && ms.configActions.some(({ action }) => action.type === "AddMember" || action.type === "RemoveMember" || action.type === "ChangeThreshold")) {
+    const members = new Map(account.members.map((m) => [m.key, m.permissions]));
+    let threshold = account.threshold;
+    for (const { action } of ms.configActions) {
+      if (action.type === "AddMember") members.set(action.member.key, action.member.permissions);
+      else if (action.type === "RemoveMember") members.delete(action.member);
+      else if (action.type === "ChangeThreshold") threshold = action.newThreshold;
+    }
+    const votersBefore = new Set(account.members.filter((m) => m.permissions.includes("Vote")).map((m) => m.key));
+    const votersAfter = [...members].filter(([, p]) => p.includes("Vote")).map(([k]) => k);
+    const added = votersAfter.filter((k) => !votersBefore.has(k));
+    const removed = [...votersBefore].filter((k) => !votersAfter.includes(k));
+    const remaining = votersAfter.filter((k) => votersBefore.has(k));
+    if (added.length) {
+      const id = ev({ source: "TRANSACTION_DECODER", label: `Multisig ${short(ms.multisig)} after the change`, observed: `threshold ${threshold} of ${votersAfter.length} voting member(s) (now ${account.threshold} of ${votersBefore.size}); new voting key(s) ${added.map(short).join(", ")}${removed.length ? `; removed ${removed.map(short).join(", ")}` : ""}`, condition: "every configuration action of the proposal applied in order" });
+      const list = added.map(short).join(", ");
+      if (added.length >= threshold) {
+        signals.push({ code: "MS_CONFIG_TAKEOVER", title: "New keys alone control the multisig", description: `After this change the ${added.length} new key(s) ${list} reach the threshold of ${threshold} on their own: they could pass any proposal, move every vault and change the members again, with no current member. This is how a multisig is taken over.`, severity: "CRITICAL", evidenceIds: [id] });
+      } else if (remaining.length < threshold) {
+        signals.push({ code: "MS_CONFIG_CONTROL_LOST", title: "Current members lose control", description: `After this change the remaining current members (${remaining.length}) can no longer reach the threshold of ${threshold} without the new key(s) ${list}.`, severity: "HIGH", evidenceIds: [id] });
+      } else if (removed.length && added.length + 1 >= threshold) {
+        signals.push({ code: "MS_CONFIG_MEMBER_SWAP", title: "Members replaced by new keys", description: `This change removes ${removed.map(short).join(", ")} and adds ${list}. With any one current member (the proposer, for example) the new key(s) reach the threshold of ${threshold}. Confirm each new key with its holder through a separate channel.`, severity: "HIGH", evidenceIds: [id] });
+      }
+    }
+  }
 }
+
+/** Spending-limit amounts at or above half of u64 are treated as unlimited. */
+const U64_MAX_HALF = 2n ** 63n;
 
 function reduceStatuses(statuses: AnalysisStatus[]): AnalysisStatus {
   if (statuses.includes("UNAVAILABLE") || statuses.includes("INSUFFICIENT_DATA")) return "INSUFFICIENT_DATA";
@@ -432,8 +530,14 @@ export function evaluateMultisigPosture(multisig: string, account: MultisigAccou
   const id = configEvidence({ multisig }, account, ev);
   const voters = account.members.filter((m) => m.permissions.includes("Vote")).length;
   const executors = account.members.filter((m) => m.permissions.includes("Execute")).length;
-  if (account.members.length === 1 || (account.threshold === 1 && voters > 1)) {
-    signals.push({ code: "POSTURE_SINGLE_SIGNATURE", title: "One signature is enough", description: account.members.length === 1 ? "The multisig has a single member: it is a single key with extra steps." : `Any one of ${voters} voting members can pass a proposal alone.`, severity: "HIGH", evidenceIds: [id] });
+  // Threshold 1 with a single voter among several members is one key too: the others cannot vote.
+  if (account.members.length === 1 || (account.threshold === 1 && voters >= 1)) {
+    const description = account.members.length === 1
+      ? "The multisig has a single member: it is a single key with extra steps."
+      : voters === 1
+        ? `Only one of the ${account.members.length} members can vote, and one approval passes a proposal: that member's key alone controls the multisig.`
+        : `Any one of ${voters} voting members can pass a proposal alone.`;
+    signals.push({ code: "POSTURE_SINGLE_SIGNATURE", title: "One signature is enough", description, severity: "HIGH", evidenceIds: [id] });
   } else if (voters > 0 && account.threshold * 100 < voters * MULTISIG_THRESHOLDS.minorityPct) {
     signals.push({ code: "POSTURE_MINORITY_THRESHOLD", title: "A minority of members can execute", description: `${account.threshold} of ${voters} voting members are enough to pass any proposal.`, severity: "MEDIUM", evidenceIds: [id] });
   }

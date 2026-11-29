@@ -14,7 +14,7 @@ import { transactionPda, vaultPda, proposalPda } from "@/lib/squads/pda";
 import type { SquadsMessage } from "@/lib/squads/types";
 import { decodeTransaction } from "@/lib/transaction/decoder";
 import { simulateTransaction } from "@/lib/transaction/simulate";
-import { buildTx, key } from "../helpers/fixtures";
+import { buildTx, key, keypair } from "../helpers/fixtures";
 import { accountInfoValue, multisigAccountBytes, proposalAccountBytes, vaultTransactionBytes, W, type ChainAccount } from "../helpers/squads";
 
 vi.mock("@/lib/solana/client", async (importOriginal) => ({ ...(await importOriginal<object>()), rpcCall: vi.fn() }));
@@ -177,7 +177,35 @@ describe("a multisig proposal that schedules through Guard", () => {
     expect(r.inspection.risk.signals.find((s) => s.code.startsWith("MS_AUTHORITY_LEAVES_MULTISIG"))).toMatchObject({ severity: "CRITICAL" });
     expect(r.inspection.risk.level).toBe("CRITICAL");
   });
+
+  // Audit 2026-10-18 (SOL-007): a proposal scheduling a call it could not decode was LOW / COMPLETE / no_known_risk;
+  // GUARD_ACTION_UNDECODED (HIGH) only appeared once the pending action was inspected on its own, after execution.
+  it("scheduled instructions that cannot be decoded make the proposal PARTIAL with a HIGH signal", async () => {
+    const opaque: GuardInstructionData = { programId: key(77).toBase58(), accounts: [{ pubkey: SIGNER, isSigner: true, isWritable: true }, { pubkey: OUTSIDER, isSigner: false, isWritable: true }], data: Uint8Array.from([9, 9, 9]) };
+    const accounts = chainWithProposal();
+    accounts.set(transactionPda(MS, 3n), { data: vaultTransactionBytes(MS, M1, 3n, 0, scheduleMessage([opaque])), owner: SQUADS_V4_PROGRAM_ID });
+    serveWithHistory(accounts);
+    const r = await inspect(`${MS} #3`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    const s = r.inspection.risk.signals.find((x) => x.code.startsWith("GUARD_SCHEDULED_UNDECODED"));
+    expect(s).toMatchObject({ severity: "HIGH" });
+    expect(r.inspection.risk.status).toBe("PARTIAL");
+    expect(r.inspection.gate).toBe("block");
+
+    // A schedule the decoder reads in full raises no such signal.
+    serveWithHistory(chainWithProposal());
+    const known = await inspect(`${MS} #3`);
+    if (known.kind !== "proposal") throw new Error("expected proposal");
+    expect(known.inspection.risk.signals.some((x) => x.code.startsWith("GUARD_SCHEDULED_UNDECODED"))).toBe(false);
+  });
 });
+
+/** serve(), plus an empty proposal history (no votes signed in advance). */
+function serveWithHistory(accounts: Map<string, ChainAccount>) {
+  serve(accounts);
+  const inner = rpc.getMockImplementation()!;
+  rpc.mockImplementation((async (method: string, params: unknown[]) => (method === "getSignaturesForAddress" ? { result: [], source: "HELIUS_RPC", fallbackUsed: false } : inner(method as never, params as never))) as unknown as typeof rpcCall);
+}
 
 describe("veto / execute preparation", () => {
   const future = BigInt(Math.floor(Date.now() / 1000) + 3600);
@@ -204,10 +232,23 @@ describe("veto / execute preparation", () => {
     expect(d.instructions.map((i) => i.type)).toEqual(["guard:veto"]);
     expect(d.signaturesPresent).toBe(0);
     expect(await messageHashOfTx(bytes)).toBe(p.messageHash);
-    // The submit endpoint relays it only with the prepared token, and only for this exact message.
+    // The submit endpoint relays it only with the prepared token, only for this exact message, only signed by the
+    // wallet it was prepared for, and only once (audit 2026-10-18, API-003).
     const { verifyPreparedForSubmit } = await import("@/lib/guard/prepare");
-    expect(() => verifyPreparedForSubmit(p.preparedToken, p.messageHash)).not.toThrow();
-    expect(() => verifyPreparedForSubmit(p.preparedToken, "f".repeat(64))).toThrow(/differs from the one Presign prepared/);
+    const { resetReplayRegistry } = await import("@/lib/presign/replay");
+    resetReplayRegistry();
+    const signedBy = (seed: number) => {
+      const t = VersionedTransaction.deserialize(bytes);
+      t.sign([keypair(seed)]);
+      return Buffer.from(t.serialize()).toString("base64");
+    };
+    await expect(verifyPreparedForSubmit(p.preparedToken, signedBy(42), "f".repeat(64))).rejects.toThrow(/differs from the one Presign prepared/);
+    await expect(verifyPreparedForSubmit(p.preparedToken, p.transaction, p.messageHash)).rejects.toMatchObject({ details: { reason: "WALLET_MISMATCH" } });
+    const forged = VersionedTransaction.deserialize(bytes);
+    forged.signatures[0] = keypair(43).secretKey.slice(0, 64);
+    await expect(verifyPreparedForSubmit(p.preparedToken, Buffer.from(forged.serialize()).toString("base64"), p.messageHash)).rejects.toMatchObject({ details: { reason: "WALLET_MISMATCH" } });
+    await expect(verifyPreparedForSubmit(p.preparedToken, signedBy(42), p.messageHash)).resolves.toBeUndefined();
+    await expect(verifyPreparedForSubmit(p.preparedToken, signedBy(42), p.messageHash)).rejects.toMatchObject({ details: { reason: "REQUEST_REPLAYED" } });
   });
 
   it("refuses a veto from a non-guardian, an early execute, and anything on a finished action", async () => {
@@ -383,5 +424,14 @@ describe("Veto preparation mirrors the program's own-removal rule", () => {
     expect(removesOnlyGuardian(action([config(OUTSIDER, [M2, M3], 86_400)]), guard, M1, PROGRAM)).toBe(false);
     expect(removesOnlyGuardian(action([config(VAULT, [M2, M3], 86_400), setMintAuthority(OUTSIDER)]), guard, M1, PROGRAM)).toBe(false);
     expect(removesOnlyGuardian(action([setMintAuthority(OUTSIDER)]), guard, M1, PROGRAM)).toBe(false);
+    // The order of the remaining guardians does not matter.
+    expect(removesOnlyGuardian(action([config(VAULT, [M3, M2], 86_400)]), guard, M1, PROGRAM)).toBe(true);
+  });
+
+  it("replacing a guardian with another key stays vetoable by it, also when it is the only guardian", () => {
+    expect(removesOnlyGuardian(action([config(VAULT, [M2, M3, OUTSIDER], 86_400)]), guard, M1, PROGRAM)).toBe(false);
+    expect(removesOnlyGuardian(action([config(VAULT, [OUTSIDER, M2, M3], 172_800)]), guard, M1, PROGRAM)).toBe(false);
+    const solo = decodeGuardAccount(guardBytes({ guardians: [M1] }));
+    expect(removesOnlyGuardian(action([config(VAULT, [OUTSIDER], 86_400)]), solo, M1, PROGRAM)).toBe(false);
   });
 });
