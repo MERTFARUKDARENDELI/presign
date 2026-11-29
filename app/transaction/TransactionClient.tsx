@@ -12,6 +12,9 @@ import { AiChat } from "@/components/ai/AiChat";
 import { SignPanel } from "@/components/transaction/SignPanel";
 import { TransactionReport } from "@/components/transaction/TransactionReport";
 import { PolicyEditor } from "@/components/policy/PolicyEditor";
+import { PageIntro } from "@/components/layout/PageIntro";
+import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
+import { DRIFT_EXPLOIT_TXS } from "@/lib/demo/drift";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { api, ApiClientError } from "@/lib/client/api";
@@ -67,13 +70,10 @@ export default function TransactionClient() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold">Transaction Security</h2>
-        <p className="text-sm text-zinc-400">
-          Paste a transaction signature, or a serialized legacy or versioned (v0 / v1) transaction in base64 or base58. We decode it, simulate it against current chain state and
-          explain what would happen — before you sign.
-        </p>
-      </div>
+      <PageIntro group="sign" title="Check a transaction" needs="none">
+        Paste a transaction signature, or a serialized legacy or versioned (v0 / v1) transaction in base64 or base58. We decode it, simulate it against current chain state and
+        explain what would happen — before you sign.
+      </PageIntro>
 
       <form
         className="space-y-3"
@@ -111,8 +111,31 @@ export default function TransactionClient() {
         </>
       )}
       {!analysis && !loading && !error && (
-        <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
-          No transaction analyzed yet. Want an example? The <a href="/demo" className="text-fuchsia-300 underline">Demo</a> includes a suspicious transaction.
+        <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-sm">
+          <p className="font-medium text-zinc-200">No transaction analyzed yet. What can you paste?</p>
+          <ul className="mt-3 space-y-2 text-zinc-400">
+            <li><span className="text-zinc-200">An unsigned transaction</span> (base64 or base58) that a dApp or wallet asks you to sign: the check before you sign.</li>
+            <li><span className="text-zinc-200">A transaction signature</span> from an explorer or a wallet&apos;s history: what a past transaction did.</li>
+          </ul>
+          {CLIENT_CLUSTER === "mainnet-beta" && (
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const tx = DRIFT_EXPLOIT_TXS[0];
+                  setInput(tx.unsignedBase64);
+                  setWallet(tx.signer);
+                  analyze(tx.unsignedBase64, tx.signer);
+                }}
+              >
+                <Activity /> Analyze a real example
+              </Button>
+              <span className="text-xs text-zinc-500">The approval a Drift Security Council member pre-signed before the April 2026 exploit, from mainnet.</span>
+            </div>
+          )}
+          <p className="mt-4 text-zinc-500">
+            Prefer sample data? The <a href="/demo" className="text-brand-soft underline underline-offset-4">guided demo</a> includes a suspicious transaction.
+          </p>
         </div>
       )}
     </div>

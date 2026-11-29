@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import Link from "next/link";
+import { PageIntro } from "@/components/layout/PageIntro";
 import { SecurityTimeline } from "@/components/dashboard/SecurityTimeline";
 import { PresignConnectionCard } from "@/components/presign/PresignConnectionCard";
 import { WalletDashboard } from "@/components/dashboard/WalletDashboard";
@@ -75,10 +77,10 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold">Wallet Scan</h2>
-        <p className="text-sm text-zinc-400">Connect your wallet (public address only) or paste any address to scan it read-only.</p>
-      </div>
+      <PageIntro group="tokens" title="Wallet scan & cleanup" needs="optional">
+        Paste any address to scan it read-only, or connect your wallet (public address only) to also clean it up. The scan covers tokens, open delegations, NFTs and recent
+        transactions; cleanup works only on accounts the connected wallet owns, and your wallet signs each one.
+      </PageIntro>
 
       {connected && <PresignConnectionCard wallet={connected} scan={shown} />}
 
@@ -106,8 +108,18 @@ export default function DashboardPage() {
       )}
 
       {!loading && !shown && !error && (
-        <div className="rounded-xl border border-dashed border-zinc-800 p-10 text-center text-sm text-zinc-500">
-          No wallet scanned yet. Connect a wallet or enter an address — or open <a href="/demo" className="text-fuchsia-300 underline">Demo Mode</a>.
+        <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-sm">
+          <p className="font-medium text-zinc-200">No wallet scanned yet. Enter an address above, or connect your wallet to scan it automatically.</p>
+          <ul className="mt-3 grid gap-2 text-zinc-400 sm:grid-cols-2">
+            <li><span className="text-zinc-200">Scam &amp; junk token center</span>: each token&apos;s risk, authorities, liquidity and holders, with the evidence.</li>
+            <li><span className="text-zinc-200">Burn &amp; reclaim</span>: close empty accounts, burn junk and revoke delegates, with an estimate of the rent you would get back. Needs the owner wallet.</li>
+            <li><span className="text-zinc-200">Recent transactions</span>: the wallet&apos;s latest signatures, each one a click from a full analysis.</li>
+            <li><span className="text-zinc-200">NFTs &amp; compressed NFTs</span>, and an optional AI explanation of the findings.</li>
+          </ul>
+          <p className="mt-4 text-zinc-500">
+            {connected ? null : <><Link href="/connect?next=/dashboard" className="text-brand-soft underline underline-offset-4">Connect a wallet</Link> or </>}
+            try the <Link href="/demo" className="text-brand-soft underline underline-offset-4">guided demo</Link> with a sample wallet.
+          </p>
         </div>
       )}
 

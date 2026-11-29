@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Breadcrumb } from "@/components/layout/PageIntro";
 import { BRAND } from "@/lib/brand";
 import { GATE_MEANING } from "@/lib/agent/gate";
 import { EXAMPLE_POLICY, PROGRAM_ALIASES } from "@/lib/policy/schema";
@@ -53,7 +54,8 @@ export default function DocsPage() {
   return (
     // Inline code (addresses, URLs) may break anywhere, so a long one never widens the page on a phone.
     <div className="max-w-4xl min-w-0 space-y-12 [&_span.font-mono]:break-all">
-      <header>
+      <header className="space-y-2">
+        <Breadcrumb group="build" />
         <h2 className="text-3xl font-bold">API, agents &amp; alerts</h2>
         <p className="mt-3 text-zinc-400">
           The same deterministic engine behind the {BRAND.name} UI, three ways: an HTTP API for wallets and backends, an MCP server for AI agents, and Watchtower alerts for

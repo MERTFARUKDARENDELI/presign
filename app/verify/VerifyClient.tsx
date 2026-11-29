@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GuardActionReport, GuardOverviewView } from "@/components/guard/GuardViews";
 import { PolicyEditor } from "@/components/policy/PolicyEditor";
+import { PageIntro } from "@/components/layout/PageIntro";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { MultisigOverview } from "@/components/multisig/MultisigOverview";
@@ -73,13 +74,10 @@ export default function VerifyClient() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold">Verify a multisig proposal</h2>
-        <p className="mt-1 max-w-3xl text-sm text-zinc-400">
-          Paste a Squads link, a proposal or multisig address, or <span className="font-mono text-zinc-300">&lt;multisig&gt; #&lt;number&gt;</span>. Presign loads the proposal from chain, decodes every instruction the vault would run,
-          simulates it, and tells you who controls what afterwards — before you approve.
-        </p>
-      </div>
+      <PageIntro group="multisig" title="Verify a multisig proposal" needs="none">
+        Paste a Squads link, a proposal or multisig address, or <span className="font-mono text-zinc-300">&lt;multisig&gt; #&lt;number&gt;</span>. Presign loads the proposal from chain, decodes every instruction the vault would run,
+        simulates it, and tells you who controls what afterwards — before you approve.
+      </PageIntro>
 
       <form
         className="space-y-3"
@@ -125,8 +123,15 @@ export default function VerifyClient() {
         </div>
       )}
       {!data && !loading && !error && (
-        <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-500">
-          Nothing inspected yet. Read-only: Presign never asks for keys and never signs.
+        <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-sm">
+          <p className="font-medium text-zinc-200">Nothing inspected yet. Paste one of these, or try a real example above.</p>
+          <ul className="mt-3 grid gap-2 text-zinc-400 sm:grid-cols-2">
+            <li><span className="text-zinc-200">A proposal</span> (Squads link, proposal address or multisig #number): what it does, who controls what afterwards, time lock, durable nonce, simulation.</li>
+            <li><span className="text-zinc-200">A multisig address</span>: its threshold, members and time lock, and its pending proposals to inspect one by one.</li>
+            <li><span className="text-zinc-200">A Presign Guard or scheduled action address</span>: the countdown, and veto or execute with your wallet when you are a guardian (devnet).</li>
+            <li><span className="text-zinc-200">Your member address</span> (optional): checks run from your seat, such as whether your approval completes the threshold, and the simulation can use you as the fee payer.</li>
+          </ul>
+          <p className="mt-4 text-zinc-500">Presign never asks for keys. Reading a proposal needs no wallet; only a Guard veto or execution asks your wallet to sign.</p>
         </div>
       )}
     </div>
