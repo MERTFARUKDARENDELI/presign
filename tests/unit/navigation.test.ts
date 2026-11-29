@@ -41,7 +41,7 @@ const REACHED_OTHERWISE: Record<string, string> = {
 
 describe("information architecture", () => {
   it("every link points to an existing page, and every #section to an element on it", () => {
-    for (const href of allNavHrefs()) {
+    for (const href of [...allNavHrefs(), "/#how-it-works", "/#start"]) {
       const [route, hash] = href.split("#");
       expect(existsSync(pageFile(route)), `${href}: no page at ${route}`).toBe(true);
       if (hash) {
