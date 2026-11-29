@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { connection } from "next/server";
 import SecurityHeader from "@/components/SecurityHeader";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import WalletProviders from "@/components/providers/WalletProviders";
 import { BRAND } from "@/lib/brand";
 import "./globals.css";
@@ -46,6 +47,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       translate="no"
+      // In-page anchors scroll smoothly (globals.css); route changes jump, as before (Next.js 16 opt-in).
+      data-scroll-behavior="smooth"
       className={`notranslate dark ${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-zinc-950 text-zinc-100">
@@ -53,9 +56,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6">
             <SecurityHeader />
             <main className="flex flex-1 flex-col py-6">{children}</main>
-            <footer className="border-t border-zinc-800 pt-5 text-center text-xs text-zinc-600">
-              {BRAND.name} · Solana · Open source (Apache-2.0) · Read-only: never asks for private keys or seed phrases and never signs. Results are evidence-based signals, not guarantees — the decision is yours.
-            </footer>
+            <SiteFooter />
           </div>
         </WalletProviders>
       </body>
