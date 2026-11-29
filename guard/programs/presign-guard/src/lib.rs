@@ -98,8 +98,10 @@ pub mod presign_guard {
         // A rogue guardian must not be able to block its own removal forever, but a
         // compromised proposer must not be able to strip the guardians either. So the
         // only action a guardian cannot veto is one that does nothing but remove that
-        // guardian: same proposer, no shorter delay, every other guardian kept. Removing
-        // several guardians, or anything bundled with it, stays vetoable by all of them.
+        // guardian: same proposer, no shorter delay, and the new guardians are exactly
+        // the current ones minus the vetoer (none added, so no replacing it with another
+        // key). Removing several guardians, adding any, or bundling anything with it stays
+        // vetoable by all of them; a sole guardian can therefore veto every config change.
         let update_config: &[u8] = &crate::instruction::UpdateConfig::DISCRIMINATOR[..];
         let instructions = &ctx.accounts.action.instructions;
         if let [ix] = instructions.as_slice() {
@@ -109,6 +111,8 @@ pub mod presign_guard {
                 let removes_only_vetoer = !new.guardians.contains(&guardian)
                     && new.proposer == guard.proposer
                     && new.delay_seconds >= guard.delay_seconds
+                    && new.guardians.len() + 1 == guard.guardians.len()
+                    && new.guardians.iter().all(|g| guard.guardians.contains(g))
                     && guard.guardians.iter().all(|g| *g == guardian || new.guardians.contains(g));
                 require!(!removes_only_vetoer, GuardError::CannotVetoOwnRemoval);
             }

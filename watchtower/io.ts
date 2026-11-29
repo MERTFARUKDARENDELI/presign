@@ -1,0 +1,121 @@
+import type { InspectResult } from "../lib/multisig/types.ts";
+import { firstAddress, policyFor, type PolicyJson } from "../lib/policy/file.ts";
+import type { Alert } from "./core.ts";
+import { ENV_CHAT } from "./store.ts";
+
+/**
+ * Watchtower's network edge: the Presign API, Telegram and the Slack/Discord webhook. Kept apart from main.ts (which
+ * runs on import) so delivery can be tested. Every call reports whether it worked: an alert counts as sent only when
+ * every channel it goes to accepted it (audit 2026-10-18, OPS-002: failures were swallowed and the target state saved,
+ * so an alert that never arrived was never retried).
+ */
+
+export interface IoConfig {
+  api: string;
+  token: string | null;
+  envChat: string | null;
+  webhook: string | null;
+  /** PRESIGN_SERVICE_TOKEN: the API's separate budget for this Watchtower (OPS-004). Never logged. */
+  serviceToken: string | null;
+  policies: PolicyJson[];
+}
+
+export interface IoDeps {
+  fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  sleep: (ms: number) => Promise<void>;
+  log: (event: string, fields?: Record<string, unknown>) => void;
+}
+
+/** The API answered 429: wait `ms` before asking again (OPS-004). */
+export class RetryAfter extends Error {
+  // A plain field, not a constructor parameter property: Node runs this file with type stripping only.
+  readonly ms: number;
+  constructor(ms: number) {
+    super(`rate limited by the Presign API; retrying in ${Math.ceil(ms / 1000)} s`);
+    this.ms = ms;
+  }
+}
+
+/** Retry-After (seconds or an HTTP date), bounded to [1 s, 10 min]; `fallback` when absent or unreadable. */
+export function retryAfterMs(header: string | null, now: number = Date.now(), fallback = 60_000): number {
+  const clamp = (ms: number) => Math.min(Math.max(ms, 1_000), 600_000);
+  if (!header) return fallback;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) return clamp(seconds * 1000);
+  const at = Date.parse(header);
+  return Number.isFinite(at) ? clamp(at - now) : fallback;
+}
+
+export async function inspectApi(cfg: IoConfig, input: string, deps: IoDeps): Promise<InspectResult> {
+  const policy = policyFor(cfg.policies, firstAddress(input)) ?? undefined;
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (cfg.serviceToken) headers.authorization = `Bearer ${cfg.serviceToken}`;
+  const res = await deps.fetch(`${cfg.api}/api/multisig/inspect`, { method: "POST", headers, body: JSON.stringify({ input, policy }), signal: AbortSignal.timeout(90_000) });
+  if (res.status === 429) throw new RetryAfter(retryAfterMs(res.headers.get("retry-after")));
+  const body = (await res.json()) as { success: boolean; data: InspectResult | null; error: { code: string; message: string } | null };
+  if (!res.ok || !body.success || !body.data) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+  return body.data;
+}
+
+/**
+ * Telegram Bot API call. Never log the URL: it contains the bot token. A 429 carries `parameters.retry_after`: wait
+ * that long (at most 60 s) and try once more, instead of dropping the message (OPS-002).
+ */
+export async function telegram<T>(cfg: IoConfig, method: string, body: object, deps: IoDeps, timeoutMs = 15_000): Promise<{ ok: boolean; result: T | null }> {
+  if (!cfg.token) return { ok: false, result: null };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await deps.fetch(`https://api.telegram.org/bot${cfg.token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      const j = (await res.json()) as { ok: boolean; result?: T; description?: string; error_code?: number; parameters?: { retry_after?: number } };
+      if (j.ok) return { ok: true, result: j.result ?? null };
+      const wait = j.error_code === 429 ? Number(j.parameters?.retry_after) : NaN;
+      deps.log("telegram.error", { method, code: j.error_code ?? res.status, retryAfter: Number.isFinite(wait) ? wait : null });
+      if (attempt === 0 && Number.isFinite(wait) && wait > 0 && wait <= 60) {
+        await deps.sleep(wait * 1000);
+        continue;
+      }
+      return { ok: false, result: null };
+    } catch (error) {
+      deps.log("telegram.unreachable", { method, error: error instanceof Error ? error.name : "unknown" });
+      return { ok: false, result: null };
+    }
+  }
+  return { ok: false, result: null };
+}
+
+export async function sendTelegram(cfg: IoConfig, chat: string, html: string, deps: IoDeps): Promise<boolean> {
+  return (await telegram(cfg, "sendMessage", { chat_id: chat, text: html, parse_mode: "HTML", disable_web_page_preview: true }, deps)).ok;
+}
+
+/**
+ * Slack / Discord webhook. The text's untrusted parts are already neutralized (core.ts plainUntrusted); on top,
+ * Discord is told to resolve no mention at all and Slack not to format the text (OPS-003).
+ */
+export async function postWebhook(cfg: IoConfig, alert: Alert, deps: IoDeps): Promise<boolean> {
+  if (!cfg.webhook) return true;
+  const res = await deps
+    .fetch(cfg.webhook, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: alert.text, mrkdwn: false, content: alert.text.slice(0, 1990), allowed_mentions: { parse: [] } }),
+      signal: AbortSignal.timeout(15_000),
+    })
+    .catch(() => null);
+  deps.log("delivery.webhook", { ok: res?.ok ?? false, status: res?.status ?? null });
+  return res?.ok ?? false;
+}
+
+/** Sends one alert to every chat that watches the target; true only when every channel accepted it. */
+export async function deliver(cfg: IoConfig, chats: string[], alert: Alert, deps: IoDeps): Promise<boolean> {
+  console.log(`\n${alert.text}\n`);
+  let all = true;
+  for (const chat of chats) {
+    if (chat === ENV_CHAT) {
+      if (cfg.envChat && !(await sendTelegram(cfg, cfg.envChat, alert.html, deps))) all = false;
+      if (!(await postWebhook(cfg, alert, deps))) all = false;
+    } else if (!(await sendTelegram(cfg, chat, alert.html, deps))) {
+      all = false;
+    }
+  }
+  return all;
+}

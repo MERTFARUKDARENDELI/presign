@@ -4,11 +4,13 @@
  *
  *   setup           2-of-3 multisig, a token whose mint authority the vault holds,
  *                   a guard (proposer = vault, 3 guardians, delay), and proposal #1
- *                   handing the mint authority to the guard.
+ *                   handing the mint authority to the guard. Two of the guardians are
+ *                   multisig members (member2, member3); only the third is an
+ *                   independent key — the one that vetoes in this demo.
  *   attack-propose  proposal #2: the vault schedules "set mint authority → attacker"
  *                   through the guard, approved by one member (verify it in Presign now).
  *   attack-execute  second approval and execution: the action is now pending.
- *   veto            an independent guardian vetoes it.
+ *   veto            the independent guardian (not a multisig member) vetoes it.
  *   execute-action  try to run the action (fails after a veto; succeeds after the delay otherwise).
  *   status          addresses, balances and links.
  *
@@ -155,7 +157,7 @@ async function setup() {
     await send([createGuardInstruction(PROGRAM, { guard, createKey: createKey.publicKey.toBase58(), payer: payer.publicKey.toBase58(), config })], [payer, createKey]);
     s.guard = guard;
     save(s);
-    console.log(`guard ${guard}: proposer = vault, 3 guardians, delay ${DELAY}s`);
+    console.log(`guard ${guard}: proposer = vault, 3 guardians (2 of them multisig members, 1 independent key), delay ${DELAY}s`);
   }
 
   const signer = new PublicKey(guardSignerPda(PROGRAM, s.guard));

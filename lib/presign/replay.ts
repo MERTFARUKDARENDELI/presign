@@ -32,7 +32,14 @@ function consumeLocally(key: string, expiresAt: number, now: number): boolean {
   return true;
 }
 
-/** Marks `id` as used until `expiresAt`. Resolves false when it was already used (replay). */
+/**
+ * Marks `id` as used until `expiresAt`. Resolves false when it was already used (replay).
+ *
+ * With a shared store configured but not answering, the claim is refused (503), not taken in this instance's memory:
+ * another instance would accept the same approval or submission again (audit 2026-10-18, OPS-001). The cost is
+ * availability (approvals and relays stop until the store answers), which a security review must prefer. Without a
+ * store configured at all, single use is per instance (reported by /api/health).
+ */
 export async function consumeOnce(scope: string, id: string, expiresAt: number, now: number = Date.now()): Promise<boolean> {
   const key = `${scope}:${id}`;
   if (sharedStoreConfig()) {
@@ -40,6 +47,7 @@ export async function consumeOnce(scope: string, id: string, expiresAt: number, 
       return await claimOnce(`presign:once:${key}`, Math.max(expiresAt, now + 1_000) - now);
     } catch {
       logger.warn("shared_store.unavailable", { use: "single-use" });
+      throw new AppError("NOT_CONFIGURED", "Presign cannot confirm single use right now (shared store unavailable). Nothing was approved or sent; retry in a minute.", { reason: "SHARED_STORE_UNAVAILABLE" });
     }
   }
   return consumeLocally(key, expiresAt, now);

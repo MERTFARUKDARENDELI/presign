@@ -24,6 +24,7 @@ beforeEach(() => {
   vi.mocked(enrichWithAnchorIdl).mockReset().mockResolvedValue([]);
   vi.mocked(simulateTransaction).mockReset().mockResolvedValue({
     effects: { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1, slot: 2, preStateSlot: 1, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [{ address: W, preLamports: "100000000", postLamports: "99995000", deltaLamports: "-5000" }], tokenChanges: [], accountChanges: [], notes: [] },
+    effectsStatus: "COMPLETE",
     tokenAccountOwners: {},
     tokenAccountMints: {},
     innerInstructions: null,
@@ -49,7 +50,7 @@ describe("demo dApp requests go through the real pipeline", () => {
         // The simulation shows what the transaction really does: 0.002 SOL leaves, not the declared 0.0001.
         vi.mocked(simulateTransaction).mockResolvedValue({
           effects: { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1, slot: 2, preStateSlot: 1, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [{ address: W, preLamports: "100000000", postLamports: "97995000", deltaLamports: "-2005000" }, { address: DEMO_UNUSABLE_DELEGATE.toBase58(), preLamports: "0", postLamports: "2000000", deltaLamports: "2000000" }], tokenChanges: [], accountChanges: [], notes: [] },
-          tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null,
+          tokenAccountOwners: {}, tokenAccountMints: {}, effectsStatus: "COMPLETE", innerInstructions: null,
         });
       }
       const r = await analyzeSigning({ type: req.type, payload: req.payload, payloadEncoding: req.payloadEncoding, walletAddress: W, domain: "https://presign.test", ...(req.expectedEffects ? { expectedEffects: req.expectedEffects } : {}) }, SID);
@@ -64,7 +65,7 @@ describe("demo dApp requests go through the real pipeline", () => {
     const req = await buildDemoRequest("critical-transaction", W, "presign.test");
     const r = await analyzeSigning({ type: req.type, payload: req.payload, payloadEncoding: req.payloadEncoding, walletAddress: W }, SID);
     const tx = r.transaction as { decoded: { instructions: Array<{ type: string }> } };
-    expect(tx.decoded.instructions.find((i) => !i.type.startsWith("computeBudget:"))?.type).toBe("system:createWithSeed");
+    expect(tx.decoded.instructions.find((i) => !i.type.startsWith("computeBudget:"))?.type).toBe("system:createAccountWithSeed"); // decoded with its SOL transfer since the 2026-10-19 audit (SOL-016)
     expect(PublicKey.isOnCurve(DEMO_UNUSABLE_DELEGATE.toBytes())).toBe(false);
   });
 

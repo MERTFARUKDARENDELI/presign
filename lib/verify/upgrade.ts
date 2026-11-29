@@ -92,7 +92,8 @@ export async function checkUpgrades(decoded: DecodedTransaction): Promise<Upgrad
       bufferHash: b.hash,
       registry,
       registryStatus: registry ? "OK" : "UNAVAILABLE",
-      matchesVerifiedBuild: b.hash && registry?.executableHash ? b.hash === registry.executableHash : null,
+      // A hash recorded by the registry is a verified build only when the registry marks it verified (audit 2026-10-18, SOL-020).
+      matchesVerifiedBuild: b.hash && registry?.executableHash ? registry.verified && b.hash === registry.executableHash : null,
     });
   }
   return out;

@@ -1,7 +1,7 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
 import { analyzeDomain, isLoopbackHost } from "./domain";
-import { isSecureRequest, openToken, presignHost, randomId, sealToken } from "./tokens";
+import { boundToSession, isSecureRequest, openToken, presignHost, randomId, sealToken, sessionBinding } from "./tokens";
 import type { ConnectCheck, ConnectionContext, PresignConnectionRequest } from "./types";
 
 /**
@@ -17,7 +17,7 @@ import type { ConnectCheck, ConnectionContext, PresignConnectionRequest } from "
 export const CONNECTION_TTL_MS = 10 * 60_000;
 const MAX_NAME = 64;
 // Control, zero-width and bidi characters never belong in a display name.
-const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f­​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 
 export interface ConnectionInput {
   target?: string;
@@ -28,7 +28,8 @@ export interface ConnectionInput {
 
 interface SealedConnection {
   r: PresignConnectionRequest;
-  sid: string;
+  /** The session, as sessionBinding(sid): this token is kept in sessionStorage, where page scripts can read it. */
+  sb: string;
 }
 
 export function cleanName(name: string | undefined): string | undefined {
@@ -125,7 +126,7 @@ export function createConnection(input: ConnectionInput, request: Request, sid: 
   };
   checks.push(check("request-expiry", "Request not expired", "PASS", `Valid until ${request2.expiresAt}.`));
 
-  const connectionToken = sealToken<SealedConnection>("connect", { r: request2, sid }, CONNECTION_TTL_MS, now);
+  const connectionToken = sealToken<SealedConnection>("connect", { r: request2, sb: sessionBinding(sid) }, CONNECTION_TTL_MS, now);
   const allChecksPassed = checks.every((c) => c.status === "PASS");
   return { request: request2, connectionToken, checks, domain, allChecksPassed };
 }
@@ -134,6 +135,6 @@ export function createConnection(input: ConnectionInput, request: Request, sid: 
 export function openConnection(token: string, sid: string | null, now: number = Date.now()): PresignConnectionRequest {
   const opened = openToken<SealedConnection>("connect", token, now);
   if (!opened.ok) throw new AppError(opened.reason === "EXPIRED" ? "SECURITY_BLOCK" : "INVALID_INPUT", opened.reason === "EXPIRED" ? "This connection request has expired. Start again from the application." : "The connection request is invalid or was modified.", { reason: opened.reason === "EXPIRED" ? "REQUEST_EXPIRED" : "REQUEST_INVALID" });
-  if (!sid || opened.data.sid !== sid) throw new AppError("SECURITY_BLOCK", "This connection request belongs to another browser session.", { reason: "SESSION_MISMATCH" });
+  if (!boundToSession(opened.data.sb, sid)) throw new AppError("SECURITY_BLOCK", "This connection request belongs to another browser session.", { reason: "SESSION_MISMATCH" });
   return opened.data.r;
 }

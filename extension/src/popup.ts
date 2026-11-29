@@ -12,7 +12,8 @@ async function saveSettings(s: Settings) {
   await chrome.storage.local.set({ settings: s });
 }
 
-const LABEL: Record<string, string> = { signed: "SIGNED", cancelled: "CANCELLED", rejected: "REJECTED IN WALLET", blocked: "BLOCKED", passed: "NOT REVIEWED", unprotected: "NOT PROTECTED", expired: "EXPIRED", pending: "PENDING", forwarded: "IN WALLET" };
+/** One label per log state (ReviewState plus "passed" / "unprotected"); a missing one showed the raw state (EXT-007). */
+const LABEL: Record<string, string> = { signed: "SIGNED", cancelled: "CANCELLED", rejected: "REJECTED IN WALLET", blocked: "BLOCKED", passed: "NOT REVIEWED", unprotected: "NOT PROTECTED", expired: "EXPIRED", pending: "PENDING", verifying: "VERIFYING", forwarded: "IN WALLET" };
 
 function renderLog(list: LogEntry[]) {
   const ul = $("log");

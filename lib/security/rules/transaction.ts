@@ -1,16 +1,18 @@
+import { findPrivilegedActions } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
-import { estimatePriorityFeeLamports, formatTxVersion } from "@/lib/transaction/decoder";
+import { formatTxVersion } from "@/lib/transaction/decoder";
+import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
 import { envelopeEvidence, envelopeLabel } from "@/lib/transaction/offline-signers";
 import { boundedOutflow, walletNetChanges } from "@/lib/transaction/effects";
-import type { DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
+import type { DecodedInstruction, DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
 import { buildAssessment } from "../engine";
 import type { RiskAssessment, RiskSignal } from "../risk";
 import { hasLink, scanText } from "../text-signals";
 import type { AnalysisStatus, DataSourceStatus, Evidence } from "../types";
 import { assessLinksInText, urlEvidenceText, worstUrlLevel } from "../url-reputation";
-import { multisigSignals } from "./multisig";
+import { actionEvidence, multisigSignals } from "./multisig";
 import { extraTransactionSignals } from "./transaction-extra";
 
 type EvFn = (e: Omit<Evidence, "id">) => string;
@@ -52,6 +54,53 @@ function memoLinkSignals(decoded: DecodedTransaction, ev: EvFn, signals: RiskSig
   const id = ev({ source: "DETERMINISTIC_RULE", label: "Link in memo (pattern checks)", observed: flagged.map(urlEvidenceText).join("; ").slice(0, 300), condition: "phishing URL patterns; no external reputation service" });
   // A memo cannot move assets itself, so it stays at MEDIUM.
   signals.push({ code: "TX_MEMO_SUSPICIOUS_LINK", title: "Suspicious link in memo", description: `A memo carries a link matching phishing patterns (${worstUrlLevel(flagged)} pattern level). Do not open it.`, severity: "MEDIUM", evidenceIds: [id] });
+}
+
+/**
+ * An instruction named from an on-chain Anchor IDL is decoded by name and argument layout only. That is
+ * enough to read an identified program's intent, not to verify what an unidentified program does — its
+ * author wrote the IDL — and a decode that stopped early (`_complete` false) did not read every argument.
+ * Either way the analysis is not complete.
+ */
+export { idlUnverifiedInstructions };
+
+function idlCompletenessCheck(decoded: DecodedTransaction, ev: EvFn, statuses: AnalysisStatus[]) {
+  const unverified = idlUnverifiedInstructions(decoded);
+  if (unverified.length === 0) return;
+  statuses.push("PARTIAL");
+  ev({
+    source: "ANCHOR_IDL",
+    label: "Instructions named only from an IDL",
+    observed: unverified.map((i) => `${i.type} (${i.programTrust === "unknown" ? "unidentified program" : "arguments not fully decoded"})`).join(", ").slice(0, 300),
+    condition: "an IDL states intent; an unidentified program's own IDL, or a partial decode, is not verified behavior",
+  });
+}
+
+/**
+ * Privileged actions the wallet authorizes directly, outside a multisig: an Anchor instruction (named from its
+ * program's IDL) that hands an admin / authority / owner role to another key, removes it, or changes protocol
+ * settings, signed by this wallet (or, in a program call, given this wallet's account). The same classification as
+ * a multisig payload (lib/multisig/privileged.ts), with the wallet as the only controlled key. Built-in authority
+ * changes (BPF loader, SPL Token, System) have their own rules above.
+ */
+function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev: EvFn, signals: RiskSignal[]) {
+  const involves = (i: DecodedInstruction) =>
+    i.type.startsWith("anchor:") && (i.parentIndex === undefined ? i.accounts.some((a) => a.signer && a.address === wallet) : i.accounts.some((a) => a.address === wallet));
+  const actions = findPrivilegedActions(decoded, "", new Set([wallet]), new Set(), involves);
+  for (const [i, p] of actions.entries()) {
+    if (p.newAuthority !== undefined && p.control === "multisig") continue; // stays with this wallet
+    const id = actionEvidence(p, ev);
+    const what = `${p.programName} ${p.action}`;
+    if (p.kind === "admin-transfer" && p.newAuthority === undefined) {
+      signals.push({ code: `TX_ADMIN_CHANGE_UNKNOWN_TARGET:${i}`, title: "Admin change with an unidentified new holder", description: `${what} is named like an authority change signed with your key, but the new holder could not be read from the program's IDL. Verify it before signing.`, severity: "HIGH", evidenceIds: [id] });
+    } else if (p.newAuthority === null) {
+      signals.push({ code: `TX_ADMIN_AUTHORITY_REMOVED:${i}`, title: "Admin authority removed", description: `${what} removes the role your key holds. This is usually irreversible.`, severity: "HIGH", evidenceIds: [id] });
+    } else if (p.newAuthority !== undefined) {
+      signals.push({ code: `TX_ADMIN_AUTHORITY_TRANSFER:${i}`, title: "Admin authority handed to another key", description: `${what} makes ${p.newAuthority} the new holder of a role your key holds (read from the program's own IDL: names state intent). Whoever holds it controls the program's privileged functions — confirm the new key through a separate channel.`, severity: "HIGH", evidenceIds: [id] });
+    } else {
+      signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} changes protocol settings with your key's authority. Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
+    }
+  }
 }
 
 /**
@@ -169,6 +218,8 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
     signals.push({ code: "TX_UNKNOWN_PROGRAM", title: "Unverified program", description: "Calls a program this tool cannot identify. Unknown does not mean malicious, but its behavior is only visible through simulation.", severity: "LOW", evidenceIds: [id] });
   }
 
+  idlCompletenessCheck(decoded, ev, statuses);
+  directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
   memoLinkSignals(decoded, ev, signals);
@@ -178,7 +229,13 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
       : decoded.usesDurableNonce
         ? { nonce: decoded.instructions[0]?.info.nonce ?? null, authority: decoded.instructions[0]?.info.authority ?? null }
         : null;
-    multisigSignals({ ms: input.multisig, signer: wallet, nonce }, ev, signals, statuses, sources);
+    // Every multisig the transaction acts on, each against its own configuration: the worst finding of any of them stands.
+    const all = [input.multisig, ...(input.multisig.others ?? [])];
+    for (const ms of all) multisigSignals({ ms, signer: wallet, nonce, history: ms.history ?? null }, ev, signals, statuses, sources);
+    if (all.length > 1) {
+      const id = ev({ source: "TRANSACTION_DECODER", label: "Multisigs acted on", observed: all.map((m) => m.multisig ?? "unknown").join(", "), condition: "Squads instructions for more than one multisig in one transaction" });
+      signals.push({ code: "MS_MULTIPLE_MULTISIGS", title: "Acts on more than one multisig", description: `This transaction carries Squads instructions for ${all.length} different multisigs. Each is analyzed against its own configuration above; confirm you mean to act on every one of them, since an unrelated instruction can be added to make a transaction look routine.`, severity: "MEDIUM", evidenceIds: [id] });
+    }
   }
 
   // ---------- Effects (simulation / executed) ----------
@@ -218,12 +275,28 @@ export function rentExemptMinimum(space: bigint): bigint {
   return (space + 128n) * 6960n;
 }
 
-/** Lamports the wallet deposits into accounts created by program calls, capped at each account's rent-exempt minimum. */
+/**
+ * Whether a new account's lamports stay out of an arbitrary program's reach. A program can move lamports out of
+ * any account it owns, so rent paid into an account an unverified program owns is SOL that program can take; so
+ * is rent for a System-owned account with data (only a program-derived address of the caller can be one). Accounts
+ * owned by a core or identified program (SPL Token, Token-2022, Squads, …) and plain System accounts qualify.
+ */
+function rentOwnerTrusted(owner: string | null | undefined, space: bigint): boolean {
+  if (!owner) return false;
+  if (owner === SYSTEM_PROGRAM_ID) return space === 0n;
+  return programInfo(owner).trust !== "unknown";
+}
+
+/**
+ * Lamports the wallet deposits into accounts created by program calls, capped at each account's rent-exempt minimum.
+ * Only accounts whose owner program cannot simply take the lamports back count as rent (rentOwnerTrusted).
+ */
 function rentDeposits(decoded: DecodedTransaction, wallet: string): bigint {
   let total = 0n;
   for (const i of decoded.innerInstructions) {
-    if (i.type !== "system:createAccount" || (i.info.source ?? i.info.from) !== wallet) continue;
+    if ((i.type !== "system:createAccount" && i.type !== "system:createAccountWithSeed") || (i.info.source ?? i.info.from) !== wallet) continue;
     if (!i.info.lamports || !/^\d+$/.test(i.info.lamports) || !i.info.space || !/^\d+$/.test(i.info.space)) continue;
+    if (!rentOwnerTrusted(i.info.owner, BigInt(i.info.space))) continue;
     const lamports = BigInt(i.info.lamports);
     const cap = rentExemptMinimum(BigInt(i.info.space));
     total += lamports < cap ? lamports : cap;
@@ -249,11 +322,13 @@ function evaluateEffects(
   // Only top-level transfers count as "explained"; CPI transfers are moved by a program on your behalf.
   const destinations = decoded.solTransfers.filter((t) => t.from === wallet && !t.cpi);
   const cpiDestinations = decoded.solTransfers.filter((t) => t.from === wallet && t.cpi);
-  // Priority fees set by the tx itself are fees, not asset outflow. Rent for accounts a program
-  // creates on the wallet's behalf (e.g. a multisig proposal) is explained up to the rent-exempt
-  // minimum for the account's size — anything above that is still unexplained outflow.
+  // The network fee (`fee`, which already includes the priority fee the tx sets: getFeeForMessage, the estimate
+  // that stands in for it, and an executed transaction's meta.fee all count it) is taken off the outflow once —
+  // not explained a second time (audit 2026-10-19, SOL-022). Rent for accounts a program creates on the wallet's
+  // behalf (e.g. a multisig proposal) is explained up to the rent-exempt minimum for the account's size — anything
+  // above that is still unexplained outflow.
   const rent = rentDeposits(decoded, wallet);
-  const explained = destinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + (decoded.feePayer === wallet ? estimatePriorityFeeLamports(decoded) : 0n) + rent;
+  const explained = destinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + rent;
   let outflow = -solDelta - fee;
   let preLamports = effects.solChanges.find((c) => c.address === wallet)?.preLamports;
   let condition = "wallet SOL decreases beyond network fee";
@@ -328,10 +403,27 @@ function evaluateEffects(
     const id = ev({ source: effSource, label: `Token leaving your wallet (mint ${mint})`, observed: `${amount} → ${destOwners.length ? destOwners.join(", ") : burns.length ? "burned" : "unknown destination"}`, condition: "wallet token balance decreases" });
     evidenceIds.unshift(id);
 
-    if (transfers.length > 0 || burns.length > 0) {
+    // What the visible (top-level) transfers and burns of this mint account for. Only that amount is explained:
+    // a 1-unit visible transfer must not explain a drain of the same mint by a program call (audit 2026-10-19, SOL-004).
+    const visibleOut = [...transfers.map((t) => t.amountRaw), ...burns.map((i) => i.info.amount ?? "0")].reduce((sum, a) => sum + (/^\d+$/.test(a) ? BigInt(a) : 0n), 0n);
+    const unexplained = -delta - visibleOut;
+    // A swap: the tokens leave through program calls of identified programs only, and the wallet receives something
+    // in the same transaction (another token, or SOL beyond the fee). Rated like a visible transfer — the amounts are
+    // the user's to check — instead of an unexplained drain (SOL-018). An unidentified program never qualifies.
+    const cpiParents = [...new Set(cpiTransfers.map((t) => t.instruction))].map((i) => decoded.instructions[i]);
+    const swapProgramsTrusted = cpiParents.length > 0 && cpiParents.every((ix) => ix !== undefined && ix.programTrust !== "unknown");
+    const receivedOther = [...tokenDeltas].filter(([m, d]) => m !== mint && d.delta > 0n).map(([m]) => m);
+    const receivesSol = solDelta + fee > 0n;
+    if ((transfers.length > 0 || burns.length > 0) && unexplained <= 0n) {
       signals.push({ code: `TX_TOKEN_OUTFLOW:${mint}`, title: burns.length && !transfers.length ? "Tokens burned" : "Tokens leave your wallet", description: burns.length && !transfers.length ? `${amount} tokens are permanently burned.` : `${amount} tokens are sent to ${destOwners.join(", ")}. Unlabeled destinations are unverified — confirm the recipient.`, severity: "MEDIUM", evidenceIds });
+    } else if (transfers.length === 0 && burns.length === 0 && swapProgramsTrusted && (receivedOther.length > 0 || receivesSol)) {
+      const via = [...new Set(cpiParents.map((ix) => ix!.programName))].join(", ");
+      const got = [...receivedOther.map((m) => `${formatRawAmount(tokenDeltas.get(m)!.delta.toString(), tokenDeltas.get(m)!.decimals)} of ${m}`), ...(receivesSol ? [`${formatLamports((solDelta + fee).toString())} SOL`] : [])].join(", ");
+      const id2 = ev({ source: effSource, label: `Swap through ${via}`, observed: `you receive ${got}`, condition: "tokens leave through calls of identified programs and the wallet receives another asset" });
+      signals.push({ code: `TX_TOKEN_SWAP_OUTFLOW:${mint}`, title: "Tokens leave in a swap", description: `${amount} tokens leave through ${via}, and your wallet receives ${got}. Check both amounts against what you expect before signing.`, severity: "MEDIUM", evidenceIds: [...evidenceIds, id2] });
     } else {
-      signals.push({ code: `TX_UNEXPECTED_TOKEN_OUTFLOW:${mint}`, title: "Unexpected token outflow", description: "Tokens leave your wallet through a program call that is not a visible transfer instruction.", severity: "HIGH", evidenceIds });
+      const part = transfers.length > 0 || burns.length > 0 ? ` Visible instructions account for ${formatRawAmount(visibleOut.toString(), decimals)}; ${formatRawAmount(unexplained.toString(), decimals)} more leaves through a program call.` : "";
+      signals.push({ code: `TX_UNEXPECTED_TOKEN_OUTFLOW:${mint}`, title: "Unexpected token outflow", description: `Tokens leave your wallet through a program call that is not a visible transfer instruction.${part}`, severity: "HIGH", evidenceIds });
     }
 
     const walletAccounts = effects.tokenChanges.filter((c) => c.owner === wallet && c.mint === mint);

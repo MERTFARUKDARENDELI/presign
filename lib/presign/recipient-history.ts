@@ -77,7 +77,7 @@ async function contactIn(signature: string, wallet: string): Promise<Contact> {
 }
 
 /** Addresses the wallet pays directly in this transaction (top-level transfers, owners resolved from the simulation). */
-export function directRecipients(a: TransactionAnalysis, wallet: string): string[] {
+export function directRecipients(a: Pick<TransactionAnalysis, "decoded" | "effects">, wallet: string): string[] {
   const d = a.decoded;
   const ownerOf = (tokenAccount: string) => a.effects?.tokenChanges.find((c) => c.tokenAccount === tokenAccount)?.owner ?? tokenAccount;
   const out = [
@@ -87,7 +87,7 @@ export function directRecipients(a: TransactionAnalysis, wallet: string): string
   return [...new Set(out)].slice(0, POISONING.maxRecipients);
 }
 
-export async function recipientHistorySignals(a: TransactionAnalysis, wallet: string): Promise<ContextFindings> {
+export async function recipientHistorySignals(a: Pick<TransactionAnalysis, "decoded" | "effects">, wallet: string): Promise<ContextFindings> {
   const out: ContextFindings = { signals: [], evidence: [], sources: [] };
   const recipients = directRecipients(a, wallet);
   if (recipients.length === 0) return out;

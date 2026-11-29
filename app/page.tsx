@@ -24,7 +24,7 @@ const PRINCIPLES = [
   { icon: Scale, title: "Never \"safe\" by default", body: "Missing data is never read as safety. Incomplete checks say so, and the verdict stays unrated." },
   { icon: ListChecks, title: "Evidence, not scores", body: "Each finding links to the exact on-chain fact it comes from, so a co-signer can check it independently." },
   { icon: Bot, title: "AI explains, never decides", body: "The risk verdict comes from deterministic rules. An AI layer may explain it; it cannot change it." },
-  { icon: ShieldAlert, title: "Read-only", body: "No keys, no seed phrases, no signing. Presign reads the chain and your pasted input — nothing else." },
+  { icon: ShieldAlert, title: "No keys, no signing", body: "Presign never holds keys and never signs. It relays only what your wallet signed after your review, and sends findings to an AI model only when you ask." },
 ];
 
 const AUDIENCES = [
@@ -115,7 +115,7 @@ export default function Home() {
             </h3>
             <p className="text-sm text-zinc-400">
               A warning helps only if someone can act on it. Presign Guard is an on-chain program that holds a protocol&apos;s critical authorities: anything done with them is
-              scheduled, waits a fixed delay, and any single guardian can veto it — even a compromised multisig cannot remove the guardians. Routine operations stay fast.
+              scheduled, waits a fixed delay, and any single guardian can veto it; changes to the guardians themselves wait and can be vetoed too (in the current source — the devnet program still runs an older rule that lets a sole guardian be swapped out without its veto). Routine operations stay fast.
             </p>
             <p className="text-xs text-zinc-500">
               Live on devnet with a real Squads multisig: a Drift-style takeover was scheduled, flagged CRITICAL, and vetoed by one guardian. Unaudited — devnet only.{" "}

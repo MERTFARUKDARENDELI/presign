@@ -195,7 +195,7 @@ function CleanupFlow({ target, owner, onClose, onDone, onBusyChange }: { target:
     setPhase({ kind: "submitting" });
     try {
       const result = await api<SubmitResult>("/api/cleanup/submit", {
-        json: { signedTransaction: bytesToB64(signedBytes), expectedMessageHash: confirmedHash, intent: prepared.intent },
+        json: { signedTransaction: bytesToB64(signedBytes), expectedMessageHash: confirmedHash, intent: prepared.intent, cleanupToken: prepared.cleanupToken ?? undefined },
       });
       setPhase({ kind: "done", result });
       onDone();

@@ -19,9 +19,22 @@ const geistMono = Geist_Mono({
 const TITLE = `${BRAND.name} — ${BRAND.tagline}`;
 
 // Icons and share images come from the file conventions in app/ (icon.png, apple-icon.png,
-// favicon.ico, opengraph-image.png, twitter-image.png); on Vercel their absolute URLs use the
-// project's production domain.
+// favicon.ico, opengraph-image.png, twitter-image.png). Their absolute URLs use PRESIGN_CANONICAL_ORIGIN when set,
+// else the Vercel project's production domain; without either (self-hosted), Next.js would use localhost (MAINT-001).
+function metadataBase(): URL | undefined {
+  for (const candidate of [process.env.PRESIGN_CANONICAL_ORIGIN, process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`]) {
+    if (!candidate) continue;
+    try {
+      return new URL(candidate);
+    } catch {
+      // not a URL: try the next one
+    }
+  }
+  return undefined;
+}
+
 export const metadata: Metadata = {
+  metadataBase: metadataBase(),
   title: TITLE,
   description: BRAND.description,
   applicationName: BRAND.name,

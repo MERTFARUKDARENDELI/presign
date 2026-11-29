@@ -79,6 +79,8 @@ export interface MultisigInstructionRef {
   proposal: string | null;
   transactionIndex: string | null;
   member: string | null;
+  /** spendingLimitUse: what leaves the vault without a vote (audit 2026-10-18, SOL-009). */
+  spend?: { vault: string | null; destination: string | null; mint: string | null; spendingLimit: string | null; amount: string; decimals: number };
 }
 
 export interface ProposalRef {
@@ -101,6 +103,16 @@ export interface MultisigAnalysis {
   controlled: string[];
   /** Instructions that could not be decoded (malformed Squads data). */
   malformed: number[];
+  /**
+   * Pre-sign approve / execute of proposals already on chain: how their earlier votes landed (durable nonce or not).
+   * Absent when the transaction acts on no existing proposal, or was already executed.
+   */
+  history?: ProposalHistory | null;
+  /**
+   * Other multisigs the same transaction acts on, each analyzed with its own configuration, vaults and members
+   * (audit 2026-10-18, SOL-006). The fields above describe the first one.
+   */
+  others?: MultisigAnalysis[];
 }
 
 /** A landed transaction that acted on a proposal inside a durable nonce or one of its replacements (see lib/multisig/history.ts). */

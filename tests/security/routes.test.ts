@@ -99,6 +99,73 @@ describe("POST /api/cleanup/submit", () => {
     networkUntouched();
   });
 
+  // Audit 2026-10-18 (API-002): canSign was enforced only in the browser; the relay accepted any self-consistent cleanup.
+  describe("server-side binding to /api/cleanup/prepare (cleanupToken)", () => {
+    const relayOk = () =>
+      rpc.mockImplementation(async (method: string) => (method === "sendTransaction" ? { result: "sig-c" } : { result: { value: [{ err: null, confirmationStatus: "confirmed" }] } }) as never);
+
+    it("409 NOT_BOUND without a token: a valid, self-consistent cleanup is not relayed", async () => {
+      const tx = signed();
+      const r = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { signedTransaction: tx.b64, expectedMessageHash: await messageHashOf(tx.bytes), intent })));
+      expect(r.status).toBe(409);
+      expect(r.body.error?.message).toMatch(/only a cleanup it prepared and found signable/);
+      networkUntouched();
+    });
+
+    it("409 for a forged, expired, other-message or other-intent token", async () => {
+      const tx = signed();
+      const hash = await messageHashOf(tx.bytes);
+      const { sealCleanupToken } = await import("@/lib/cleanup/token");
+      const cases: Array<[string, RegExp]> = [
+        ["x".repeat(40), /token is invalid/],
+        [sealCleanupToken(hash, intent, Date.now() - 600_000), /expired/],
+        [sealCleanupToken("f".repeat(64), intent), /differs from the cleanup Presign prepared/],
+        [sealCleanupToken(hash, { ...intent, amountRaw: "1" }), /cleanup differs from the one Presign prepared/],
+        [sealToken("prepared", { mh: hash, s: W, k: "veto" }, 300_000), /token is invalid/],
+      ];
+      for (const [cleanupToken, message] of cases) {
+        const r = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { signedTransaction: tx.b64, expectedMessageHash: hash, intent, cleanupToken })));
+        expect(r.status).toBe(409);
+        expect(r.body.error?.message).toMatch(message);
+      }
+      networkUntouched();
+    });
+
+    it("a prepared, signable cleanup is relayed once; a second submission is refused", async () => {
+      const { resetReplayRegistry } = await import("@/lib/presign/replay");
+      resetReplayRegistry();
+      const { sealCleanupToken } = await import("@/lib/cleanup/token");
+      const tx = signed();
+      const hash = await messageHashOf(tx.bytes);
+      relayOk();
+      accounts.mockResolvedValue({ accounts: new Map() } as never);
+      const body = { signedTransaction: tx.b64, expectedMessageHash: hash, intent, cleanupToken: sealCleanupToken(hash, intent) };
+      const first = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", body)));
+      expect(first.status).toBe(200);
+      expect(first.body.data).toMatchObject({ signature: "sig-c", status: "confirmed" });
+      const again = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", body)));
+      expect(again.status).toBe(409);
+      expect(again.body.error?.message).toMatch(/already submitted/);
+      expect(rpc.mock.calls.filter(([m]) => m === "sendTransaction")).toHaveLength(1);
+    });
+
+    it("a token is not spent by a submission that fails verification (unsigned): the signed retry still works", async () => {
+      const { resetReplayRegistry } = await import("@/lib/presign/replay");
+      resetReplayRegistry();
+      const { sealCleanupToken } = await import("@/lib/cleanup/token");
+      const { base64, bytes } = buildTx(buildCleanupInstructions(intent));
+      const hash = await messageHashOf(bytes);
+      const cleanupToken = sealCleanupToken(hash, intent);
+      const unsigned = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { signedTransaction: base64, expectedMessageHash: hash, intent, cleanupToken })));
+      expect(unsigned.status).toBe(409);
+      relayOk();
+      accounts.mockResolvedValue({ accounts: new Map() } as never);
+      const tx = signed();
+      expect(await messageHashOf(tx.bytes)).toBe(hash);
+      expect((await cleanupSubmitRoute(post("/api/cleanup/submit", { signedTransaction: tx.b64, expectedMessageHash: hash, intent, cleanupToken }))).status).toBe(200);
+    });
+  });
+
   it("rate limits per client (6/min) with Retry-After", async () => {
     const body = { signedTransaction: "AA==", expectedMessageHash: "0".repeat(64), intent };
     for (let i = 0; i < 6; i++) expect((await cleanupSubmitRoute(post("/api/cleanup/submit", body, "10.9.9.9"))).status).not.toBe(429);
@@ -178,18 +245,22 @@ describe("POST /api/transaction/submit", () => {
     const hash = await messageHashOf(bytes);
     const r = await json(await txSubmitRoute(post("/api/transaction/submit", { signedTransaction: base64, expectedMessageHash: hash, preparedToken: prepared(hash) })));
     expect(r.status).toBe(409);
-    expect(r.body.error?.message).toMatch(/signatures/);
+    // Since API-003 the prepared token itself requires a valid signature of the wallet it was prepared for.
+    expect(r.body.error?.message).toMatch(/not validly signed by the wallet it was prepared for/);
     networkUntouched();
   });
 
   it("409 for a transaction signed by the synthetic demo wallet", async () => {
-    // The demo check runs before signature verification, so no demo key is needed (and none exists here).
+    // No demo key exists. Through the route the prepared token's signer check refuses it first; the relay's own demo
+    // check (before signature verification) is exercised directly.
     const { tx, bytes } = buildTx([SystemProgram.transfer({ fromPubkey: DEMO.wallet, toPubkey: ATTACKER, lamports: 1 })], DEMO.wallet);
     const b64 = bytesToBase64(new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false })));
     const hash = await messageHashOf(bytes);
-    const r = await json(await txSubmitRoute(post("/api/transaction/submit", { signedTransaction: b64, expectedMessageHash: hash, preparedToken: prepared(hash) })));
+    const demoPrepared = sealToken("prepared", { mh: hash, s: DEMO.wallet.toBase58(), k: "veto" }, 300_000);
+    const r = await json(await txSubmitRoute(post("/api/transaction/submit", { signedTransaction: b64, expectedMessageHash: hash, preparedToken: demoPrepared })));
     expect(r.status).toBe(409);
-    expect(r.body.error?.message).toMatch(/Demo/);
+    const { submitAnalyzedTransaction } = await import("@/lib/transaction/submit");
+    await expect(submitAnalyzedTransaction(b64, hash)).rejects.toThrow(/Demo/);
     networkUntouched();
   });
 });

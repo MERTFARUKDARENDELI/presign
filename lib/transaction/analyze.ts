@@ -13,8 +13,11 @@ import { guardProgramId } from "@/lib/guard/constants";
 import { applyPolicy, evaluatePolicy, subjectFromAnalysis } from "@/lib/policy/evaluate";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { messageHashOfTx } from "@/lib/wallet/signing";
+import { mergeRisk } from "@/lib/presign/context-rules";
+import { receivedTokenSignals } from "@/lib/presign/received-tokens";
+import { recipientHistorySignals } from "@/lib/presign/recipient-history";
 import { decodeTransaction } from "./decoder";
-import { applyInnerInstructions } from "./inner";
+import { applyInnerInstructions, noteMalformedInner } from "./inner";
 import { parseTransactionInput } from "./input";
 import { effectsFromMeta, fetchExecutedTransaction, resolveLookupTables, simulateTransaction } from "./simulate";
 import type { DecodedTransaction, TransactionAnalysis, TransactionEffects } from "./types";
@@ -50,11 +53,12 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     const executed = await fetchExecutedTransaction(parsed.signature);
     tx = VersionedTransaction.deserialize(executed.bytes);
     decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses });
-    applyInnerInstructions(decoded, executed.meta.innerInstructions, "EXECUTED");
+    const inner = applyInnerInstructions(decoded, executed.meta.innerInstructions, "EXECUTED");
     const keys = decoded.accounts.map((a) => a.address ?? "");
     const fromMeta = effectsFromMeta(keys, executed.meta, executed.slot);
     effects = fromMeta.effects;
     owners = fromMeta.tokenAccountOwners;
+    if (noteMalformedInner(inner, effects)) effectsStatus = "PARTIAL";
   } else {
     tx = parsed.transaction;
     messageHash = await messageHashOfTx(parsed.bytes);
@@ -64,9 +68,9 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
       const sim = await simulateTransaction(tx, decoded, walletAddress ? [walletAddress] : [], parsed.bytes);
       effects = sim.effects;
       owners = sim.tokenAccountOwners;
-      applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION");
+      effectsStatus = sim.effectsStatus;
+      if (noteMalformedInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
       fillTransferMints(decoded, sim.tokenAccountMints);
-      if (sim.effects.stale) effectsStatus = "PARTIAL";
     } catch (error) {
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") throw error;
       effectsStatus = "INSUFFICIENT_DATA";
@@ -76,10 +80,14 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   // Name undecoded calls from their programs' on-chain IDLs, then load what any multisig action authorizes.
   const anchorIdl = await enrichWithAnchorIdl(decoded);
   const perspectiveWallet = walletAddress ?? decoded.feePayer;
-  const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet);
+  const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet, { history: parsed.kind !== "signature" });
 
   const report = policy ? evaluatePolicy(policy, subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), { guardProgram: guardProgramId() }) : null;
-  const base = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig });
+  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig });
+  // Context checks that need only the transaction — tokens the wallet would receive, recipients whose only contact
+  // was dust — run here, so the machine gate of this API, MCP, the AI tools and the pre-sign review agree on the same
+  // bytes (audit 2026-10-18, API-001). An executed transaction has nothing left to sign.
+  const base = parsed.kind === "signature" ? rules : mergeRisk(rules, await Promise.all([receivedTokenSignals({ effects }, perspectiveWallet), recipientHistorySignals({ decoded, effects }, perspectiveWallet)]));
   const risk = report ? applyPolicy(base, report) : base;
 
   logger.info("tx.analyzed", { kind: parsed.kind, risk: risk.level, status: risk.status, instructions: decoded.instructions.length, multisig: multisig !== null });
@@ -99,7 +107,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     multisig,
     anchorIdl,
     brief,
-    gate: gateFor(risk.level, risk.status),
+    gate: gateFor(risk.level, risk.status, risk.signals),
     policy: report,
     demo: false,
   };

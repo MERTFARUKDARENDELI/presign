@@ -27,7 +27,7 @@ function effects(o: Partial<TransactionEffects> = {}): TransactionEffects {
   return { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1, slot: 2, preStateSlot: 1, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [{ address: W, preLamports: "100000000", postLamports: "99995000", deltaLamports: "-5000" }], tokenChanges: [], accountChanges: [], notes: [], ...o };
 }
 function sim(e: TransactionEffects, owners: Record<string, string> = {}) {
-  vi.mocked(simulateTransaction).mockResolvedValue({ effects: e, tokenAccountOwners: owners, tokenAccountMints: {}, innerInstructions: null });
+  vi.mocked(simulateTransaction).mockResolvedValue({ effects: e, effectsStatus: e.stale ? "PARTIAL" : "COMPLETE", tokenAccountOwners: owners, tokenAccountMints: {}, innerInstructions: null });
 }
 
 beforeEach(() => {

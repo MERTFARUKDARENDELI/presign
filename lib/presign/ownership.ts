@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AppError } from "@/lib/api/errors";
 import { consumeOnce } from "./replay";
-import { cookieHeader, openToken, randomId, sealToken, SESSION_TTL_S, WALLET_COOKIE } from "./tokens";
+import { boundToSession, cookieHeader, openToken, randomId, sealToken, sessionBinding, SESSION_TTL_S, WALLET_COOKIE } from "./tokens";
 import type { OwnershipChallenge, VerifiedWallet } from "./types";
 
 /**
@@ -21,14 +21,16 @@ interface SealedChallenge {
   w: string;
   n: string;
   dom: string;
-  sid: string;
+  /** The session, as sessionBinding(sid): the nonce token is returned to the page. */
+  sb: string;
   iss: string;
   exp: string;
 }
 
 interface SealedWallet {
   w: string;
-  sid: string;
+  /** The session, as sessionBinding(sid), like every token. */
+  sb: string;
   vat: string;
 }
 
@@ -51,7 +53,7 @@ export function createOwnershipChallenge(wallet: string, domain: string, sid: st
   const issuedAt = new Date(now).toISOString();
   const expiresAt = new Date(now + OWNERSHIP_TTL_MS).toISOString();
   const nonce = randomId(16);
-  const sealed: SealedChallenge = { w: wallet, n: nonce, dom: domain, sid, iss: issuedAt, exp: expiresAt };
+  const sealed: SealedChallenge = { w: wallet, n: nonce, dom: domain, sb: sessionBinding(sid), iss: issuedAt, exp: expiresAt };
   return {
     message: ownershipMessage({ domain, wallet, nonce, issuedAt, expiresAt }),
     nonceToken: sealToken("own", sealed, OWNERSHIP_TTL_MS, now),
@@ -92,7 +94,7 @@ export async function verifyOwnership(
     throw new AppError("SECURITY_BLOCK", opened.reason === "EXPIRED" ? "The verification request expired. Request a new one." : "The verification nonce is invalid.", { reason: opened.reason === "EXPIRED" ? "NONCE_EXPIRED" : "NONCE_INVALID" });
   }
   const c = opened.data;
-  if (!sid || c.sid !== sid) throw new AppError("SECURITY_BLOCK", "This verification belongs to another browser session.", { reason: "SESSION_MISMATCH" });
+  if (!boundToSession(c.sb, sid)) throw new AppError("SECURITY_BLOCK", "This verification belongs to another browser session.", { reason: "SESSION_MISMATCH" });
   if (c.w !== input.walletAddress) throw new AppError("SECURITY_BLOCK", "The verification was issued for another wallet.", { reason: "WALLET_MISMATCH" });
   const expected = ownershipMessage({ domain: c.dom, wallet: c.w, nonce: c.n, issuedAt: c.iss, expiresAt: c.exp });
   if (input.message !== expected) throw new AppError("SECURITY_BLOCK", "The signed message is not the one Presign issued.", { reason: "MESSAGE_MISMATCH" });
@@ -111,7 +113,7 @@ export async function verifyOwnership(
 }
 
 export function walletCookie(request: Request, verified: VerifiedWallet, sid: string, now: number = Date.now()): string {
-  const token = sealToken<SealedWallet>("wallet", { w: verified.wallet, sid, vat: verified.verifiedAt }, VERIFIED_TTL_MS, now);
+  const token = sealToken<SealedWallet>("wallet", { w: verified.wallet, sb: sessionBinding(sid), vat: verified.verifiedAt }, VERIFIED_TTL_MS, now);
   return cookieHeader(request, WALLET_COOKIE, token, SESSION_TTL_S);
 }
 
@@ -119,6 +121,6 @@ export function walletCookie(request: Request, verified: VerifiedWallet, sid: st
 export function verifiedWalletFrom(token: string | null, sid: string | null, now: number = Date.now()): VerifiedWallet | null {
   if (!token || !sid) return null;
   const opened = openToken<SealedWallet>("wallet", token, now);
-  if (!opened.ok || opened.data.sid !== sid) return null;
+  if (!opened.ok || !boundToSession(opened.data.sb, sid)) return null;
   return { wallet: opened.data.w, verifiedAt: opened.data.vat, expiresAt: new Date(opened.exp).toISOString() };
 }

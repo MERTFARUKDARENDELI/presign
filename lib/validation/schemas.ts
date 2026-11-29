@@ -104,6 +104,8 @@ export const submitSignedSchema = z.object({
   /** sha256 hex of the message bytes the user confirmed. */
   expectedMessageHash: z.string().regex(/^[0-9a-f]{64}$/),
   intent: cleanupIntentSchema,
+  /** Sealed by /api/cleanup/prepare when the cleanup is signable; the route refuses to relay without it. */
+  cleanupToken: z.string().min(20).max(8_000).optional(),
 });
 
 export const signedTransactionSchema = z.object({
@@ -136,7 +138,8 @@ export const urlSchema = z
 
 export const chatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
-  content: z.string().max(4_000),
+  // An empty message is refused here: the provider answers it with a 400 (audit 2026-10-18, AI-005).
+  content: z.string().trim().min(1).max(4_000),
 });
 
 export const chatRequestSchema = z.object({

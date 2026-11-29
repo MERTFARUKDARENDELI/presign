@@ -114,8 +114,8 @@ export function extraTransactionSignals({ decoded, effects, wallet, ownedByWalle
     signals.push({ code: "TX_NFT_PROGRAM_UNDECODED", title: "NFT program instruction Presign does not decode", description: "Metaplex Core NFTs are not token balances: a transfer of one does not appear in the simulation's balance changes, and Presign does not decode this program's instructions.", severity: "MEDIUM", evidenceIds: [id] });
   }
 
-  // ---------- Programs the wallet controls / owns ----------
-  for (const i of decoded.instructions) {
+  // ---------- Programs the wallet controls / owns (top level and program calls) ----------
+  for (const i of ixs) {
     const f = i.info;
     if (i.type === "bpfLoader:upgrade" && f.authority === wallet) {
       const id = ev({ source: "TRANSACTION_DECODER", label: `${at(i)} BPF loader Upgrade`, observed: `program ${f.program} ← buffer ${f.buffer}`, condition: "program code replaced with the wallet's upgrade authority" });

@@ -3,6 +3,7 @@ import { AddressLookupTableAccount, PublicKey, type VersionedTransaction } from 
 import { AppError } from "@/lib/api/errors";
 import { logger } from "@/lib/api/logger";
 import { getParsedAccounts, type ParsedAccountsResult } from "@/lib/solana/accounts";
+import type { AnalysisStatus } from "@/lib/security/types";
 import { rpcCall } from "@/lib/solana/client";
 import { BASE_FEE_LAMPORTS_PER_SIGNATURE } from "@/lib/solana/constants";
 import { estimatePriorityFeeLamports } from "./decoder";
@@ -15,6 +16,8 @@ import type { DecodedTransaction, PreStateConsistency, TransactionEffects } from
 export const MAX_SLOT_DRIFT = 150;
 /** Simulations run while other transactions keep changing the simulated accounts. */
 export const MAX_SIMULATION_ROUNDS = 2;
+/** Accounts whose pre- and post-state one simulation tracks; changes to any account beyond it go unseen. */
+export const MAX_TRACKED_ACCOUNTS = 64;
 const MAX_LOG_LINES = 60;
 
 interface SimulateResponse {
@@ -71,6 +74,11 @@ function errToString(err: unknown): string | null {
 
 export interface SimulationOutput {
   effects: TransactionEffects;
+  /**
+   * COMPLETE only when every account was tracked, its pre- and post-state came back and parsed, and the
+   * snapshot is not stale. Anything less is PARTIAL (the reason is in `effects.notes`): unseen changes are not "no change".
+   */
+  effectsStatus: Extract<AnalysisStatus, "COMPLETE" | "PARTIAL">;
   /** token account → owner from the pre-state snapshot. */
   tokenAccountOwners: Record<string, string>;
   tokenAccountMints: Record<string, { mint: string; decimals: number }>;
@@ -114,7 +122,11 @@ const diffable = (sim: SimulateResponse, addresses: string[]) =>
  */
 export async function simulateTransaction(tx: VersionedTransaction, decoded: DecodedTransaction, extraAddresses: string[] = [], bytes?: Uint8Array): Promise<SimulationOutput> {
   const writable = decoded.accounts.filter((a) => a.writable && a.address).map((a) => a.address as string);
-  const addresses = [...new Set([...writable, ...extraAddresses])].slice(0, 64);
+  const wanted = [...new Set([...writable, ...extraAddresses])];
+  // Past the cap the perspective accounts (`extraAddresses`) are kept first; whatever is left out makes the effects PARTIAL.
+  const kept = new Set([...new Set([...extraAddresses, ...writable])].slice(0, MAX_TRACKED_ACCOUNTS));
+  const addresses = wanted.filter((a) => kept.has(a));
+  const untracked = wanted.length - addresses.length;
   // `bytes` = the original serialized transaction; required for v1, which web3.js cannot re-serialize.
   if (tx.message.version === 1 && !bytes) throw new AppError("SIMULATION_FAILED", "A v1 transaction can only be simulated from its original bytes.");
   const raw = bytes ?? tx.serialize();
@@ -166,6 +178,7 @@ export async function simulateTransaction(tx: VersionedTransaction, decoded: Dec
 
   const success = sim.value.err === null || sim.value.err === undefined;
   const post = sim.value.accounts ?? [];
+  const missingPostState = success && post.length !== addresses.length;
   const diff = success && post.length === addresses.length
     ? diffSnapshots(addresses, addresses.map((a) => pre.accounts.get(a) ?? null), post)
     : { solChanges: [], tokenChanges: [], accountChanges: [], unparsed: [] };
@@ -177,13 +190,15 @@ export async function simulateTransaction(tx: VersionedTransaction, decoded: Dec
   ];
   if (blockhashValid === false && !decoded.usesDurableNonce) notes.push("The transaction's own blockhash has expired — submitted as-is it would be rejected.");
   if (feeQuoted === null) notes.push("Network fee could not be quoted by the RPC; an estimate (base + priority fee) is shown.");
+  if (untracked > 0) notes.push(`${untracked} of ${wanted.length} account(s) were not tracked (at most ${MAX_TRACKED_ACCOUNTS} per simulation); their changes are not shown.`);
   if (diff.unparsed.length) notes.push(`${diff.unparsed.length} account(s) could not be parsed; their changes are not shown.`);
   if (stale) notes.push("Pre-state snapshot and simulation slot differ significantly; balance diffs may be stale.");
   if (consistency?.kind === "UNVERIFIED") notes.push("The pre-state could not be confirmed at the simulation slot; balance changes may include other transactions' activity.");
   if (consistency?.concurrent.length) {
     notes.push(`${consistency.concurrent.length} account(s) were also changed by other transactions around the simulation (slots ${pre.slot}–${consistency.laterSlot}); their balance changes may include that activity.`);
   }
-  if (success && post.length !== addresses.length) notes.push("Simulation did not return post-state for all accounts.");
+  if (missingPostState) notes.push("Simulation did not return post-state for all accounts; no balance changes are shown.");
+  const effectsStatus = stale || untracked > 0 || diff.unparsed.length > 0 || missingPostState ? "PARTIAL" : "COMPLETE";
 
   const logs = sim.value.logs ?? [];
   const tokenAccountOwners: Record<string, string> = {};
@@ -196,9 +211,10 @@ export async function simulateTransaction(tx: VersionedTransaction, decoded: Dec
     }
   }
 
-  logger.info("tx.simulated", { success, slot, stale, accounts: addresses.length, preState: consistency?.kind ?? null, concurrent: consistency?.concurrent.length ?? 0 });
+  logger.info("tx.simulated", { success, slot, stale, accounts: addresses.length, untracked, effectsStatus, preState: consistency?.kind ?? null, concurrent: consistency?.concurrent.length ?? 0 });
 
   return {
+    effectsStatus,
     effects: {
       source: "SIMULATION",
       success,

@@ -163,6 +163,26 @@ describe("policy rules", () => {
     expect(check(evaluatePolicy(p, subject({ payloads: [payload({ scheduled: [later] })] }), ctx), "outflowLimits").status).toBe("violation");
   });
 
+  // Audit 2026-10-18 (SOL-021): a stake withdrawal of 1000 SOL to an attacker and a BPF close sending the program's
+  // rent to them were "compliant" — neither is a transfer, and the stake account is not a vault address.
+  it("recipients and outflow limits cover stake withdrawals and program / buffer closes", () => {
+    const STAKE = key(44).toBase58();
+    const PROGRAM_DATA = key(45).toBase58();
+    const withdraw = { ...ix("Stake11111111111111111111111111111111111111"), type: "stake:withdraw", info: { stakeAccount: STAKE, to: ATTACKER, authority: VAULT, lamports: "1000000000000" } };
+    const close = { ...ix("BPFLoaderUpgradeab1e11111111111111111111111", 1), type: "bpfLoader:close", info: { account: PROGRAM_DATA, recipient: ATTACKER, authority: VAULT, program: DRIFT } };
+    const d = decoded({ instructions: [withdraw, close] });
+    const fx = effects({ solChanges: [{ address: STAKE, preLamports: "1000000000000", postLamports: "0", deltaLamports: "-1000000000000" }, { address: PROGRAM_DATA, preLamports: "5000000000", postLamports: "0", deltaLamports: "-5000000000" }, { address: ATTACKER, preLamports: "0", postLamports: "1005000000000", deltaLamports: "1005000000000" }] });
+    const r = check(evaluatePolicy(policy({ allowedRecipients: [TREASURY] }), subject({ payloads: [payload({ decoded: d, effects: fx })] }), ctx), "allowedRecipients");
+    expect(r.status).toBe("violation");
+    expect(r.findings).toEqual([expect.stringContaining(`withdraws 1,000 staked SOL to ${ATTACKER}`), expect.stringContaining(`sends its SOL to ${ATTACKER}`)]);
+    const o = check(evaluatePolicy(policy({ outflowLimits: { SOL: "100" } }), subject({ payloads: [payload({ decoded: d, effects: fx })] }), ctx), "outflowLimits");
+    expect(o.status).toBe("violation");
+    expect(o.findings[0]).toContain("Net outflow of 1,005 SOL");
+    // To the vault itself: no violation.
+    const home = decoded({ instructions: [{ ...withdraw, info: { ...withdraw.info, to: VAULT } }] });
+    expect(check(evaluatePolicy(policy({ allowedRecipients: [TREASURY] }), subject({ payloads: [payload({ decoded: home, effects: effects() })] }), ctx), "allowedRecipients").status).toBe("pass");
+  });
+
   it("upgrades must match a verified build; an unchecked upgrade is unverifiable", () => {
     const p = policy({ requireVerifiedUpgrades: true });
     const up = (m: boolean | null) => payload({ upgrades: [{ program: DRIFT, buffer: "b", bufferStatus: "OK", bufferHash: "ab".repeat(32), registry: null, registryStatus: "OK", matchesVerifiedBuild: m }] });

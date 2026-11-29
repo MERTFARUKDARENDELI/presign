@@ -46,7 +46,8 @@ const ENDPOINTS = [
   { method: "POST", path: "/api/presign/signing/analyze", body: '{ "type": "TRANSACTION" | "MESSAGE", "payload", "payloadEncoding"?, "walletAddress", "connectionToken"?, "expectedEffects"?: { "summary", "maxSolOutLamports", "maxTokenOut" } }', does: "Pre-sign review of the exact payload: decode, simulate, rules (plus the application address and what the application declared versus what the simulation shows), the unchanged machine gate, and the human decision (technicalValidation, recommendedAction, userCanReview, userCanOverride)." },
   { method: "POST", path: "/api/presign/signing/approve", body: '{ "analysisToken", "payload", "walletAddress", "choice": "SIGN" | "CONTINUE" | "OVERRIDE", "overrideConfirmed"? }', does: "The user's decision, bound to request + wallet + session + payload hash + expiry, single use. The wallet is asked only after this; /api/transaction/submit requires the approval token." },
   { method: "POST", path: "/api/presign/signing/verify-approval", body: '{ "approvalToken", "payloadHash" }', does: "For the browser extension: { valid } for a genuine, unexpired approval of exactly this payload hash, confirmed once. The extension computes the hash from the bytes it captured and sends nothing to the wallet without a valid answer." },
-  { method: "POST", path: "/api/transaction/submit", body: '{ "signedTransaction", "expectedMessageHash", "approvalToken" | "preparedToken" }', does: "Relays a transaction your wallet signed — only one Presign reviewed and you approved (approval token, same session, single use) or one Presign prepared (Guard). Re-checks the exact bytes and every signature; never signs. Not a general relay." },
+  { method: "POST", path: "/api/transaction/submit", body: '{ "signedTransaction", "expectedMessageHash", "approvalToken" | "preparedToken" }', does: "Relays a transaction your wallet signed — only one Presign reviewed and you approved (approval token, same session, single use) or one Presign prepared (Guard: prepared token for that message, signed by the wallet it was prepared for, single use). Re-checks the exact bytes and every signature; never signs. Not a general relay. If the network does not confirm in time the answer is `unconfirmed` with the signature: look it up with /api/transaction/status instead of signing again. JSON body with Content-Type application/json." },
+  { method: "GET", path: "/api/transaction/status?signature=<sig>", body: "—", does: "Read-only status (confirmed / failed / pending / not_found) of a transaction a relay reported as unconfirmed." },
 ];
 
 export default function DocsPage() {
@@ -57,7 +58,7 @@ export default function DocsPage() {
         <h2 className="text-3xl font-bold">API, agents &amp; alerts</h2>
         <p className="mt-3 text-zinc-400">
           The same deterministic engine behind the {BRAND.name} UI, three ways: an HTTP API for wallets and backends, an MCP server for AI agents, and Watchtower alerts for
-          multisig teams. Everything is read-only: {BRAND.name} never takes keys and never signs.
+          multisig teams. {BRAND.name} never takes keys and never signs; it relays only transactions your wallet signed after a review (or that it prepared, for Guard), and sends findings to an AI model only when you ask.
         </p>
         <nav aria-label="On this page" className="mt-4 flex flex-wrap gap-2 text-sm">
           {[["api", "HTTP API"], ["gate", "The gate"], ["presign-flow", "Secure connect & pre-sign"], ["extension", "Browser extension"], ["policy", "Team policy"], ["mcp", "MCP for agents"], ["agent-guard", "Guard snippet"], ["watchtower", "Watchtower"], ["presign-guard", "Presign Guard (on-chain)"]].map(([id, label]) => (
@@ -99,7 +100,7 @@ export default function DocsPage() {
 
       <Section id="gate" title="The gate">
         <p className="text-sm text-zinc-400">
-          Every analysis carries a <span className="font-mono">gate</span> for automated signers. It is a fixed mapping from the verdict and its completeness — no model, no judgment — so an
+          Every analysis of something to sign — a transaction, a proposal, a Guard action — carries a <span className="font-mono">gate</span> for automated signers (overviews of a multisig&apos;s or a guard&apos;s setup carry none).
           agent cannot be talked out of it. Missing data never maps to <span className="font-mono">no_known_risk</span>.
         </p>
         <ul className="space-y-2 text-sm">
@@ -107,7 +108,7 @@ export default function DocsPage() {
             <li key={gate} className="rounded-lg border border-zinc-800 p-3"><span className="font-mono text-zinc-100">{gate}</span> <span className="text-zinc-400">— {meaning}</span></li>
           ))}
         </ul>
-        <p className="text-xs text-zinc-500">block: CRITICAL or HIGH · require_human_review: MEDIUM, unrated, or any incomplete analysis · no_known_risk: LOW or no signal, with every check complete.</p>
+        <p className="text-xs text-zinc-500">block: CRITICAL or HIGH · require_human_review: MEDIUM, unrated, any incomplete analysis, or a LOW signal an automated signer must not act on alone (unverified program, rent paid into new accounts, authority or configuration that moves, scheduled or upgraded actions, spending-limit use) · no_known_risk: only informational LOW signals or none, with every check complete — not a guarantee of safety.</p>
       </Section>
 
       <Section id="presign-flow" title="Secure connect & pre-sign review">
@@ -118,7 +119,7 @@ export default function DocsPage() {
         <ul className="space-y-2 text-sm text-zinc-300">
           <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">SAFE / LOW</span> — sign (after a completed analysis; if some checks could not run, “Continue anyway”). <span className="font-semibold">MEDIUM / UNKNOWN</span> — warning, “Continue anyway”. <span className="font-semibold">HIGH / CRITICAL</span> — recommendation “do not sign”; the user can still choose “I understand the risk — sign anyway” after one explicit confirmation.</li>
           <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Cannot verify</span> (malformed, unsupported, no simulation, wrong wallet, expired, changed after analysis) — Cancel only. No “sign anyway” for something {BRAND.name} does not understand.</li>
-          <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Exact payload</span> — the approval is bound to the request id, wallet, browser session, sha256 of the bytes the wallet signs and a short expiry, and is single use (across server instances when a shared store is configured; otherwise per instance). The wallet is asked for exactly those bytes; a changed payload is refused before the wallet, after the wallet, and at submission.</li>
+          <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Exact payload</span> — the approval is bound to the request id, wallet, browser session, sha256 of the bytes the wallet signs and a short expiry, and is single use (across server instances when a shared store is configured — if it is configured but does not answer, approvals are refused rather than tracked per instance; without one, per instance). The wallet is asked for exactly those bytes; a changed payload is refused before the wallet, after the wallet, and at submission.</li>
         </ul>
         <p className="text-sm text-zinc-400">
           An integration hands {BRAND.name} its context with a link such as <span className="font-mono text-xs">/connect?target=https://app.example&amp;name=Example&amp;return=https://app.example/done</span> (the return

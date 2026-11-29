@@ -11,7 +11,7 @@ import type { AuthorityControl, PrivilegedAction } from "./types";
  */
 
 /** Instruction names (snake_case) that hand an authority role to a new key. */
-const AUTHORITY_TRANSFER_IX = /^(set|update|change|transfer|accept|propose|nominate|assign|rotate)_(new_)?(pending_)?(super_)?(admin|authority|owner|governance|governor|guardian|upgrade_authority|multisig|council)s?$/;
+const AUTHORITY_TRANSFER_IX = /^(set|update|change|transfer|accept|propose|nominate|assign|rotate)_(new_)?(pending_)?(super_)?(admin|authority|owner|ownership|governance|governor|guardian|upgrade_authority|multisig|council)s?$/;
 /** Pubkey arguments that carry the new authority. */
 const AUTHORITY_ARG = /^(new_?)?(pending_?)?(super_?)?(admin|authority|owner|governance|governor|guardian)$/i;
 /** IDL account names that mark the signer as the program's privileged role. */

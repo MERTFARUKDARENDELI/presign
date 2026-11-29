@@ -1,7 +1,7 @@
 import bs58 from "bs58";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
+import { BPF_LOADER_UPGRADEABLE_ID, programInfo, STAKE_PROGRAM_ID, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
 import { decodeInnerRaw, U64_MAX } from "./decoder";
-import type { DecodedInstruction, DecodedTransaction } from "./types";
+import type { DecodedInstruction, DecodedTransaction, TransactionEffects } from "./types";
 
 /**
  * Inner (CPI) instructions come in three shapes:
@@ -53,17 +53,56 @@ function parsedToInstruction(entry: Raw, parentIndex: number, out: DecodedTransa
   const isToken = str(entry.program)?.startsWith("spl-token") === true;
   const tokenProgram = programId === TOKEN_2022_PROGRAM_ID ? "token-2022" : "spl-token";
   const cpi = { instruction: parentIndex, cpi: true } as const;
+  // The jsonParsed shape names instructions and fields differently from the raw decoder; `typeName` and the
+  // fields set below follow the raw decoder's (lib/transaction/decoder.ts), so one set of rules reads both.
+  let typeName = `${isToken ? (tokenProgram === "token-2022" ? "token-2022" : "token") : (str(entry.program) ?? p.name)}:${type}`;
 
   if (programId === SYSTEM_PROGRAM_ID) {
     const lamports = str(info.lamports);
     if ((type === "transfer" || type === "transferWithSeed") && str(info.source) && str(info.destination) && lamports) {
       out.solTransfers.push({ ...cpi, from: str(info.source)!, to: str(info.destination)!, lamports });
     }
-    if (type === "createAccount" && str(info.source) && str(info.newAccount) && lamports) {
+    if ((type === "createAccount" || type === "createAccountWithSeed") && str(info.source) && str(info.newAccount) && lamports) {
       out.solTransfers.push({ ...cpi, from: str(info.source)!, to: str(info.newAccount)!, lamports });
     }
-    if (type === "assign" && str(info.account) && str(info.owner)) {
+    if ((type === "assign" || type === "assignWithSeed") && str(info.account) && str(info.owner)) {
       out.authorityChanges.push({ ...cpi, kind: "system-assign", account: str(info.account)!, authorityType: "ProgramOwner", currentAuthority: SYSTEM_PROGRAM_ID, newAuthority: str(info.owner) });
+    }
+    if (type === "authorizeNonce" && str(info.nonceAccount)) {
+      flat.nonce = str(info.nonceAccount);
+      flat.newAuthority = str(info.newAuthorized);
+      out.authorityChanges.push({ ...cpi, kind: "system-assign", account: str(info.nonceAccount)!, authorityType: "NonceAuthority", currentAuthority: str(info.nonceAuthority), newAuthority: str(info.newAuthorized) });
+    }
+    if (type === "withdrawFromNonce" && str(info.nonceAccount) && str(info.destination) && lamports) {
+      typeName = "system:withdrawNonce";
+      flat.nonce = str(info.nonceAccount);
+      flat.to = str(info.destination);
+      out.solTransfers.push({ ...cpi, from: str(info.nonceAccount)!, to: str(info.destination)!, lamports });
+    }
+    if (type === "advanceNonce") flat.nonce = str(info.nonceAccount);
+  } else if (programId === BPF_LOADER_UPGRADEABLE_ID) {
+    // jsonParsed "bpf-upgradeable-loader": upgrade, setAuthority(Checked), close, … — same names and fields as the raw decoder.
+    typeName = `bpfLoader:${type}`;
+    if (type === "setAuthority" || type === "setAuthorityChecked") {
+      flat.currentAuthority = str(info.authority);
+      flat.newAuthority = str(info.newAuthority);
+      out.authorityChanges.push({ ...cpi, kind: "program-upgrade-authority", account: str(info.account) ?? "unresolved", authorityType: "UpgradeAuthority", currentAuthority: str(info.authority), newAuthority: str(info.newAuthority) });
+    } else if (type === "upgrade") {
+      flat.program = str(info.programAccount);
+      flat.programData = str(info.programDataAccount);
+      flat.buffer = str(info.bufferAccount);
+    } else if (type === "close") {
+      flat.program = str(info.programAccount);
+    }
+  } else if (programId === STAKE_PROGRAM_ID) {
+    // jsonParsed "stake": the raw decoder's field names (to, authority, newAuthority) for the stake rules.
+    typeName = `stake:${type}`;
+    if (type === "withdraw") {
+      flat.to = str(info.destination);
+      flat.authority = str(info.withdrawAuthority);
+    } else if (type === "authorizeWithSeed" || type === "authorizeCheckedWithSeed") {
+      flat.authority = str(info.authorityBase);
+      flat.newAuthority = str(info.newAuthorized);
     }
   } else if (isToken) {
     const authority = str(info.authority) ?? str(info.multisigAuthority) ?? str(info.owner);
@@ -97,7 +136,7 @@ function parsedToInstruction(entry: Raw, parentIndex: number, out: DecodedTransa
     programId,
     programName: p.name,
     programTrust: p.trust,
-    type: `${isToken ? (tokenProgram === "token-2022" ? "token-2022" : "token") : (str(entry.program) ?? p.name)}:${type}`,
+    type: typeName,
     parsed: true,
     accounts,
     info: flat,
@@ -162,4 +201,14 @@ export function applyInnerInstructions(
   }
   if (applied > 0) decoded.innerInstructionsSource = source;
   return { applied, malformed };
+}
+
+/**
+ * Records `applyInnerInstructions` could not decode are calls whose effects are unknown, so the effects
+ * they belong to cannot be COMPLETE. Adds a note to `effects` and returns true when there are any.
+ */
+export function noteMalformedInner(result: { malformed: number }, effects: TransactionEffects): boolean {
+  if (result.malformed === 0) return false;
+  effects.notes.push(`${result.malformed} inner (CPI) instruction record(s) could not be decoded; what they do is not shown.`);
+  return true;
 }

@@ -101,17 +101,33 @@ export type Instance = "production" | "local";
 /** The network for a request whose wallet API names no chain (injected providers such as window.solana, messages): the user's choice in the menu. */
 export type UnnamedChain = "mainnet" | "devnet";
 
+/** Wallet Standard names and CAIP-2 ids (genesis-hash prefix) of the two networks Presign reviews. */
+const MAINNET_CHAINS = new Set(["solana:mainnet", "solana:mainnet-beta", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]);
+const DEVNET_CHAINS = new Set(["solana:devnet", "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"]);
+
+/** The network a request is for; null when it names one Presign does not review (testnet, localnet, another). */
+export function networkOf(chain: string | null, unnamed: UnnamedChain = "mainnet"): UnnamedChain | null {
+  if (chain === null) return unnamed;
+  if (MAINNET_CHAINS.has(chain)) return "mainnet";
+  if (DEVNET_CHAINS.has(chain)) return "devnet";
+  return null;
+}
+
 /**
  * Which Presign instance reviews a request: by its chain, so a devnet request is simulated on devnet; a request
- * that names no chain goes to the network the user picked (mainnet unless changed). A transaction reviewed on the
- * wrong network usually cannot be verified there (its blockhash is unknown), so only Cancel is offered.
- * "local" counts only in a development build.
+ * that names no chain goes to the network the user picked (mainnet unless changed). A request for any other network
+ * (testnet, localnet) is not sent to the mainnet instance, where it could not be verified (audit 2026-10-18, EXT-004):
+ * null, and the caller refuses it with that reason. "local" counts only in a development build.
  */
-export function presignBaseFor(chain: string | null, instance: Instance, dev: boolean = DEV_BUILD, unnamed: UnnamedChain = "mainnet"): string {
+export function presignBaseFor(chain: string | null, instance: Instance, dev: boolean = DEV_BUILD, unnamed: UnnamedChain = "mainnet"): string | null {
   if (instance === "local" && dev) return PRESIGN_ORIGINS.local;
-  if (chain === "solana:devnet" || (chain === null && unnamed === "devnet")) return PRESIGN_ORIGINS.devnet;
-  return PRESIGN_ORIGINS.mainnet;
+  const network = networkOf(chain, unnamed);
+  if (network === null) return null;
+  return network === "devnet" ? PRESIGN_ORIGINS.devnet : PRESIGN_ORIGINS.mainnet;
 }
+
+/** Why a request for an unsupported network is refused (shown by the site's wallet call and the toolbar log). */
+export const UNSUPPORTED_NETWORK = "Presign reviews Solana mainnet and devnet only; this request names another network";
 
 const METHODS = new Set<ReviewMethod>(Object.keys(REVIEW_METHOD_LABEL) as ReviewMethod[]);
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -131,7 +147,7 @@ export function validateReviewRequest(raw: unknown): ReviewRequest | null {
   const payload = typeof r.payload === "string" ? r.payload : null;
   if (r.type !== "UNREADABLE" && (!payload || payload.length > MAX_PAYLOAD_CHARS || !BASE64.test(payload) || payload.length % 4 !== 0)) return null;
   const walletAddress = typeof r.walletAddress === "string" && ADDRESS.test(r.walletAddress) ? r.walletAddress : null;
-  const chain = typeof r.chain === "string" && /^solana:[a-z]{1,20}$/.test(r.chain) ? r.chain : null;
+  const chain = typeof r.chain === "string" && /^solana:[A-Za-z0-9-]{1,64}$/.test(r.chain) ? r.chain : null;
   const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, max) : null);
   return {
     type: r.type,
@@ -179,7 +195,7 @@ export function reviewableRequest(raw: unknown): ReviewRequest | null {
     type: "UNREADABLE",
     payload: null,
     walletAddress: typeof r.walletAddress === "string" && ADDRESS.test(r.walletAddress) ? r.walletAddress : null,
-    chain: typeof r.chain === "string" && /^solana:[a-z]{1,20}$/.test(r.chain) ? r.chain : null,
+    chain: typeof r.chain === "string" && /^solana:[A-Za-z0-9-]{1,64}$/.test(r.chain) ? r.chain : null,
     method: r.method as ReviewMethod,
     walletName: text(r.walletName, 40),
     index,

@@ -1,3 +1,4 @@
+import { assertSameOriginRequest } from "@/lib/api/same-origin";
 import { readJsonBody, withApi } from "@/lib/api/handler";
 import { ok } from "@/lib/api/response";
 import { verifiedWalletFrom } from "@/lib/presign/ownership";
@@ -12,6 +13,7 @@ import { readCookie, sessionIdFrom, WALLET_COOKIE } from "@/lib/presign/tokens";
  * wallet is asked only after this.
  */
 export const POST = withApi({ name: "presign-approve", limit: 20, windowMs: 60_000 }, async (request) => {
+  assertSameOriginRequest(request);
   const body = signingApproveSchema.parse(await readJsonBody(request, 24_000));
   const sid = sessionIdFrom(request);
   const verified = verifiedWalletFrom(readCookie(request, WALLET_COOKIE), sid);

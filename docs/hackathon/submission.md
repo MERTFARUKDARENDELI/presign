@@ -23,7 +23,7 @@ Two things were missing: a screen that says what a signature does, and a hand th
 **Product.** One deterministic engine, three jobs:
 
 - **See — Verify.** Paste a Squads link, a proposal address or `<multisig> #<n>`. Presign loads the proposal from chain, decodes every instruction the vault would run (Squads, SPL, Token-2022, BPF loader, and any Anchor program through the IDL it publishes on chain), simulates it *as the vault* (lookup tables included), and produces a one-screen **Signer Brief**: what executes, which assets move, and for every authority change whether the new holder is the multisig, a single member, nobody, or **an address the multisig does not control**. For votes already cast, Presign reads the proposal's own history: a create, approve or execute that landed inside a durable nonce is flagged as signed in advance, with how long its nonce account had sat unused. The transaction check does the same for the bytes you are about to sign: durable-nonce signatures are flagged as never-expiring, and the message hash is shown to compare on a hardware wallet.
-- **Stop — Presign Guard** (on-chain, live on devnet: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`, unaudited). An Anchor program that holds a protocol's critical authorities: anything done with them is scheduled, waits a fixed delay, and any single guardian can veto it. Routine operations stay fast on the multisig; only critical ones wait. A compromised multisig cannot strip the guardians, and a rogue guardian cannot block its own removal (11 program tests). Presign decodes scheduled actions inside proposals, shows the countdown, and prepares veto / execute.
+- **Stop — Presign Guard** (on-chain, live on devnet: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`, unaudited). An Anchor program that holds a protocol's critical authorities: anything done with them is scheduled, waits a fixed delay, and any single guardian can veto it. Routine operations stay fast on the multisig; only critical ones wait. A compromised multisig cannot strip the guardians or swap one for its own key, and a rogue guardian cannot block its own removal while other guardians remain (11 program tests; the swap check is in the source, not yet in the devnet deployment). Presign decodes scheduled actions inside proposals, shows the countdown, and prepares veto / execute.
 - **Enforce — team policy and alerts.** A team writes its rules once as JSON (approved authority holders, actions that must go through Guard, minimum time lock and threshold, approved programs and recipients, outflow caps, verified upgrades, no durable nonces). Every proposal, alert and API call is checked against it; a rule that cannot be checked is flagged, never assumed. Watchtower sends each new proposal's brief, each vote that lands through a durable nonce, and each scheduled Guard action with its countdown to every signer's Telegram (or Slack / Discord), on a channel the proposer does not control.
 - **API + MCP** — the same engine for wallets, custodians and AI agents, with a deterministic `gate` (`block` / `require_human_review` / `no_known_risk`) that an LLM cannot argue past.
 
@@ -58,21 +58,21 @@ Drift made this problem visible, and several teams now work on it. We list them 
 
 ## Tech stack
 
-Next.js 16 / React 19 / TypeScript, @solana/web3.js, @solana/spl-token, zod, Vitest (724 tests, no network), Anchor 1.x with LiteSVM (11 program tests), GitHub Actions CI. Node services for Watchtower and the MCP server. Optional explanations through Claude. Apache-2.0.
+Next.js 16 / React 19 / TypeScript, @solana/web3.js, @solana/spl-token, zod, Vitest (1,085 tests in 82 files (2026-10-19), no network), Anchor 1.x with LiteSVM (11 program tests), GitHub Actions CI. Node services for Watchtower and the MCP server. Optional explanations through Claude. Apache-2.0.
 
 ## Links
 
 - Repository: https://github.com/MERTFARUKDARENDELI/presign
 - Live app: https://presign-app.vercel.app (mainnet-beta) · Presign Guard demo: https://presign-devnet.vercel.app (devnet)
-- Pitch video: [URL] · Technical demo: [URL]
+- Pitch video: TODO (owner input required: URL) · Technical demo: TODO (owner input required: URL)
 - Try it: `/case/drift` (replay) · `/verify?q=2LW6PSEjp81xSEttWwXDB6Etb1eKdhYPbFEojYbyhx88%20%237` · devnet demo addresses in `docs/hackathon/devnet-demo.md`
 
 ## Team
 
 Team Nonce Sense.
 
-- Mert Faruk Darendeli — [role, relevant background: e.g. security / Solana engineering]
-- Nurullah Tarık Köseler — [role, relevant background: e.g. product / go-to-market]
+- Mert Faruk Darendeli — TODO (owner input required: role and relevant background)
+- Nurullah Tarık Köseler — TODO (owner input required: role and relevant background)
 - Why us: [one or two sentences of founder-market fit — what you saw first-hand]
 
 ## Go-to-market
@@ -92,7 +92,7 @@ Pricing hypotheses to validate: Team $99–$499 per multisig per month; API per 
 
 ## Demand validation
 
-[Fill in after interviews: number of conversations, who, what they said, design partners, pilots / LOIs, Watchtower installs, verifier usage.] Interview kit: `docs/hackathon/customer-discovery.tr.md`.
+TODO (owner input required): not collected yet — number of conversations, who, what they said, design partners, pilots / LOIs, Watchtower installs, verifier usage. Nothing here may be filled in without real data. Interview kit: `docs/hackathon/customer-discovery.tr.md`.
 
 ## What was built during the hackathon
 

@@ -108,6 +108,29 @@ describe("sendSignedAndConfirm", () => {
     expect((await settle(sendSignedAndConfirm("AA=="))).status).toBe("confirmed");
   });
 
+  // Audit 2026-10-18 (OPS-006): a slow RPC could outlast the route (maxDuration 60 s) while the transaction landed.
+  it("a send the network does not answer is 'unconfirmed' with the transaction's own signature, not an error", async () => {
+    const { signatureOf } = await import("@/lib/solana/send");
+    const b64 = signedBase64(buildTx([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 1 })]).tx, OWNER);
+    scriptRpc([], new RpcRequestError("RPC request timed out", true));
+    const r = await settle(sendSignedAndConfirm(b64));
+    expect(r).toMatchObject({ signature: signatureOf(b64), status: "unconfirmed" });
+    expect(r.error).toMatch(/may or may not have been sent/);
+    expect(rpc.mock.calls.some(([m]) => m === "getSignatureStatuses")).toBe(false);
+  });
+
+  it("stays inside the route's 60 s: one send try per provider, bounded polls with short timeouts", async () => {
+    const { SEND_BUDGET } = await import("@/lib/solana/send");
+    expect(2 * SEND_BUDGET.sendTimeoutMs).toBeLessThanOrEqual(SEND_BUDGET.totalMs);
+    expect(SEND_BUDGET.totalMs + 2 * SEND_BUDGET.statusTimeoutMs + SEND_BUDGET.pollEveryMs).toBeLessThan(60_000);
+    scriptRpc([null]);
+    await settle(sendSignedAndConfirm("AA=="));
+    expect(sendCalls()[0][2]).toEqual({ timeoutMs: SEND_BUDGET.sendTimeoutMs, retries: 0 });
+    const polls = rpc.mock.calls.filter(([m]) => m === "getSignatureStatuses");
+    expect(polls.length).toBeLessThanOrEqual(SEND_BUDGET.maxPolls);
+    expect(polls[0][2]).toEqual({ timeoutMs: SEND_BUDGET.statusTimeoutMs, retries: 0 });
+  });
+
   it("propagates a preflight rejection (e.g. expired blockhash) without polling", async () => {
     scriptRpc([], new RpcRequestError("Transaction simulation failed: Blockhash not found", false, -32002));
     await expect(settle(sendSignedAndConfirm("AA=="))).rejects.toThrow(/Blockhash not found/);
