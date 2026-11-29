@@ -180,7 +180,7 @@ export default function Home() {
           </h3>
           <p className="text-zinc-400">
             A warning helps only if someone can act on it. Presign Guard is an on-chain program that holds a protocol&apos;s critical authorities: anything done with them is
-            scheduled, waits a fixed delay, and any single guardian can veto it — even a compromised multisig cannot remove the guardians. Routine operations stay fast.
+            scheduled, waits a fixed delay, and any single guardian can veto it. Routine operations stay fast.
           </p>
           <p className="text-sm text-zinc-500">
             Live on devnet with a real Squads multisig: a Drift-style takeover was scheduled, flagged CRITICAL, and vetoed by one guardian. Unaudited — devnet only.{" "}
