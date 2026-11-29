@@ -7,7 +7,7 @@ import { RISK_STYLES } from "@/components/security/badges";
 function Metric({ label, value, tone, hint }: { label: string; value: string | number; tone?: string; hint?: string }) {
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4" title={hint}>
-      <div className="text-xs uppercase tracking-wide text-zinc-500">{label}</div>
+      <div className="text-sm text-zinc-400">{label}</div>
       <div className={cn("mt-1 text-2xl font-semibold tabular-nums", tone)}>{value}</div>
     </div>
   );

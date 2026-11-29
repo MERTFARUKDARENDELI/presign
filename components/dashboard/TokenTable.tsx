@@ -44,7 +44,7 @@ export function TokenTable({ tokens, onCleanup, cleanupDisabledReason }: { token
   return (
     <div className="overflow-x-auto rounded-xl border border-zinc-800">
       <table className="w-full min-w-[720px] text-sm">
-        <thead className="bg-zinc-900 text-left text-xs uppercase tracking-wide text-zinc-500">
+        <thead className="bg-zinc-900 text-left text-xs font-medium text-zinc-400">
           <tr>
             <th className="px-3 py-2">Token</th>
             <th className="px-3 py-2">Balance</th>
@@ -68,7 +68,7 @@ export function TokenTable({ tokens, onCleanup, cleanupDisabledReason }: { token
                       <span>
                         <span className="block max-w-[220px] truncate font-medium text-zinc-100" title={name ?? undefined}>{name ?? "Unknown token"}</span>
                         <Address value={e.holding.mint} className="text-zinc-500" />
-                        {e.holding.program === "token-2022" && <span className="ml-1 rounded bg-violet-500/15 px-1 text-[10px] text-violet-300">Token-2022</span>}
+                        {e.holding.program === "token-2022" && <span className="ml-1 rounded bg-violet-500/15 px-1 text-xs text-violet-300">Token-2022</span>}
                       </span>
                     </button>
                   </td>
@@ -76,7 +76,7 @@ export function TokenTable({ tokens, onCleanup, cleanupDisabledReason }: { token
                   <td className="px-3 py-2.5">
                     <div className="flex flex-col items-start gap-1">
                       <RiskBadge level={r?.risk.level ?? "UNKNOWN"} />
-                      {r ? <StatusBadge status={r.risk.status} /> : <span className="text-[11px] text-zinc-500">not analyzed</span>}
+                      {r ? <StatusBadge status={r.risk.status} /> : <span className="text-xs text-zinc-500">not analyzed</span>}
                     </div>
                   </td>
                   <td className="px-3 py-2.5 text-xs">
@@ -103,24 +103,34 @@ export function TokenTable({ tokens, onCleanup, cleanupDisabledReason }: { token
                   <td className="px-3 py-2.5">
                     <div className="flex flex-wrap gap-1">
                       {e.cleanup.flatMap((c) => c.labels).filter((l, i, a) => a.indexOf(l) === i).map((l) => (
-                        <span key={l} className={cn("rounded border px-1.5 py-0.5 text-[10px]", l === "unsupported" ? "border-red-500/30 text-red-300" : l === "manual_review" ? "border-orange-500/30 text-orange-300" : "border-zinc-700 text-zinc-300")}>
+                        <span key={l} className={cn("rounded border px-1.5 py-0.5 text-xs", l === "unsupported" ? "border-red-500/30 text-red-300" : l === "manual_review" ? "border-orange-500/30 text-orange-300" : "border-zinc-700 text-zinc-300")}>
                           {l.replace("_", " ")}
                         </span>
                       ))}
                       {e.holding.accounts.some((a) => a.state === "frozen") && <Lock className="size-4 text-red-300" aria-label="frozen" />}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setOpen(isOpen ? null : e.holding.mint)}
+                      aria-expanded={isOpen}
+                      className="relative mt-2 whitespace-nowrap rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-brand"
+                    >
+                      {isOpen ? "Hide details" : "Evidence & cleanup"}
+                      <span className="sr-only"> for {name ?? e.holding.mint}</span>
+                    </button>
                   </td>
                 </tr>
                 {isOpen && (
                   <tr className="border-t border-zinc-800 bg-zinc-950/60">
                     <td colSpan={6} className="px-4 py-4">
-                      <div className="grid gap-6 lg:grid-cols-2">
+                      {/* On a phone the table scrolls sideways; the details stay in view at its left edge. */}
+                      <div className="sticky left-4 grid max-w-[calc(100vw-4.5rem)] gap-6 lg:static lg:max-w-none lg:grid-cols-2">
                         <div>
-                          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Security evidence</h4>
+                          <h4 className="mb-2 text-sm font-semibold text-zinc-200">Security evidence</h4>
                           {r ? <RiskDetails risk={r.risk} /> : <p className="text-sm text-zinc-500">Not analyzed in this scan (limit reached). Use the token API for a deep scan.</p>}
                         </div>
                         <div>
-                          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Cleanup capability</h4>
+                          <h4 className="mb-2 text-sm font-semibold text-zinc-200">Cleanup actions</h4>
                           {e.cleanup.map((c) => (
                             <div key={c.target} className="mb-3 rounded-lg border border-zinc-800 p-3">
                               <div className="mb-2 text-xs text-zinc-500">

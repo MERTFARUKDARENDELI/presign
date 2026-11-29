@@ -3,6 +3,8 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/layout/Panel";
 import { WalletDashboard } from "@/components/dashboard/WalletDashboard";
 import { DemoBadge } from "@/components/security/badges";
 import { TransactionReport } from "@/components/transaction/TransactionReport";
@@ -88,7 +90,7 @@ export default function DemoPage() {
 
   const scan = useMemo(() => (data ? applyDemoOutcomes(data.scan, done) : null), [data, done]);
 
-  if (error) return <p className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>;
+  if (error) return <Notice tone="danger" title="The demo did not load.">{error}</Notice>;
   if (!data || !scan) return <div className="space-y-3"><p className="flex items-center gap-2 text-sm text-zinc-400"><Loader2 className="size-4 animate-spin" /> Loading demo…</p><Skeleton className="h-64 w-full" /></div>;
 
   const symbols = Object.fromEntries(data.scan.tokens.map((t) => [t.holding.mint, t.holding.metadata?.symbol ?? ""]));
@@ -103,7 +105,13 @@ export default function DemoPage() {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-4">
+      <header className="space-y-2">
+        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Guided demo</h2>
+        <p className="max-w-3xl text-sm leading-6 text-zinc-400">
+          Five steps through a sample wallet: the scan, the risks it finds, a suspicious transaction before signing, scam tokens and NFTs, then cleanup. No wallet needed.
+        </p>
+      </header>
+      <div className="rounded-2xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <DemoBadge />
           <span className="font-semibold">Synthetic, deterministic demo wallet — not real blockchain data.</span>
@@ -113,15 +121,15 @@ export default function DemoPage() {
         </p>
       </div>
 
-      <a href="/demo/sign" className="block rounded-xl border border-violet-500/40 bg-violet-500/10 p-4 transition hover:border-violet-400/70">
-        <span className="font-semibold text-violet-100">Pre-sign demo with your own wallet →</span>
-        <span className="mt-1 block text-sm text-violet-100/80">A controlled demo dApp sends real signing requests (safe, risky, critical, unverifiable) through Presign Secure Connect and the pre-sign review. Presign warns; you decide.</span>
+      <a href="/demo/sign" className="block rounded-2xl border border-brand/40 bg-brand/10 p-4 transition-colors hover:border-brand/70 focus-visible:outline-2 focus-visible:outline-brand">
+        <span className="font-semibold text-zinc-100">Pre-sign demo with your own wallet →</span>
+        <span className="mt-1 block text-sm text-zinc-300">A controlled demo dApp sends real signing requests (safe, risky, critical, unverifiable) through Presign Secure Connect and the pre-sign review. Presign warns; you decide.</span>
       </a>
 
-      <ol className="flex gap-2 overflow-x-auto pb-1">
+      <ol className="flex gap-2 overflow-x-auto pb-1" aria-label="Demo steps">
         {STEPS.map((s, i) => (
           <li key={s}>
-            <button type="button" onClick={() => setStep(i)} className={cn("whitespace-nowrap rounded-full border px-3 py-1 text-sm", i === step ? "border-white bg-white text-black" : i < step ? "border-zinc-600 text-zinc-200" : "border-zinc-800 text-zinc-500")}>
+            <button type="button" onClick={() => setStep(i)} aria-current={i === step ? "step" : undefined} className={cn("whitespace-nowrap rounded-full border px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-brand", i === step ? "border-white bg-white text-black" : i < step ? "border-zinc-600 text-zinc-200" : "border-zinc-800 text-zinc-500")}>
               {i + 1}. {s}
             </button>
           </li>
@@ -131,12 +139,12 @@ export default function DemoPage() {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {Object.entries(metrics).map(([k, v]) => (
           <div key={k} className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
-            <div className="text-[11px] uppercase tracking-wide text-zinc-500">{k}</div>
+            <div className="text-xs text-zinc-400">{k}</div>
             <div className="text-xl font-semibold tabular-nums">{v}</div>
           </div>
         ))}
       </div>
-      <p className="-mt-3 text-[11px] text-zinc-500">Demo metrics are computed from this demo session only.</p>
+      <p className="-mt-3 text-xs text-zinc-500">Demo metrics are computed from this demo session only.</p>
 
       {step === 2 ? (
         <div className="space-y-3">
@@ -148,8 +156,8 @@ export default function DemoPage() {
       )}
 
       <div className="flex justify-between">
-        <button type="button" disabled={step === 0} onClick={() => setStep((s) => s - 1)} className="rounded-lg border border-zinc-800 px-4 py-2 text-sm disabled:opacity-40">Back</button>
-        <button type="button" disabled={step === STEPS.length - 1} onClick={() => setStep((s) => s + 1)} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black disabled:opacity-40">Next: {STEPS[Math.min(step + 1, STEPS.length - 1)]}</button>
+        <Button variant="outline" size="lg" disabled={step === 0} onClick={() => setStep((s) => s - 1)}>Back</Button>
+        <Button size="lg" disabled={step === STEPS.length - 1} onClick={() => setStep((s) => s + 1)}>Next: {STEPS[Math.min(step + 1, STEPS.length - 1)]}</Button>
       </div>
     </div>
   );

@@ -34,7 +34,7 @@ export function PolicyEditor({ onApplied }: { onApplied?: () => void }) {
         <span className="flex items-center gap-2">
           <ScrollText className="size-4 text-fuchsia-300" aria-hidden />
           Team policy
-          <span className={cn("rounded px-1.5 text-[11px]", stored.policy ? "bg-fuchsia-500/15 text-fuchsia-200" : "text-zinc-500")}>
+          <span className={cn("rounded px-1.5 text-xs", stored.policy ? "bg-brand/15 text-brand-soft" : "text-zinc-500")}>
             {stored.policy ? `“${stored.policy.name}” active` : stored.errors.length ? "invalid, not applied" : "none"}
           </span>
         </span>

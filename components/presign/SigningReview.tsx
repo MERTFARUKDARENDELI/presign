@@ -66,7 +66,7 @@ function toB64(bytes: Uint8Array): string {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2 border-t border-zinc-800 pt-4">
-      <h4 className="text-xs font-semibold uppercase tracking-[0.15em] text-zinc-500">{title}</h4>
+      <h4 className="text-sm font-semibold text-zinc-200">{title}</h4>
       {children}
     </section>
   );

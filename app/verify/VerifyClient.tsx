@@ -7,10 +7,10 @@ import { useEffect, useState } from "react";
 import { AiChat } from "@/components/ai/AiChat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { GuardActionReport, GuardOverviewView } from "@/components/guard/GuardViews";
 import { PolicyEditor } from "@/components/policy/PolicyEditor";
 import { PageIntro } from "@/components/layout/PageIntro";
+import { EmptyState, LoadingState, Notice } from "@/components/layout/Panel";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { MultisigOverview } from "@/components/multisig/MultisigOverview";
@@ -86,53 +86,52 @@ export default function VerifyClient() {
           run(input, signer);
         }}
       >
-        <Input value={input} onChange={(e) => setInput(e.target.value)} maxLength={500} spellCheck={false} placeholder="https://app.squads.so/…  or  <multisig address> #12" className="h-11 border-zinc-800 bg-zinc-900 font-mono text-xs" aria-label="Squads link or address" />
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input value={signer} onChange={(e) => setSigner(e.target.value)} placeholder="Your member address (optional)" className="border-zinc-800 bg-zinc-900 font-mono text-xs" spellCheck={false} aria-label="Your member address" />
-          <Button type="submit" disabled={loading || !input.trim()}>
-            {loading ? <Loader2 className="animate-spin" /> : <FileSearch />} Verify
+        <div className="space-y-1.5">
+          <label htmlFor="verify-input" className="text-sm font-medium text-zinc-200">Squads link or address</label>
+          <Input id="verify-input" value={input} onChange={(e) => setInput(e.target.value)} maxLength={500} spellCheck={false} placeholder="https://app.squads.so/…  or  <multisig address> #12" className="h-11 border-zinc-800 bg-zinc-900 font-mono text-xs" />
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <label htmlFor="verify-signer" className="text-sm font-medium text-zinc-200">Your member address <span className="font-normal text-zinc-500">(optional)</span></label>
+            <Input id="verify-signer" value={signer} onChange={(e) => setSigner(e.target.value)} placeholder="Your member address (optional)" className="h-10 border-zinc-800 bg-zinc-900 font-mono text-xs" spellCheck={false} />
+          </div>
+          <Button type="submit" size="lg" disabled={loading || !input.trim()}>
+            {loading ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <FileSearch />} Verify
           </Button>
         </div>
         <PolicyEditor onApplied={() => input.trim() && run(input, signer)} />
-        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-500">
           <span>Try a real example:</span>
           {EXAMPLES.map((x) => (
-            <button key={x.q} type="button" onClick={() => run(x.q, signer)} className="rounded-md border border-zinc-800 px-2 py-1 text-zinc-300 hover:bg-zinc-900">
+            <button key={x.q} type="button" onClick={() => run(x.q, signer)} className="rounded-lg border border-zinc-800 px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-brand">
               {x.label}
             </button>
           ))}
         </div>
       </form>
 
-      {error && <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">{error}</div>}
-      {loading && (
-        <div className="space-y-3" aria-live="polite">
-          <p className="text-sm text-zinc-400">Loading from chain → decoding → simulating → checking who controls what…</p>
-          <Skeleton className="h-40 w-full" />
-          <Skeleton className="h-60 w-full" />
-        </div>
-      )}
+      {error && <Notice tone="danger" title="The inspection did not finish.">{error}</Notice>}
+      {loading && <LoadingState steps="Loading from chain → decoding → simulating → checking who controls what…" />}
       {data?.kind === "proposal" && <ProposalReport inspection={data.inspection} />}
       {data?.kind === "multisig" && <MultisigOverview overview={data.overview} onInspect={(index) => run(`${data.overview.multisig} #${index}`, signer)} />}
       {data?.kind === "guard" && <GuardOverviewView overview={data.overview} onInspect={(address) => run(address, signer)} />}
       {data?.kind === "guard-action" && <GuardActionReport inspection={data.inspection} onChanged={() => run(data.inspection.address, signer)} />}
       {data && request && (
-        <div className="h-[520px]">
+        <div id="ai-explanation" className="h-[520px] scroll-mt-24">
           {/* Same input, signer and policy as the report above, so the explanation quotes the same verdict. */}
           <AiChat key={request.id} walletAddress={null} inspectInput={request.q} signer={request.signer || undefined} policy={request.policy} />
         </div>
       )}
       {!data && !loading && !error && (
-        <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-sm">
-          <p className="font-medium text-zinc-200">Nothing inspected yet. Paste one of these, or try a real example above.</p>
-          <ul className="mt-3 grid gap-2 text-zinc-400 sm:grid-cols-2">
+        <EmptyState title="Nothing inspected yet. Paste one of these, or try a real example above.">
+          <ul className="grid gap-2 sm:grid-cols-2">
             <li><span className="text-zinc-200">A proposal</span> (Squads link, proposal address or multisig #number): what it does, who controls what afterwards, time lock, durable nonce, simulation.</li>
             <li><span className="text-zinc-200">A multisig address</span>: its threshold, members and time lock, and its pending proposals to inspect one by one.</li>
             <li><span className="text-zinc-200">A Presign Guard or scheduled action address</span>: the countdown, and veto or execute with your wallet when you are a guardian (devnet).</li>
             <li><span className="text-zinc-200">Your member address</span> (optional): checks run from your seat, such as whether your approval completes the threshold, and the simulation can use you as the fee payer.</li>
           </ul>
           <p className="mt-4 text-zinc-500">Presign never asks for keys. Reading a proposal needs no wallet; only a Guard veto or execution asks your wallet to sign.</p>
-        </div>
+        </EmptyState>
       )}
     </div>
   );
