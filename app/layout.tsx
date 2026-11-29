@@ -53,9 +53,12 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col bg-zinc-950 text-zinc-100">
         <WalletProviders>
+          <a href="#main" className="sr-only z-50 rounded-lg bg-brand px-4 py-2 font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
+            Skip to content
+          </a>
           <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6">
             <SecurityHeader />
-            <main className="flex flex-1 flex-col py-6">{children}</main>
+            <main id="main" tabIndex={-1} className="flex flex-1 flex-col py-6 outline-none">{children}</main>
             <SiteFooter />
           </div>
         </WalletProviders>

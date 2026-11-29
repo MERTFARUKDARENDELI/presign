@@ -102,7 +102,7 @@ export function SiteNav({ wallet }: { wallet: ReactNode }) {
       <div
         id={PANEL_ID}
         hidden={!open}
-        className="absolute inset-x-0 top-full z-40 mt-px max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-b-2xl border border-t-0 border-zinc-800 bg-zinc-950 p-4 shadow-2xl shadow-black/60 sm:p-6"
+        className="absolute inset-x-0 top-full z-40 mt-px max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-b-2xl border border-t-0 border-zinc-800 bg-zinc-950 p-4 shadow-2xl shadow-black/60 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-150 sm:p-6"
       >
         <nav aria-label="All tools">
           <ul className="grid gap-x-6 gap-y-7 sm:grid-cols-2 lg:grid-cols-5">
@@ -122,7 +122,7 @@ export function SiteNav({ wallet }: { wallet: ReactNode }) {
                         <span className="block text-sm text-zinc-200">{item.label}</span>
                         <span className="mt-0.5 flex flex-wrap gap-1.5">
                           {item.wallet && <WalletNeedTag need={item.wallet} />}
-                          {item.note && <span className="text-[11px] text-amber-200/90">{item.note}</span>}
+                          {item.note && <span className="text-xs text-amber-200/90">{item.note}</span>}
                         </span>
                       </Link>
                     </li>

@@ -8,7 +8,7 @@ const ICON = { none: WalletCards, optional: Wallet, required: KeyRound } as cons
 export function WalletNeedTag({ need, className }: { need: WalletNeed; className?: string }) {
   const Icon = ICON[need];
   return (
-    <span className={cn("inline-flex items-center gap-1 text-[11px] leading-4", need === "required" ? "text-brand-soft" : "text-zinc-500", className)}>
+    <span className={cn("inline-flex items-center gap-1 text-xs leading-4", need === "required" ? "text-brand-soft" : "text-zinc-500", className)}>
       <Icon className="size-3" aria-hidden />
       {WALLET_NEED_LABEL[need]}
     </span>

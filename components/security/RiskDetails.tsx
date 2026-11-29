@@ -44,8 +44,8 @@ export function RiskDetails({ risk, compact = false }: { risk: RiskAssessment; c
       {risk.status !== "COMPLETE" && <p className="text-xs text-amber-200/80">{statusHelp(risk.status)}</p>}
 
       {risk.signals.length > 0 && (
-        <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 text-xs font-medium text-zinc-300 hover:text-white">
-          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-1 rounded-md text-sm font-medium text-brand-soft hover:text-white focus-visible:outline-2 focus-visible:outline-brand">
+          <ChevronDown className={cn("size-4 transition-transform motion-reduce:transition-none", open && "rotate-180")} aria-hidden />
           {open ? "Hide" : "Show"} {risk.signals.length} signal(s) and evidence
         </button>
       )}
@@ -65,7 +65,7 @@ export function RiskDetails({ risk, compact = false }: { risk: RiskAssessment; c
                   if (!e) return null;
                   return (
                     <li key={id} className="rounded-md bg-zinc-900 px-2 py-1.5 text-xs text-zinc-300">
-                      <span className="mr-2 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">{sourceLabel(e.source)}</span>
+                      <span className="mr-2 rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">{sourceLabel(e.source)}</span>
                       <span className="text-zinc-400">{e.label}:</span>{" "}
                       <span className="break-all font-mono text-zinc-100">{e.observed === null ? "none" : String(e.observed)}</span>
                       {e.condition && <span className="text-zinc-500"> · rule: {e.condition}</span>}
@@ -81,7 +81,7 @@ export function RiskDetails({ risk, compact = false }: { risk: RiskAssessment; c
       {!compact && risk.sources.length > 0 && (
         <div className="flex flex-wrap gap-1.5 pt-1">
           {risk.sources.map((s, i) => (
-            <span key={`${s.source}-${i}`} title={s.detail} className={cn("rounded border px-1.5 py-0.5 text-[10px]", s.status === "OK" ? "border-zinc-700 text-zinc-400" : "border-amber-500/40 text-amber-200")}>
+            <span key={`${s.source}-${i}`} title={s.detail} className={cn("rounded border px-1.5 py-0.5 text-xs", s.status === "OK" ? "border-zinc-700 text-zinc-400" : "border-amber-500/40 text-amber-200")}>
               {sourceLabel(s.source)}: {s.status}
               {s.detail ? ` · ${s.detail}` : ""}
             </span>

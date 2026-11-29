@@ -91,7 +91,7 @@ export default function Home() {
                       <span className="mt-1 block text-sm text-zinc-400">{item.description}</span>
                       <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
                         {item.wallet && <WalletNeedTag need={item.wallet} />}
-                        {item.note && <span className="text-[11px] leading-4 text-amber-200/90">{item.note}</span>}
+                        {item.note && <span className="text-xs leading-4 text-amber-200/90">{item.note}</span>}
                       </span>
                     </Link>
                   </li>

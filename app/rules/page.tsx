@@ -51,7 +51,7 @@ export default function RulesPage() {
                 <li key={r.code} className="grid gap-1 p-3 sm:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] sm:gap-4">
                   <div className="space-y-1">
                     <p className="font-mono text-xs text-zinc-100 [overflow-wrap:anywhere]">{r.code}</p>
-                    <span className={cn("inline-block rounded border px-1.5 text-[11px]", level ? RISK_STYLES[level].chip : "border-zinc-700 text-zinc-400")}>{r.severity}</span>
+                    <span className={cn("inline-block rounded border px-1.5 text-xs", level ? RISK_STYLES[level].chip : "border-zinc-700 text-zinc-400")}>{r.severity}</span>
                   </div>
                   <p className="text-sm text-zinc-300">{r.when}</p>
                 </li>
