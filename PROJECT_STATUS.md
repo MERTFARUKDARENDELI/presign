@@ -27,6 +27,16 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Plan stage A1: Presign's own security (2026-11-30, branch `plan/a1-own-security`)
+
+| Item | Status |
+|---|---|
+| A1-02 two-person rule | `.github/CODEOWNERS` added. Branch protection on `main` is an owner setting, to be enabled after PR #6 (its required e2e check exists on `main` only then) |
+| A1-05 code scanning | `.github/workflows/codeql.yml` (javascript-typescript, actions; security-extended; pinned). Every revision of every branch searched for known token formats: no hits. Secret scanning, push protection, Dependabot alerts and private vulnerability reporting are owner settings |
+| A1-06 CI credentials | `persist-credentials: false` on every checkout |
+| A1-07, A1-08, A1-09 | `docs/ops/secrets.md`, `docs/ops/device-policy.md`, `docs/ops/ai-agents.md`; CLAUDE.md rule 6 |
+| A1-10 shared store in production | IMPLEMENTED · TESTING. Production without a shared store now refuses single-use claims (approvals, nonces, relays: 503, `SHARED_STORE_NOT_CONFIGURED`) instead of keeping them per instance, unless the deployment declares one server process (`PRESIGN_SINGLE_INSTANCE=true`, set by `scripts/e2e/local.mjs`). `/api/health` reports `singleUse`: `shared` / `memory` / `refused`. 4 tests in `tests/security/shared-state.test.ts` (3 fail without the rule); local extension e2e passes. Both live projects reported a configured store on 2026-10-10; check `singleUse` is `shared` after the deploy |
+
 ### Productization start: baseline and live check (2026-11-30)
 
 Local branches integrated on `integration/local-branches` (PR #6, on top of the Next.js update in PR #5); neither PR is merged or deployed yet.

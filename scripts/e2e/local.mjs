@@ -72,6 +72,8 @@ const env = {
   KV_REST_API_TOKEN: "",
   UPSTASH_REDIS_REST_URL: "",
   UPSTASH_REDIS_REST_TOKEN: "",
+  // One `next start` process, no shared store: single use is held in its memory (lib/api/shared-store.ts).
+  PRESIGN_SINGLE_INSTANCE: "true",
 };
 const server = spawn(process.execPath, [path.join(root, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT)], {
   cwd: root,

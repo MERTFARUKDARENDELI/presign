@@ -1,11 +1,12 @@
 import "server-only";
 
 /**
- * Optional state shared by every server instance: Upstash Redis over its REST
- * API (what Vercel KV uses). Configure UPSTASH_REDIS_REST_URL and
- * UPSTASH_REDIS_REST_TOKEN (or Vercel's KV_REST_API_URL and KV_REST_API_TOKEN).
- * Without it — or when it does not answer — callers use their in-memory,
- * per-instance fallback (lib/presign/replay.ts, lib/api/rate-limit.ts).
+ * State shared by every server instance: Upstash Redis over its REST API (what
+ * Vercel KV uses). Configure UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN
+ * (or Vercel's KV_REST_API_URL and KV_REST_API_TOKEN).
+ * Rate limits fall back to each instance's memory without it. Single use
+ * (lib/presign/replay.ts) does so only in development or on a deployment that
+ * declares one instance (PRESIGN_SINGLE_INSTANCE=true): see `singleUseMode`.
  */
 
 interface StoreConfig {
@@ -18,6 +19,20 @@ export function sharedStoreConfig(): StoreConfig | null {
   const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
   if (!url || !token || !url.startsWith("https://")) return null;
   return { url: url.replace(/\/+$/, ""), token };
+}
+
+/**
+ * Where single use (nonces, approvals, submissions) is held:
+ * - "shared": in the shared store, so it holds across every instance;
+ * - "memory": in this process, outside production, or when the deployment declares that it runs exactly one server
+ *   process (PRESIGN_SINGLE_INSTANCE=true: self-hosted, the local end-to-end test; never on Vercel);
+ * - "refused": production without a store and without that declaration. Another instance could accept the same
+ *   approval or submission again, so single-use claims are refused (plan A1-10), as with an unreachable store.
+ */
+export function singleUseMode(): "shared" | "memory" | "refused" {
+  if (sharedStoreConfig()) return "shared";
+  if (process.env.NODE_ENV !== "production" || process.env.PRESIGN_SINGLE_INSTANCE === "true") return "memory";
+  return "refused";
 }
 
 /**

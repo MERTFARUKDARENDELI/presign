@@ -3,7 +3,7 @@ import { getAiStatus } from "@/lib/ai/status";
 import { withApi } from "@/lib/api/handler";
 import { alertWebhook } from "@/lib/api/alerts";
 import { ok } from "@/lib/api/response";
-import { sharedStoreStatus } from "@/lib/api/shared-store";
+import { sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
 import { clusterConfigError, getCluster, isHeliusConfigured } from "@/lib/solana/config";
@@ -30,8 +30,11 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     canonicalOrigin: canonicalOrigin()?.origin ?? null,
     // Errors and outages are posted to an operator webhook (PRESIGN_ALERT_WEBHOOK_URL).
     alertWebhook: alertWebhook() !== null,
-    // Shared store for rate limits and single use across instances (booleans only). Not configured: single use is
-    // per instance. Configured but unreachable: approvals and relays are refused until it answers.
+    // Shared store for rate limits and single use across instances (booleans only). Configured but unreachable:
+    // approvals and relays are refused until it answers.
     sharedStore: sharedStoreStatus(),
+    // Where single use is held: "shared", "memory" (development or a declared single instance) or "refused"
+    // (production without a store: approvals, nonces and relays are refused).
+    singleUse: singleUseMode(),
   });
 });
