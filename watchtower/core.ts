@@ -270,7 +270,7 @@ export const HELP_TEXT = [
   "/check &lt;Squads link, proposal, or &lt;multisig&gt; #&lt;n&gt;&gt; — one-off brief",
   "",
   `Limits: ${LIMITS.perChat} targets per chat; ${LIMITS.perUserPerMinute} /check or /watch a minute per person.`,
-  "Read-only: Presign never asks for keys and never signs.",
+  "Read-only: Presign never asks for keys and never signs for you.",
 ].join("\n");
 
 /** One-message summary of any inspection result, for /check and /watch replies (Telegram HTML). */

@@ -10,6 +10,7 @@ Vercel; Preview deployments get separate, lower-privilege values or none.
 |---|---|---|---|
 | `PRESIGN_SESSION_SECRET` | Vercel (both projects) | Seals session, analysis, approval and cleanup tokens | Every 90 days; at once on suspicion |
 | `PRESIGN_SESSION_SECRET_PREVIOUS` | Vercel (during a rotation) | Opens tokens sealed with the previous secret | Removed after the rotation window |
+| `PRESIGN_APPROVAL_SIGNING_KEY` | Vercel (both projects; Production only, Sensitive) | Signs the approval confirmations the extension accepts: whoever holds it can approve any request for extension users | Yearly; at once on suspicion (below) |
 | `HELIUS_API_KEY` | Vercel (both) | RPC, DAS, credits | Every 90 days; on suspicion |
 | `SOLANA_FALLBACK_RPC_URL` | Vercel (optional) | A second RPC; may embed a key | With its provider's key |
 | `ANTHROPIC_API_KEY` | Vercel (both) | AI explanations, billing | Every 90 days; on suspicion |
@@ -40,6 +41,33 @@ Everything else in `.env.example` is configuration, not a secret.
 3. Keep `_PREVIOUS` for **at least 12 hours**: the session lifetime (`SESSION_TTL_S`, 12 h) is the longest of the
    sealed tokens (analysis 5 min, approval 2 min, cleanup 5 min, connection 10 min). Then remove it and redeploy.
 4. On a suspected leak, skip `_PREVIOUS`: every session ends and users connect again. That is the point.
+
+### `PRESIGN_APPROVAL_SIGNING_KEY` (the extension's trust anchor, plan A2-04)
+
+The extension accepts an approval only when its confirmation is signed by a public key pinned in the extension's
+build (`extension/src/lib/approval-keys.ts`), per Presign origin. Controlling the domain or the hosting account is
+therefore not enough to approve anything; holding this key is. It lives in an environment variable for now, behind
+one signer (`lib/presign/approval-signer.ts`); a KMS replaces the variable later without changing the extension.
+
+First key, per project (presign-app, presign-devnet):
+
+1. `node scripts/ops/approval-key.mjs | vercel env add PRESIGN_APPROVAL_SIGNING_KEY production` (from a checkout linked
+   to that project). The seed goes straight to Vercel; the terminal shows only the public key and key id. Mark the
+   variable **Sensitive**. Do not set it on Preview: preview deployments then sign nothing, which is intended.
+2. Pin the public key for that origin in `extension/src/lib/approval-keys.ts`, through a reviewed PR.
+3. Redeploy; `/api/health` reports `approvalSigning: "configured"` (`"test"` means the published test key was set:
+   replace it).
+4. Release the extension build that pins it. Until then the store version refuses approvals from that origin.
+
+Planned rotation (no outage): pin the new public key **next to** the old one and release the extension; once most
+users have it (the store reports versions), switch the server's variable to the new seed and redeploy; remove the old
+public key in the following release.
+
+Suspected leak: switch the server to a new key at once (approvals stop for extensions that do not pin it yet, which
+is the point), remove the leaked public key from `approval-keys.ts`, and ship an extension release immediately. A leaked
+key is only useful together with control of the origin (DNS, domain or hosting), and an attacker signs on their own
+server, so our logs will not show it: check DNS and certificate-transparency alerts for the domain, and follow
+`docs/ops/incident-response.md`.
 
 ### `TELEGRAM_BOT_TOKEN`
 

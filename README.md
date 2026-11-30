@@ -84,7 +84,7 @@ Design rules carried over from the original engine:
 - **Every signal references evidence** (source, observed value, rule); the engine throws if one does not.
 - **Names from an IDL state intent, not behavior**, and are labelled as such. An IDL account not owned by the program is ignored.
 - **The AI layer explains; it never decides.** Verdicts and gates come from rules.
-- **No keys, no server-side signing.** Presign never holds keys or seed phrases and never signs. It is not purely read-only: it relays a transaction your wallet already signed when you ask it to (an approved review, a cleanup, a Guard veto / execute), it asks your wallet for a one-time ownership signature that authorizes nothing, the browser extension holds third-party sites' signing requests until you decide, and the optional AI explanation sends the findings to Anthropic (or Google, as a backup) only when you ask for it.
+- **No wallet keys, no signing for you.** Presign never holds a wallet's keys or seed phrases and never signs a transaction or message for a wallet. Its one key is its own: it signs the approval confirmations the browser extension checks, so a hijacked domain cannot approve anything. It is not purely read-only: it relays a transaction your wallet already signed when you ask it to (an approved review, a cleanup, a Guard veto / execute), it asks your wallet for a one-time ownership signature that authorizes nothing, the browser extension holds third-party sites' signing requests until you decide, and the optional AI explanation sends the findings to Anthropic (or Google, as a backup) only when you ask for it.
 
 ## Getting started
 
@@ -134,7 +134,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 
 | Invariant | How it is enforced |
 |---|---|
-| Never signs, never holds keys | No keypairs server-side; Watchtower and MCP only read through the API. |
+| Never signs for you, never holds your keys | No wallet keypairs server-side (Presign's own key signs only the extension's approval confirmations); Watchtower and MCP only read through the API. |
 | Missing data ≠ safe | Engine + tests; unavailable payloads raise signals, incomplete analyses cannot reach `no_known_risk`. |
 | Untrusted text | Memos, logs, IDL names and metadata are treated as data; links are defanged; Telegram HTML is escaped. |
 | Secrets | Server-only env vars; client bundle scanned; logger redacts keys; Watchtower never logs its bot token. |

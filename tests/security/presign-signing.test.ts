@@ -14,6 +14,9 @@ import { simulateTransaction, resolveLookupTables, type SimulationOutput } from 
 import type { TransactionEffects } from "@/lib/transaction/types";
 import { ATTACKER, ATTACKER_ATA, buildTx, keypair, MINT, WALLET, WALLET_ATA } from "../helpers/fixtures";
 
+/** The extension's per-confirmation challenge (plan A2-04); any 32 bytes of hex. */
+const CHALLENGE = "ab".repeat(32);
+
 // The pre-sign review runs the REAL decoder, rules and decision layer; only the
 // simulation RPC edge, on-chain IDL lookups and the chain reads of the
 // address-poisoning check (recipient history) are mocked.
@@ -335,15 +338,15 @@ describe("submission bound to the approval", () => {
   it("the extension's confirmation and the final submission are separate single uses: approve → confirm → sign → submit, each once", async () => {
     const { built, a } = await approved();
     // A confirmation for other bytes is refused and spends nothing.
-    expect(await confirmApprovalForExtension(a.approvalToken, "0".repeat(64))).toEqual({ valid: false, reason: "PAYLOAD_MISMATCH" });
-    expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash)).toMatchObject({ valid: true, payloadHash: a.payloadHash, walletAddress: W, type: "TRANSACTION" });
+    expect(await confirmApprovalForExtension(a.approvalToken, "0".repeat(64), CHALLENGE)).toEqual({ valid: false, reason: "PAYLOAD_MISMATCH" });
+    expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash, CHALLENGE)).toMatchObject({ valid: true, payloadHash: a.payloadHash, walletAddress: W, type: "TRANSACTION" });
     // Asking again — however often — never re-confirms the same approval …
-    for (let i = 0; i < 3; i++) expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash)).toEqual({ valid: false, reason: "ALREADY_USED" });
+    for (let i = 0; i < 3; i++) expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash, CHALLENGE)).toEqual({ valid: false, reason: "ALREADY_USED" });
     // … and does not touch the submission's own single use: the signed transaction is accepted exactly once.
     const s = signed(built.tx);
     await expect(verifyApprovalForSubmit(a.approvalToken, SID, s, a.payloadHash)).resolves.toBeUndefined();
     await expect(verifyApprovalForSubmit(a.approvalToken, SID, s, a.payloadHash)).rejects.toMatchObject({ details: { reason: "REQUEST_REPLAYED" } });
-    expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash)).toEqual({ valid: false, reason: "ALREADY_USED" });
+    expect(await confirmApprovalForExtension(a.approvalToken, a.payloadHash, CHALLENGE)).toEqual({ valid: false, reason: "ALREADY_USED" });
   });
 
   it("rejects a different transaction signed under the same approval", async () => {

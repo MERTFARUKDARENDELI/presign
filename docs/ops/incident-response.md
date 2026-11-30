@@ -28,8 +28,8 @@ Whoever notices first is the incident lead until they hand over.
 
 | Scenario | Containment |
 |---|---|
-| Production serves code that is not ours (Vercel, GitHub or registrar account compromised) | Promote the last known-good deployment (Vercel → Deployments → Promote, or Instant Rollback). If the account itself is not under control, take the site down (remove the production domain). With the review server down, the extension refuses the requests it cannot review: users are blocked, not exposed. Then recover the account (`docs/ops/device-policy.md`) |
-| A secret leaked (log, screenshot, commit, chat) | Rotate it now (`docs/ops/secrets.md`); for `PRESIGN_SESSION_SECRET`, no `_PREVIOUS` window, so every session ends |
+| Production serves code that is not ours (Vercel, GitHub or registrar account compromised) | Promote the last known-good deployment (Vercel → Deployments → Promote, or Instant Rollback). If the account itself is not under control, take the site down (remove the production domain). With the review server down, the extension refuses the requests it cannot review: users are blocked, not exposed. A hijacked domain or DNS record alone cannot approve anything for extension users (approval confirmations must be signed with the pinned key, plan A2-04); a compromised Vercel account can read that key, so rotate it as a leak (`docs/ops/secrets.md`). Then recover the account (`docs/ops/device-policy.md`) |
+| A secret leaked (log, screenshot, commit, chat) | Rotate it now (`docs/ops/secrets.md`); for `PRESIGN_SESSION_SECRET`, no `_PREVIOUS` window, so every session ends; for `PRESIGN_APPROVAL_SIGNING_KEY`, switch the server's key and release an extension that no longer pins the leaked one |
 | A developer device or GitHub account compromised | Revoke the account's sessions, tokens and SSH keys; review commits, pull requests, workflow runs and deployments since the earliest suspect time; rotate every secret that device could see |
 | A bug lets a request reach a wallet without review, or approves other bytes | Ship the fix through the normal pull request (CI must pass). If a fix needs more than hours, take the review server down: the extension then fails closed |
 | A wrong verdict (missing a drain or takeover) | Add the failing case as a regression test first, then fix; say on the status channel which verdicts may have been wrong and since when |
@@ -50,10 +50,11 @@ it and what should have, and the changes made, each with a test or a check. No b
 
 ## Remote "kill switch" for the extension
 
-Not built yet, on purpose. A switch the server can flip is one an attacker who takes the server can flip too. It
-will be built on the signed approvals of plan A2-04: only a message signed by the offline-held key can pause the
-extension. Until then, the safe direction above applies: taking the review server down makes the extension refuse
-what it cannot review.
+Not built yet, on purpose. A switch the server can flip is one an attacker who takes the server can flip too. The
+signed approvals of plan A2-04 exist now, but their key lives on the server (an environment variable, later a KMS),
+so it cannot be the switch's key: a pause message will need its own key, held offline and pinned in the extension
+the same way. Until then, the safe direction above applies: taking the review server down, or removing the approval
+key from it, makes the extension refuse what it cannot review.
 
 ## Drill
 

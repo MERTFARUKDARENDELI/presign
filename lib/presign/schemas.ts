@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHALLENGE_PATTERN } from "@/extension/src/lib/approval-statement";
 import { walletAddressSchema } from "@/lib/validation/schemas";
 import { DEMO_SCENARIOS } from "./demo-scenarios";
 import { MAX_PAYLOAD_CHARS } from "./payload";
@@ -52,6 +53,8 @@ export const signingApproveSchema = z.object({
 export const approvalConfirmSchema = z.object({
   approvalToken: token,
   payloadHash: z.string().regex(/^[0-9a-f]{64}$/),
+  // Fresh random bytes from the extension, signed back with the answer (plan A2-04): no replay of an old answer.
+  challenge: z.string().regex(CHALLENGE_PATTERN),
 });
 
 export const signingExplainSchema = z.object({

@@ -5,6 +5,7 @@ import { alertWebhook } from "@/lib/api/alerts";
 import { ok } from "@/lib/api/response";
 import { sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
+import { approvalSigningStatus } from "@/lib/presign/approval-signer";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
 import { clusterConfigError, getCluster, isHeliusConfigured } from "@/lib/solana/config";
 
@@ -38,5 +39,9 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     // Where single use is held: "shared", "memory" (development or a declared single instance) or "refused"
     // (production without a store: approvals, nonces and relays are refused).
     singleUse: singleUseMode(),
+    // Approval confirmations are signed for the extension (plan A2-04): "configured" (PRESIGN_APPROVAL_SIGNING_KEY),
+    // "test" (the published test key: development, or set on purpose as by the local e2e; in production, replace it),
+    // "missing" or "invalid" (the extension refuses every approval).
+    approvalSigning: approvalSigningStatus(),
   });
 });

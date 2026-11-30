@@ -27,6 +27,12 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Plan stage A2: the extension's trust anchor (2026-11-30, branch `plan/a2-trust-anchor`)
+
+| Item | Status |
+|---|---|
+| A2-04 signed approvals | IMPLEMENTED · TESTING. The extension confirms an approval with a fresh 32-byte challenge and accepts the answer only when it is signed (Ed25519) with a public key pinned in its build for that Presign origin, over the challenge, payload hash, type, wallet, site, request id and expiry (`extension/src/lib/approval-statement.ts`, `approval-keys.ts`, `approval.ts`). The server signs with `PRESIGN_APPROVAL_SIGNING_KEY` behind one signer (`lib/presign/approval-signer.ts`; a KMS later changes that file only); without a key, production confirms nothing and does not spend the approval. `/api/health` reports `approvalSigning`. 10 tests in `tests/extension/approval-signature.test.ts`; 5 negative controls (signature skipped, challenge not signed, expiry ignored, production on the test key, approval spent before the signer check) each fail the targeted test. **Deploy note:** production origins pin no key yet, so after this ships the production extension refuses approvals until the owner generates and pins the keys (`docs/ops/manual-follow-up.md` item 14); server and extension must ship together (an older extension is refused by this server, and this extension refuses an older server: both fail closed). The production extension bundle still contains the test public key's text (the bundler does not fold `DEV_BUILD`), but trusts it for nothing: `approvalKeysFor` gives localhost no key outside development builds (tested) |
+
 ### Plan stage A1: Presign's own security (2026-11-30, branch `plan/a1-own-security`)
 
 | Item | Status |
