@@ -1,5 +1,6 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
+import { aiDailyCap, takeGlobalCap } from "@/lib/api/handler";
 import { logger } from "@/lib/api/logger";
 import { checkRateLimitShared } from "@/lib/api/rate-limit";
 import type { WalletSecurityScan } from "@/lib/wallet/scan-core";
@@ -93,6 +94,9 @@ export async function runSecurityAgent(
   const status = options.createMessage ? null : getAiStatus();
   // A missing or rejected key never reaches the provider again: deterministic fallback, no cost.
   if (status === "NOT_CONFIGURED" || status === "INVALID_KEY") return unavailable(status);
+  // The daily cap on AI calls counts here, once per request that reaches the model, not in the route wrapper: there,
+  // invalid requests counted too and could use it up for everyone (security review 2026-11-30). Test doubles skip it.
+  if (!options.createMessage) await takeGlobalCap(aiDailyCap());
 
   let createMessage = options.createMessage;
   if (!createMessage) {

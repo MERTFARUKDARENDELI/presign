@@ -13,8 +13,11 @@ export interface RouteOptions {
   limit: number;
   windowMs: number;
   /**
-   * A cap for all clients together, shared by every route with the same `name` (e.g. every AI route): per-client limits
-   * alone let many clients run up the provider bill (audit 2026-10-18, OPS-001).
+   * A cap for all clients together, shared by every route with the same `name`: per-client limits alone let many
+   * clients run up the provider bill (audit 2026-10-18, OPS-001). It is counted before the handler runs, so use it only
+   * where every accepted request reaches the provider (ai-diagnose). Routes that validate a request first take their cap
+   * with `takeGlobalCap` right before the provider call instead (security review 2026-11-30): counted here, requests
+   * that would be refused anyway could use the cap up for everyone.
    */
   global?: { name: string; limit: number; windowMs: number };
 }
@@ -40,6 +43,27 @@ export function aiDailyCap(): { name: string; limit: number; windowMs: number } 
   return { name: "ai", limit: Number.isInteger(n) && n > 0 ? n : 2_000, windowMs: 86_400_000 };
 }
 
+const GLOBAL_CAP_MESSAGE = "This service's daily capacity is used up. Please retry later.";
+
+/**
+ * Counts one use of a global cap and refuses (RATE_LIMITED, 429 with Retry-After through `withApi`) once it is used up.
+ * Call it where a request is about to reach the paid provider — after the route's validation, origin and token checks —
+ * so that requests refused anyway never count (security review 2026-11-30 of the OPS-001 fix).
+ */
+export async function takeGlobalCap(cap: { name: string; limit: number; windowMs: number }): Promise<void> {
+  const g = await checkRateLimitShared(`global:${cap.name}`, cap.limit, cap.windowMs);
+  if (!g.allowed) {
+    logger.warn("api.global_cap", { cap: cap.name });
+    throw new AppError("RATE_LIMITED", GLOBAL_CAP_MESSAGE, { retryAfterSeconds: g.retryAfterSeconds });
+  }
+}
+
+/** A Retry-After header for a RATE_LIMITED error that says when to retry. */
+function retryAfterHeader(error: AppError): HeadersInit | undefined {
+  const seconds = error.details?.retryAfterSeconds;
+  return error.code === "RATE_LIMITED" && typeof seconds === "number" ? { "Retry-After": String(seconds) } : undefined;
+}
+
 /**
  * Wraps a route handler with rate limiting, validation-error mapping and
  * safe error responses (internal details stay in server logs).
@@ -61,7 +85,7 @@ export function withApi(
       const g = await checkRateLimitShared(`global:${options.global.name}`, options.global.limit, options.global.windowMs);
       if (!g.allowed) {
         logger.warn("api.global_cap", { route: options.name, cap: options.global.name });
-        return fail("RATE_LIMITED", "This service's daily capacity is used up. Please retry later.", 429, undefined, { "Retry-After": String(g.retryAfterSeconds) });
+        return fail("RATE_LIMITED", GLOBAL_CAP_MESSAGE, 429, undefined, { "Retry-After": String(g.retryAfterSeconds) });
       }
     }
 
@@ -78,7 +102,7 @@ export function withApi(
           logger.warn("api.upstream_error", { route: options.name, code: error.code, error });
           await flushAlerts();
         }
-        return fail(error.code, error.message, error.status, error.details);
+        return fail(error.code, error.message, error.status, error.details, retryAfterHeader(error));
       }
       logger.error("api.unhandled_error", { route: options.name, error });
       // A serverless function may stop once it has answered: let a queued alert leave first.

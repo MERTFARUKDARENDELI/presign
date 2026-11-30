@@ -6,6 +6,7 @@ import { generateWithGemini, geminiKey, type GenerateFallback } from "@/lib/ai/g
 import { contradictsVerdict } from "@/lib/ai/reassurance";
 import { wrapUntrusted } from "@/lib/ai/sanitize";
 import { getAiStatus, recordAiFailure, recordAiSuccess } from "@/lib/ai/status";
+import { aiDailyCap, takeGlobalCap } from "@/lib/api/handler";
 import type { SigningFindings } from "./types";
 
 /**
@@ -146,6 +147,13 @@ export async function explainSigningFindings(findings: SigningFindings, options:
   const prompt = `Presign findings (JSON):\n${JSON.stringify(forModel(findings)).slice(0, 12_000)}`;
   // Injected test doubles never reach a real backup unless one is injected too.
   const backup = options.backup !== undefined ? options.backup : !options.createMessage && geminiKey() ? generateWithGemini : null;
+  // The daily cap on AI calls counts once per explanation that will reach a provider (Claude, or the backup when
+  // Claude has no usable key), here rather than in the route wrapper, where requests refused by the origin, session
+  // or findings checks counted too (security review 2026-11-30). Injected test doubles skip it.
+  if (!options.createMessage && options.backup === undefined) {
+    const status = getAiStatus();
+    if ((status !== "NOT_CONFIGURED" && status !== "INVALID_KEY") || backup) await takeGlobalCap(aiDailyCap());
+  }
   const claude = await askClaude(findings, prompt, options.createMessage, backup ? CLAUDE_TIMEOUT_WITH_BACKUP_MS : CLAUDE_TIMEOUT_MS);
   if (!claude.retry || !backup) return claude.result;
   return askBackup(findings, prompt, backup);
