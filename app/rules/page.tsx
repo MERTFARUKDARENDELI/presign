@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Breadcrumb } from "@/components/layout/PageIntro";
 import { RISK_STYLES } from "@/components/security/badges";
 import { BRAND } from "@/lib/brand";
 import type { RiskLevel } from "@/lib/security/risk";
@@ -20,7 +21,8 @@ function levelOf(severity: string): RiskLevel | null {
 export default function RulesPage() {
   return (
     <div className="max-w-5xl space-y-10">
-      <header className="max-w-3xl">
+      <header className="max-w-3xl space-y-2">
+        <Breadcrumb group="build" />
         <h2 className="text-3xl font-bold">Rule catalog</h2>
         <p className="mt-3 text-zinc-400">
           {BRAND.name}&apos;s verdicts come from these {RULE_CATALOG.length} rules — no model decides. Every signal cites its evidence (instruction, account, IDL field or simulation), the
@@ -49,7 +51,7 @@ export default function RulesPage() {
                 <li key={r.code} className="grid gap-1 p-3 sm:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] sm:gap-4">
                   <div className="space-y-1">
                     <p className="font-mono text-xs text-zinc-100 [overflow-wrap:anywhere]">{r.code}</p>
-                    <span className={cn("inline-block rounded border px-1.5 text-[11px]", level ? RISK_STYLES[level].chip : "border-zinc-700 text-zinc-400")}>{r.severity}</span>
+                    <span className={cn("inline-block rounded border px-1.5 text-xs", level ? RISK_STYLES[level].chip : "border-zinc-700 text-zinc-400")}>{r.severity}</span>
                   </div>
                   <p className="text-sm text-zinc-300">{r.when}</p>
                 </li>

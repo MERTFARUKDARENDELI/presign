@@ -18,7 +18,7 @@ export function AssetList({ assets, dasAvailable }: { assets: AssetScanEntry[]; 
           <div className="mb-2 flex flex-wrap items-center gap-2">
             {/* Metadata name is UNTRUSTED text; rendered as plain text only. */}
             <span className="max-w-full truncate font-medium text-zinc-100">{a.asset.name ?? "Unnamed asset"}</span>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] uppercase text-zinc-400">{a.asset.compressed ? "cNFT" : a.asset.interface}</span>
+            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">{a.asset.compressed ? "cNFT" : a.asset.interface}</span>
             <Address value={a.asset.id} className="text-zinc-500" />
             <RiskBadge level={a.risk.level} />
             <StatusBadge status={a.risk.status} />

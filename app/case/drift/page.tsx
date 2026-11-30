@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
+import { Breadcrumb } from "@/components/layout/PageIntro";
 import { Address } from "@/components/security/badges";
 import { DRIFT_EXPLOIT_TXS, DRIFT_MULTISIG, DRIFT_NEW_ADMIN, DRIFT_NONCE_ACCOUNTS } from "@/lib/demo/drift";
 import { DriftReplay } from "./DriftReplay";
@@ -35,6 +36,7 @@ export default function DriftCasePage() {
   return (
     <div className="space-y-10">
       <header className="max-w-3xl">
+        <div className="mb-3"><Breadcrumb group="multisig" /></div>
         <p className="text-sm font-semibold uppercase tracking-wider text-red-300">Case study · April 1, 2026</p>
         <h2 className="mt-2 text-3xl font-bold sm:text-4xl">The Drift exploit, replayed</h2>
         <p className="mt-4 text-zinc-400">

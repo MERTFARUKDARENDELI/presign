@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SigningReview } from "@/components/presign/SigningReview";
+import { Breadcrumb } from "@/components/layout/PageIntro";
 import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
 import { api, ApiClientError } from "@/lib/client/api";
 import { fetchSession, loadConnection, recordEvent, storeConnection } from "@/lib/presign/client";
@@ -112,6 +113,7 @@ export default function DemoSignClient() {
   return (
     <div className="space-y-6">
       <div className="space-y-2">
+        <Breadcrumb group="sign" />
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Demo dApp · real signing requests</p>
         <h2 className="text-2xl font-bold">Before you sign, Presign shows you what it does.</h2>
         <p className="max-w-3xl text-sm text-zinc-400">

@@ -1,39 +1,29 @@
 import Image from "next/image";
 import Link from "next/link";
 import SystemStatus from "@/components/SystemStatus";
+import { SiteNav } from "@/components/layout/SiteNav";
 import ConnectWallet from "@/components/wallet/ConnectWallet";
 import { BRAND } from "@/lib/brand";
 
-const NAV = [
-  { href: "/verify", label: "Verify proposal" },
-  { href: "/transaction", label: "Transaction" },
-  { href: "/case/drift", label: "Drift case" },
-  { href: "/docs", label: "API & agents" },
-  { href: "/dashboard", label: "Wallet tools" },
-];
-
+/**
+ * Site header: the system status on its own slim row (it can be long, and a cluster mismatch must
+ * stay readable on a phone), then the logo, the navigation and the wallet control.
+ */
 export default function SecurityHeader() {
   return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-5">
-      <Link href="/" className="flex items-center gap-3" aria-label={`${BRAND.name} home`}>
-        <Image src="/brand/presign-icon.png" alt="" width={40} height={40} priority className="h-10 w-10" />
-        <div>
-          <h1 className="text-lg font-bold leading-tight">{BRAND.name}</h1>
-          <p className="text-xs text-zinc-500">{BRAND.tagline}</p>
-        </div>
-      </Link>
-
-      <nav aria-label="Main" className="order-3 flex w-full gap-1 overflow-x-auto text-sm sm:order-none sm:w-auto">
-        {NAV.map((n) => (
-          <Link key={n.href} href={n.href} className="whitespace-nowrap rounded-lg px-3 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-white">
-            {n.label}
-          </Link>
-        ))}
-      </nav>
-
-      <div className="flex items-center gap-2">
+    <header className="relative border-b border-zinc-800 pb-4">
+      <div className="mb-3 flex min-h-6 justify-start sm:justify-end">
         <SystemStatus />
-        <ConnectWallet />
+      </div>
+      <div className="flex items-center gap-3 lg:gap-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-brand" aria-label={`${BRAND.name} home`}>
+          <Image src="/brand/presign-icon.png" alt="" width={40} height={40} priority className="size-9 sm:size-10" />
+          <div>
+            <h1 className="text-lg font-bold leading-tight">{BRAND.name}</h1>
+            <p className="hidden text-xs text-zinc-500 sm:block">{BRAND.tagline}</p>
+          </div>
+        </Link>
+        <SiteNav wallet={<ConnectWallet />} />
       </div>
     </header>
   );

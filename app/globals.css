@@ -10,6 +10,11 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
+  /* Presign brand: purple for fills, borders and large type; the soft tint for small text on near-black
+     (#9945FF alone is below 4.5:1 there); green only for the user's own decision and the wallet. */
+  --color-brand: #9945FF;
+  --color-brand-soft: #C4A1FF;
+  --color-brand-green: #14F195;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -101,7 +106,7 @@
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --ring: #9945FF;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
@@ -126,5 +131,12 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* In-page links ("How it works") glide only for people who have not asked for reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
   }
 }

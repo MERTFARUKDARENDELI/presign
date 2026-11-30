@@ -145,6 +145,7 @@ export function AiChat({ walletAddress, demo = false, transactionInput, inspectI
           }}
           maxLength={4000}
           rows={1}
+          aria-label="Question for the AI explainer"
           placeholder={!enabled ? "Scan a wallet first" : inspectInput ? "Ask about this proposal or multisig…" : "Ask about your wallet, a token, a transaction or cleanup…"}
           disabled={!enabled || busy}
           className="min-h-10 resize-none border-zinc-800 bg-zinc-950"

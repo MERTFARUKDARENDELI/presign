@@ -47,7 +47,7 @@ const STATUS_HELP: Record<AnalysisStatus, string> = {
 
 export function StatusBadge({ status, className }: { status: AnalysisStatus; className?: string }) {
   return (
-    <span title={STATUS_HELP[status]} className={cn("inline-flex items-center rounded-md border bg-transparent px-2 py-0.5 text-[11px] font-medium tracking-wide", STATUS_STYLES[status], className)}>
+    <span title={STATUS_HELP[status]} className={cn("inline-flex items-center rounded-md border bg-transparent px-2 py-0.5 text-xs font-medium tracking-wide", STATUS_STYLES[status], className)}>
       {status.replace("_", " ")}
     </span>
   );
@@ -59,7 +59,7 @@ export function statusHelp(status: AnalysisStatus): string {
 
 export function DemoBadge({ className }: { className?: string }) {
   return (
-    <span className={cn("inline-flex items-center rounded-md border border-fuchsia-500/50 bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-bold tracking-widest text-fuchsia-200", className)}>
+    <span className={cn("inline-flex items-center rounded-md border border-fuchsia-500/50 bg-fuchsia-500/15 px-2 py-0.5 text-xs font-bold tracking-widest text-fuchsia-200", className)}>
       DEMO MODE
     </span>
   );
