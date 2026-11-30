@@ -1,25 +1,27 @@
 # Project Status — Presign
 
-Last updated: 2026-11-29. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
+Last updated: 2026-11-30. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
 
 "VERIFIED" = implemented, unit/integration tested, typecheck + lint + build passing, and (where noted) exercised against real mainnet data through the API. Nothing here means "production-ready".
 
 The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** and refocused on pre-sign verification for Solana multisigs. The history below the Presign section describes the original engine, which Presign builds on.
 
-## Current status (2026-10-19) — read this first
+## Current status (2026-11-30) — read this first
 
 The sections below are a dated log. Where an older entry disagrees with this table, this table is current.
 
 | Area | Current state | Source |
 |---|---|---|
-| Code | Audit remediation of 2026-10-18/19 on branch `fix/audit-remediation`, **uncommitted, not pushed, not deployed**; the live sites still run the code deployed before it | `git status`; audit report 2026-10-19 |
-| Tests | 1,085 tests in 82 files (2026-10-19) (`npm test`, no network, RPC mocked at the edge) | `npm test`, 2026-10-19 |
-| CI | typecheck, lint, test, build, extension build, dependency gate, Guard LiteSVM; extension e2e job added 2026-10-19 (not yet run in CI). CI does not gate Vercel or Railway deployments; branch protection on `main` is not verified | `.github/workflows/ci.yml` |
-| Live sites | https://presign-app.vercel.app (mainnet-beta), https://presign-devnet.vercel.app (devnet). The old alias https://solana-ai-defender.vercel.app serves without a redirect | live GET, 2026-10-18 |
-| AI | Anthropic key set on the deployments (2026-10-10); a live Claude explanation was produced on 2026-10-17. The Gemini backup has not produced one. Status readiness (`READY`) is per server instance; a cold instance shows "not used yet" | README "Verification status" |
+| Code | All local work is integrated and pushed for review, **not merged, not deployed**: PR #5 (Next.js 16.4.5, zod 4.6.7: critical Next.js advisories) and PR #6 (`integration/local-branches`: the 2026-10-18/19 audit remediation, the AI cap fix, dev tooling, Claude Code config, UX). `main` is still `13c1fd5` | GitHub, 2026-11-30 |
+| Productization | Master plan of 2026-11-30 in progress (stage A0: inventory and decisions). ADR-001 (Solana first) and ADR-002 (first customers) proposed, awaiting both founders | `docs/adr/` |
+| Tests | 1,278 tests in 87 files on PR #6 (`npm test`, no network, RPC mocked at the edge) | `npm test`, 2026-11-30 |
+| CI | typecheck, lint, test, build, extension build, dependency gate, Guard LiteSVM and extension e2e (headless Chrome, mock RPC). All pass on PR #5 and PR #6; the extension e2e job ran in CI for the first time on PR #6. CI does not gate Vercel or Railway deployments, and `main` has no branch protection | PR checks, 2026-11-30 |
+| Dependencies | `main` fails the dependency gate (Next.js 16.3.8: two critical advisories); PR #5 and PR #6 pass it | `npm run audit:gate`, 2026-11-30 |
+| Live sites | https://presign-app.vercel.app (mainnet-beta), https://presign-devnet.vercel.app (devnet), both answering `/api/health`. The old alias https://solana-ai-defender.vercel.app serves without a redirect (`canonicalOrigin` null on both) | live GET, 2026-11-30 |
+| AI | Anthropic key set on the deployments (2026-10-10); a live Claude explanation was produced on 2026-10-17. The Gemini backup is enabled in production (`aiBackup` true) and has not produced one. Status readiness (`READY`) is per server instance; a cold instance shows "not used yet" | `/api/health`, 2026-11-30; README |
 | Presign Guard | Deployed on **devnet only**, unaudited. The source tightened the veto rule on 2026-10-18; the **devnet program still runs the old rule** until it is upgraded (needs the owner's approval) | `guard/DESIGN.md` |
 | Real wallets | Phantom on devnet, in part (2026-10-10, 2026-10-17). Solflare, Backpack, mobile: not tested. The 2026-10-19 audit tested no real wallet | entries below |
-| Extension e2e | Local isolated runs recorded: 62/62 (2026-10-10), 64/64, 80/80 (2026-10-18); result of 2026-10-19 in the audit report | entries below |
+| Extension e2e | Local isolated runs recorded: 62/62 (2026-10-10), 64/64, 80/80 (2026-10-18); result of 2026-10-19 in the audit report; CI job passes on PR #6 (2026-11-30) | entries below; PR #6 checks |
 | v1 transactions | Decoded and analyzed; submitting v1 is refused | `SUPPORTED_TX_VERSION`, `lib/transaction/submit.ts` |
 | Watchtower | Live on Railway; which instance it asks (`PRESIGN_API_URL`) is set there and was last observed as devnet. Polls; informs, does not enforce | README |
 
