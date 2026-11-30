@@ -7,8 +7,9 @@ untrusted page, memo, IDL or token metadata steer a verdict.
 
 ## Reporting
 
-**Contact: TODO (owner input required).** No security contact address has been published yet. Until one is, do not
-put exploit details in a public GitHub issue; open an issue that only asks for a private channel, without details.
+Report privately through GitHub: **[Report a vulnerability](https://github.com/MERTFARUKDARENDELI/presign/security/advisories/new)**
+(the repository's Security tab). Only the maintainers see the report. Please do not put exploit details in a public
+issue, pull request or social media post.
 
 Please include what you tested (web app, browser extension build, MCP server, Watchtower, Presign Guard), the
 version or commit, steps to reproduce, and the impact you observed. Test only against your own deployments, devnet,
@@ -21,14 +22,15 @@ or a local validator; never against other people's funds or wallets.
 - Presign Guard (`guard/`) is **unaudited** and deployed on **devnet only**. The source is ahead of the deployed
   program (see `guard/DESIGN.md`).
 - Presign's verdicts are evidence for a human decision, not a guarantee. Limits are documented in
-  `docs/threat-coverage.md`.
+  [`docs/security/threat-coverage.md`](docs/security/threat-coverage.md).
 
 ## Disclosure
 
-Reports are acknowledged and fixed in private first; the fix and an advisory are published afterwards, crediting the
-reporter unless they prefer otherwise. Response times: TODO (owner input required).
+Reports are handled and fixed in private first; the fix and an advisory are published afterwards, crediting the
+reporter unless they prefer otherwise. We acknowledge a report within 3 business days and send a first assessment
+within 10 business days.
 
 ## security.txt
 
-A template for `/.well-known/security.txt` is in `docs/security/security.txt`. It is **not served yet**: it needs a
-real contact address and an expiry date, after which it can be copied to `public/.well-known/security.txt`.
+Served at `/.well-known/security.txt` from `public/.well-known/security.txt` (RFC 9116). Its `Expires` date is
+renewed every year, and its `Canonical` URL changes with the production domain.

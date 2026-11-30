@@ -31,8 +31,12 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
 7. **Service token for Watchtower (OPS-004).** Set the same random `PRESIGN_SERVICE_TOKEN` (≥ 32 characters) on the
    Presign deployment Watchtower calls and on the Watchtower service, so its polling gets its own budget.
 8. **AI cost cap.** `PRESIGN_AI_DAILY_LIMIT` (default 2000 AI requests per day, all clients together).
-9. **Security contact (CI-006).** Fill in the contact and response times in `SECURITY.md`, complete
-   `docs/security/security.txt` and copy it to `public/.well-known/security.txt`. No address was invented.
+9. **Security contact (CI-006).** Since 2026-11-30 (plan A1-15) `SECURITY.md` and
+   `public/.well-known/security.txt` point to GitHub's private vulnerability reporting instead of an e-mail address.
+   **Enable it before this ships** (repository Settings → Code security → Private vulnerability reporting, or
+   `gh api -X PUT repos/MERTFARUKDARENDELI/presign/private-vulnerability-reporting`), otherwise the link leads nowhere.
+   Confirm or change the stated response times (3 business days to acknowledge, 10 to a first assessment), and
+   renew `Expires` in security.txt every year.
 10. **Presign Guard on devnet (SOL-010).** The deployed program still has the old veto rule. Upgrading it is a devnet
     transaction signed by the upgrade authority — the owner's decision; nothing was deployed.
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
