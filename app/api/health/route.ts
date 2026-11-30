@@ -1,4 +1,4 @@
-import { geminiKey } from "@/lib/ai/gemini";
+import { geminiKey, geminiKeyHeldBack } from "@/lib/ai/gemini";
 import { getAiStatus } from "@/lib/ai/status";
 import { withApi } from "@/lib/api/handler";
 import { alertWebhook } from "@/lib/api/alerts";
@@ -23,6 +23,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     ai: getAiStatus(),
     // A backup model (Gemini) explains pre-sign reviews when Claude cannot; checked on demand by /api/ai/diagnose.
     aiBackup: geminiKey() !== null,
+    // A Gemini key is set but unused: production needs GEMINI_PAID_TIER=true (free-tier requests may train Google's models).
+    aiBackupHeldBack: geminiKeyHeldBack(),
     // Secure connect and the pre-sign review need it in production.
     presignSessionSecret: sessionSecretConfigured(),
     // Where client addresses and the served host come from; the public origin this deployment redirects to, if any.

@@ -36,6 +36,7 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 | A1-06 CI credentials | `persist-credentials: false` on every checkout |
 | A1-07, A1-08, A1-09 | `docs/ops/secrets.md`, `docs/ops/device-policy.md`, `docs/ops/ai-agents.md`; CLAUDE.md rule 6 |
 | A1-10 shared store in production | IMPLEMENTED · TESTING. Production without a shared store now refuses single-use claims (approvals, nonces, relays: 503, `SHARED_STORE_NOT_CONFIGURED`) instead of keeping them per instance, unless the deployment declares one server process (`PRESIGN_SINGLE_INSTANCE=true`, set by `scripts/e2e/local.mjs`). `/api/health` reports `singleUse`: `shared` / `memory` / `refused`. 4 tests in `tests/security/shared-state.test.ts` (3 fail without the rule); local extension e2e passes. Both live projects reported a configured store on 2026-10-10; check `singleUse` is `shared` after the deploy |
+| A1-11 Gemini backup in production | IMPLEMENTED · TESTING. Production uses `GEMINI_API_KEY` only with `GEMINI_PAID_TIER=true` (the operator confirms the key's Google project is on the paid tier; free-tier requests may be used to improve Google's products). Otherwise the backup is off and `/api/health` reports `aiBackupHeldBack: true`. 3 tests in `tests/security/ai-gemini.test.ts` (2 fail without the rule). **Deploy note:** production reports `aiBackup: true` today; after this ships the backup stays off until the owner sets `GEMINI_PAID_TIER=true` on a paid key |
 
 ### Productization start: baseline and live check (2026-11-30)
 

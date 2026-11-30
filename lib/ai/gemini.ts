@@ -16,8 +16,22 @@ const MODEL_NAME = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 // The prompt or the answer was stopped by Gemini's own filters.
 const BLOCKED_FINISH = new Set(["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"]);
 
+/**
+ * The key, when the backup may be used. In production the operator must confirm that the key's Google project is
+ * on the paid tier (GEMINI_PAID_TIER=true): on Gemini's free tier Google may use requests to improve its products,
+ * and a pre-sign explanation carries the user's transaction findings (plan A1-11). Without that confirmation the
+ * key is held back: no backup, as if none were set.
+ */
 export function geminiKey(): string | null {
-  return process.env.GEMINI_API_KEY?.trim() || null;
+  const key = process.env.GEMINI_API_KEY?.trim() || null;
+  if (!key) return null;
+  if (process.env.NODE_ENV === "production" && process.env.GEMINI_PAID_TIER !== "true") return null;
+  return key;
+}
+
+/** A key is set but held back because production has not confirmed the paid tier (reported by /api/health). */
+export function geminiKeyHeldBack(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY?.trim()) && geminiKey() === null;
 }
 
 export function geminiModel(): string {
