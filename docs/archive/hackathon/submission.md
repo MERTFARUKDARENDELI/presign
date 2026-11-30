@@ -65,7 +65,7 @@ Next.js 16 / React 19 / TypeScript, @solana/web3.js, @solana/spl-token, zod, Vit
 - Repository: https://github.com/MERTFARUKDARENDELI/presign
 - Live app: https://presign-app.vercel.app (mainnet-beta) · Presign Guard demo: https://presign-devnet.vercel.app (devnet)
 - Pitch video: TODO (owner input required: URL) · Technical demo: TODO (owner input required: URL)
-- Try it: `/case/drift` (replay) · `/verify?q=2LW6PSEjp81xSEttWwXDB6Etb1eKdhYPbFEojYbyhx88%20%237` · devnet demo addresses in `docs/hackathon/devnet-demo.md`
+- Try it: `/case/drift` (replay) · `/verify?q=2LW6PSEjp81xSEttWwXDB6Etb1eKdhYPbFEojYbyhx88%20%237` · devnet demo addresses in `docs/guides/devnet-demo.md`
 
 ## Team
 
@@ -92,7 +92,7 @@ Pricing hypotheses to validate: Team $99–$499 per multisig per month; API per 
 
 ## Demand validation
 
-TODO (owner input required): not collected yet — number of conversations, who, what they said, design partners, pilots / LOIs, Watchtower installs, verifier usage. Nothing here may be filled in without real data. Interview kit: `docs/hackathon/customer-discovery.tr.md`.
+TODO (owner input required): not collected yet — number of conversations, who, what they said, design partners, pilots / LOIs, Watchtower installs, verifier usage. Nothing here may be filled in without real data. Interview kit: `docs/business/customer-discovery.tr.md`.
 
 ## What was built during the hackathon
 

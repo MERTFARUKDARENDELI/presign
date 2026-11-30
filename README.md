@@ -4,6 +4,8 @@
 
 > The tagline is the goal, not a guarantee: Presign shows evidence for the requests it analyzes, it cannot see a request that goes around it, and your wallet's own window stays the final check.
 
+**Status: public beta.** Analysis runs on Solana mainnet; Presign Guard is on devnet only and unaudited; the browser extension is not on the Chrome Web Store yet. Current state, with evidence: [PROJECT_STATUS.md](PROJECT_STATUS.md) and the [module table](docs/status/modules.md).
+
 Pre-sign verification for Solana multisigs. Presign loads a Squads proposal (or the transaction you are about to sign), decodes every instruction the vault would run, simulates it, and tells each signer — in one sentence, with evidence — **what it does and who controls what afterwards**.
 
 **Live:** [presign-app.vercel.app](https://presign-app.vercel.app) (mainnet-beta) · [presign-devnet.vercel.app](https://presign-devnet.vercel.app) (devnet, Presign Guard demo) · Telegram: [@presign_watchtower_bot](https://t.me/presign_watchtower_bot) · X: [@Pre_sign_](https://x.com/Pre_sign_)
@@ -108,7 +110,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 
 - **Mainnet, read-only:** both Drift exploit transactions analyzed by signature and from their unsigned bytes (CRITICAL); both votes on proposal #7 flagged as signed in advance, and the nonce accounts traced to their creation by an address outside the council ([notes](docs/research/drift-nonce-trail.md)); the Drift Security Council multisig inspected live (proposal #7 admin takeover; #8 / #9 require the attacker's key as signer); census of all 157,117 Squads v4 multisigs; MCP and Watchtower exercised against a running instance.
 - **Program hashes:** the `solana-verify` convention was checked against OtterSec's `on_chain_hash` for the live Squads v4 program (`scripts/research/hash-check.ts`).
-- **Tests:** 1,085 tests in 82 files (2026-10-19), deterministic, no network (RPC mocked at the edge). Squads and Guard discriminators are recomputed from names in tests; the Drift fixtures are real mainnet bytes. CI runs typecheck, lint, tests and build on pushes to `main` and on every pull request, the Guard program's LiteSVM tests, the extension's end-to-end test in headless Chrome against a local mock RPC (added 2026-10-19; not yet run in CI at the time of writing), and a dependency gate that fails the run on a high or critical advisory without a written exception and review date (`scripts/audit-allowlist.json`). CI results do not gate the Vercel deployments.
+- **Tests:** 1,278 tests in 87 files (2026-11-30), deterministic, no network (RPC mocked at the edge). Squads and Guard discriminators are recomputed from names in tests; the Drift fixtures are real mainnet bytes. CI runs typecheck, lint, tests and build on pushes to `main` and on every pull request, the Guard program's LiteSVM tests, the extension's end-to-end test in headless Chrome against a local mock RPC (first run in CI on 2026-11-30, passing), and a dependency gate that fails the run on a high or critical advisory without a written exception and review date (`scripts/audit-allowlist.json`). CI results do not gate the Vercel deployments.
 - **Presign Guard program:** deployed on devnet (`A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`, IDL published); 11 LiteSVM tests of its invariants pass; its IDL is checked against the TypeScript codec; the full scenario ran end-to-end on devnet with a real Squads v4 multisig — takeover scheduled, CRITICAL in Presign, vetoed through Presign by an independent guardian, execution refused by the program. Unaudited.
 - **Batches and buffers on mainnet:** real batch proposals (up to 7 transactions, lookup tables included) decode and simulate, showing each transaction's vault outflows; a proposal created from a real pending transaction buffer decodes from the buffer.
 - **Live deployments:** https://presign-app.vercel.app (mainnet-beta: Drift replay, `/verify` on real multisigs) and https://presign-devnet.vercel.app (devnet: Presign Guard demo). Watchtower's Telegram bot answered `/check` and `/watch` (devnet multisig and guard) in a real group, asking the devnet instance, and its alerts reached that group: on 2026-10-11 a new proposal (HIGH), its execution, a scheduled guard action (CRITICAL) and its veto; on 2026-10-17 a new proposal and a vote sent through Anza's programmatic signer ("a vote landed through a durable nonce"). Which Presign instance the public bot asks is set by `PRESIGN_API_URL` in its Railway service; it was last observed answering for devnet targets and has not been re-checked since.
@@ -124,7 +126,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 - Squads v4 only (v3, SPL Governance and other multisig programs are not decoded). Bubblegum v2 and Metaplex Core NFT instructions are flagged but not decoded. No blocklist / threat-intelligence feed: unknown programs and domains are shown as unknown. Full list in [threat coverage](docs/security/threat-coverage.md#known-limitations). Batches are inspected up to their first 10 transactions; larger batches are reported as partially inspected.
 - Name-based classification of Anchor instructions (e.g. `update_admin`) depends on the program publishing an IDL; without one, the payload is reported `PARTIAL`, not safe.
 - Vault simulation reflects current state; it can differ at execution (an executed or underfunded proposal simulates as failing, and says so). Program ids that a proposal loads from a lookup table are listed directly for the simulation, since only the multisig program can invoke them that way; a message that becomes too large is reported as not simulated.
-- Rate limiting and caching are in-memory (per instance). Watchtower is a single process with a local SQLite file; Telegram is the only self-service channel so far. It polls (environment targets first each cycle, bot-added targets in turns of 100, 4 at once) and limits what one chat or person can add (20 targets per chat, 500 in all, 6 inspections a minute per person), so alerts come on the next poll — not instantly.
+- Caches are per server instance. Rate limits and single use (nonces, approvals, submissions) hold across instances only when a shared store (Upstash Redis or Vercel KV) is configured; without one they are per instance, and with one that does not answer, approvals and relays fail closed (503). Watchtower is a single process with a local SQLite file; Telegram is the only self-service channel so far. It polls (environment targets first each cycle, bot-added targets in turns of 100, 4 at once) and limits what one chat or person can add (20 targets per chat, 500 in all, 6 inspections a minute per person), so alerts come on the next poll — not instantly.
 - Presign Guard protects only the authorities handed to it, and only against actions its guardians notice within the delay — which is why Watchtower announces every scheduled action.
 - Durable nonces are being deprecated: Solana plans to move them out of the protocol into on-chain offline-signer programs — see the [deprecation guide](https://solana.com/upgrades/durable-nonce-deprecation). Presign recognizes Anza's programmatic signer (devnet, pre-audit) and Blueshift Vector (published program ids, not deployed yet): it decodes a programmatic-signer envelope down to the instructions its signed message runs, and flags a Squads vote sent through either one like a durable nonce. Vector's passthrough payload is not decoded; its effects come from simulation or the executed record. Presign reviews the transaction that carries an envelope, not yet the authorization message an authority signs on its own.
 
@@ -138,26 +140,27 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 | Secrets | Server-only env vars; client bundle scanned; logger redacts keys; Watchtower never logs its bot token. |
 | Abuse | zod validation, body size caps, per-route rate limits, RPC timeouts with bounded backoff. |
 
+## Reporting a vulnerability
+
+Please do not open a public issue for a security problem. See [SECURITY.md](SECURITY.md).
+
+## Project documents
+
+| Document | What it holds |
+|---|---|
+| [PROJECT_STATUS.md](PROJECT_STATUS.md) | Current state and the dated log of what was verified, how and when |
+| [docs/status/modules.md](docs/status/modules.md) | Each module with its code, tests, live evidence and what is still to verify |
+| [docs/security/threat-coverage.md](docs/security/threat-coverage.md) | Every threat class, its rules, and the known limitations |
+| [docs/adr/](docs/adr/) | Architecture and product decisions (scope, first customers, open-core boundary) |
+| [docs/research/incidents-2026.md](docs/research/incidents-2026.md) | Sourced log of 2026 incidents and ecosystem changes that shape the rules |
+| [docs/business/](docs/business/) | Business one-pager and the customer interview kit |
+| [docs/guides/devnet-demo.md](docs/guides/devnet-demo.md) | The Presign Guard devnet walkthrough |
+| [docs/archive/hackathon/](docs/archive/hackathon/) | Hackathon submission material (no longer maintained) |
+
 ## License
 
 [Apache-2.0](LICENSE). Results are evidence-based signals, not guarantees; the decision to sign is yours.
 
+## Recognition
 
----
-
-## 🏆 Hackathon Achievements
-
-### Colosseum Crypto World's Fair 2026
-
-**🥈 2nd Place – University Track**
-
-- **Project:** PreSign
-- **Award:** 750 USDG
-- **Ecosystem:** Solana
-- **Organizers:** Colosseum, Arf & Superteam Türkiye
-
-PreSign was awarded 2nd place in the University Track at Colosseum's Crypto World's Fair.
-
-The project focuses on improving multisig transaction security and transparency through instruction decoding, transaction simulation, and on-chain authority protection.
-
-This achievement represents an important milestone in developing security-focused solutions within the Solana ecosystem.
+**Colosseum Crypto World's Fair 2026: 2nd place, University Track** (750 USDG; organized by Colosseum, Arf and Superteam Türkiye), for improving multisig transaction security and transparency through instruction decoding, transaction simulation and on-chain authority protection.

@@ -12,7 +12,7 @@
   operational security through partners such as Range and Hypernative. Secondary coverage of Breakpoint 2026 puts
   it at about 74% of DeFi TVL.
 - **Drift:** the largest Solana loss of 2026 was a signing failure (pre-signed council approvals), not a code bug.
-- **No interviews yet:** `docs/hackathon/business.md` records that there have been no customer interviews, so prices
+- **No interviews yet:** `docs/business/business.md` records that there have been no customer interviews, so prices
   are hypotheses.
 
 ## Decision
@@ -24,7 +24,7 @@
    usage-based and comes after the Team product.
 3. **Large protocols in STRIDE:** treated as partners, not competitors. Presign adds pre-sign verification, team
    policy and the Guard veto next to their monitoring.
-4. **First milestone:** 10 design partners from interviews (`docs/hackathon/customer-discovery.tr.md`), then the
+4. **First milestone:** 10 design partners from interviews (`docs/business/customer-discovery.tr.md`), then the
    first 3 paying teams.
 
 ## Consequences
