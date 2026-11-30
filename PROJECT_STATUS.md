@@ -25,6 +25,32 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Productization start: baseline and live check (2026-11-30)
+
+Local branches integrated on `integration/local-branches` (PR #6, on top of the Next.js update in PR #5); neither PR is merged or deployed yet.
+
+| Check (head `8996039`, Windows, Node 24.22.3) | Result |
+|---|---|
+| `npm run typecheck` | pass (≈12 s) |
+| `npm run lint` | pass, 0 errors / 0 warnings (≈13 s) |
+| `npm test` | **1,278 tests in 87 files** pass (≈11 s; no network, RPC mocked at the edge) |
+| `npm run build` | pass (Next.js 16.4.5, ≈16 s) |
+| `npm run build:extension` | pass (≈1 s) |
+| `npm run audit:gate` | pass: 0 critical; the 4 highs are the accepted `bigint-buffer` chain (review by 2027-01-10) |
+| `npx stryker run --dryRunOnly` | pass: 16 files, 6,039 mutants, 755 related tests |
+| Guard (`cargo build-sbf`, `cargo test -p presign-guard`) | pass, 11/11 LiteSVM tests (WSL, Agave 3.1.10) |
+| `next dev` smoke run (devnet `.env.local`) | 9 pages render with no console errors; devnet demo multisig proposal #2 verified end to end (HIGH / PARTIAL, vote through Anza's programmatic signer flagged as signed in advance) |
+| GitHub CI on PR #5 | typecheck/lint/test/build, dependency gate and Guard pass; both Vercel previews deployed |
+
+Live sites (`GET /api/health`, 2026-11-30):
+
+| Site | Result |
+|---|---|
+| presign-app.vercel.app | 200: `cluster` mainnet-beta, `helius` true, `rugcheck` true, `ai` CONFIGURED, `aiBackup` **true** (Gemini backup enabled in production), `presignSessionSecret` true, `canonicalOrigin` null, `alertWebhook` true |
+| presign-devnet.vercel.app | 200: `cluster` devnet, `helius` true, `rugcheck` false, `ai` CONFIGURED, `aiBackup` true, `presignSessionSecret` true, `canonicalOrigin` null, `alertWebhook` true |
+| solana-ai-defender.vercel.app (old alias) | 200 with **no redirect** (OPS-005 still open) |
+| Commit running in production | not verifiable from here (no Vercel access); `main` is `13c1fd5`, so production runs Next.js 16.3.8 until PR #5 is merged |
+
 ### Dependency gate remediation (2026-11-29)
 
 | Item | Status |
