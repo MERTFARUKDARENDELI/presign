@@ -59,3 +59,7 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     `environment: "staging"`. On presign-app and presign-devnet, remove `PRESIGN_SESSION_SECRET` (and any other
     production secret) from **Preview**, or give Preview separate values. Then promote through staging as the document
     describes. Not done: needs Vercel admin access.
+16. **Observability (plan A3-13, `docs/ops/observability.md`).** Enable Vercel Observability Plus on both projects so
+    the Custom Metrics Presign now emits can be queried. Set up an external uptime monitor on both sites'
+    `/api/health` (every minute, alerting the operator channel), and publish its status page. Decide on browser error
+    tracking (Sentry through the Vercel Marketplace, after the privacy review). Not done: needs accounts and a budget.

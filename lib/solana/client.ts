@@ -1,6 +1,7 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
 import { logger } from "@/lib/api/logger";
+import { recordMetric } from "@/lib/api/metrics";
 import { getRpcProviders, type RpcProvider } from "./config";
 
 /**
@@ -138,7 +139,10 @@ function providerFailed(name: RpcProvider["name"], now: number) {
   const c = circuitOf(name);
   c.failures++;
   if (c.probing || c.failures >= RPC_FAILURES_TO_OPEN) {
-    if (c.openUntil === 0 || c.probing) logger.warn("rpc.circuit_open", { provider: name, failures: c.failures });
+    if (c.openUntil === 0 || c.probing) {
+      logger.warn("rpc.circuit_open", { provider: name, failures: c.failures });
+      recordMetric("rpc.circuit_opened", 1, { provider: name });
+    }
     c.openUntil = now + RPC_OPEN_MS;
   }
   c.probing = false;
@@ -261,7 +265,11 @@ export async function rpcCall<T>(
         if (attempt < retries) await sleep(rateLimited ? Math.min(1_000 * (attempt + 1), 3_000) : Math.min(200 * 2 ** attempt, 2_000));
       }
     }
-    logger.warn("rpc.provider_failed", { method, provider: provider.name, reason: lastError?.message });
+    // A provider skipped by its open circuit was not asked: nothing new to log or count.
+    if (lastError?.message !== "RPC provider circuit open") {
+      logger.warn("rpc.provider_failed", { method, provider: provider.name, reason: lastError?.message });
+      recordMetric("rpc.provider_failed", 1, { provider: provider.name });
+    }
   }
 
   throw new AppError("RPC_ERROR", "Solana RPC providers are currently unavailable.", { method });
