@@ -42,6 +42,12 @@ export const publicKeySchema = z
   .refine(isValidPublicKey, { message: "Invalid Solana address." });
 
 export const walletAddressSchema = publicKeySchema;
+
+/** `limit` for /api/wallet/history: an integer clamped to 1–50; missing or unreadable means the default, 20. */
+export const historyLimitSchema = z
+  .string()
+  .nullable()
+  .transform((v) => Math.min(Math.max(Number.parseInt(v ?? "20", 10) || 20, 1), 50));
 export const mintAddressSchema = publicKeySchema;
 
 export const signatureSchema = z
