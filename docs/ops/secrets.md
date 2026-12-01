@@ -2,7 +2,8 @@
 
 Names only; values never go into the repository, an issue, a chat or a log. Set values in the Vercel / Railway
 dashboards (or a local `.env.local`, which is gitignored). Production values are marked **Production only** in
-Vercel; Preview deployments get separate, lower-privilege values or none.
+Vercel; Preview deployments get separate, lower-privilege values or none. Staging is its own project with its own
+values for every secret below (`docs/ops/environments.md`).
 
 ## Inventory
 

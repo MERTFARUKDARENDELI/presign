@@ -27,6 +27,12 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Plan stage A3: product foundation (2026-12-01, branch `plan/a3-product-foundation`)
+
+| Item | Status |
+|---|---|
+| A3-01 environments | IMPLEMENTED (reporting) · owner step waiting. `docs/ops/environments.md`: production (presign-app, presign-devnet), staging (new project `presign-staging`, `PRESIGN_ENVIRONMENT=staging`), preview and development, with separate secrets per environment and the promotion flow (PR → `staging` → checks → `main`). `/api/health` reports `environment`, and operator alerts name it (`lib/api/environment.ts`; a declared variable never makes a preview deployment look like production). 12 tests in `tests/unit/environment.test.ts` and 1 in `tests/security/alerts.test.ts`; the negative control (a declared value winning over preview) fails 2. Creating the staging project, and removing the production session secret from Preview (set there on 2026-10-10), are the owner's (`docs/ops/manual-follow-up.md` item 15) |
+
 ### Plan stage A2: the extension's trust anchor (2026-11-30, branch `plan/a2-trust-anchor`)
 
 | Item | Status |

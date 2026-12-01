@@ -2,6 +2,7 @@ import { geminiKey, geminiKeyHeldBack } from "@/lib/ai/gemini";
 import { getAiStatus } from "@/lib/ai/status";
 import { withApi } from "@/lib/api/handler";
 import { alertWebhook } from "@/lib/api/alerts";
+import { deploymentEnvironment } from "@/lib/api/environment";
 import { ok } from "@/lib/api/response";
 import { sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
@@ -15,6 +16,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
   const clusterError = clusterConfigError();
   const cluster = clusterError ? "INVALID" : getCluster();
   return ok({
+    // Which deployment answered: production, staging, preview or development (plan A3-01).
+    environment: deploymentEnvironment(),
     cluster,
     clusterError,
     helius: isHeliusConfigured(),
