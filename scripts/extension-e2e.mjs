@@ -10,6 +10,8 @@
 // The test dApp also exposes a fake injected provider (window.solana), so both kinds of entry point are driven; its /late
 // page has injected providers that appear after load (assigned, reassigned, defined around the hook, at an unknown name).
 // The site also makes frames from blob: and data: URLs, each with its own fake wallets (window.makeFrame).
+// Against a local Presign, the test also answers the extension's approval confirmations itself, as a hostile Presign
+// origin could (plan A2-06): only an answer signed over the extension's challenge by the pinned key gets through.
 //
 // Requirements: Chrome, and either Presign on http://localhost:3000 (devnet) with a development build
 // (`npm run build:extension:dev`), or E2E_INSTANCE=production with `npm run build:extension`.
@@ -20,6 +22,7 @@
 //   E2E_FEE_PAYER  funded devnet system account used as fee payer in the simulation
 //   E2E_INSTANCE   "local" (default, http://localhost:3000) or "production" (devnet requests → presign-devnet.vercel.app)
 import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -28,6 +31,8 @@ import { fileURLToPath } from "node:url";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
+// The statement the extension checks (plan A2-04), shared with the extension and the server (Node strips the types).
+import { approvalStatement } from "../extension/src/lib/approval-statement.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -309,6 +314,8 @@ const pending = new Map();
 // Uncaught errors on the test dApp's pages, with the context they came from (the page, or an extension's isolated world).
 const contexts = new Map();
 const thrown = [];
+// Other DevTools events, for the checks that need them (the hostile-origin scenarios listen for Fetch.requestPaused).
+const eventListeners = new Set();
 chrome.stdio[4].on("data", (d) => {
   buf += d.toString("utf8");
   let i;
@@ -329,6 +336,7 @@ chrome.stdio[4].on("data", (d) => {
       const urls = [e.url, ...(e.stackTrace?.callFrames ?? []).map((f) => f.url)].filter(Boolean);
       thrown.push({ context: contexts.get(`${msg.sessionId}:${e.executionContextId}`) ?? "unknown", urls, text: String(e.exception?.description ?? e.text).split("\n")[0] });
     }
+    if (msg.method) for (const listener of eventListeners) listener(msg);
   }
 });
 const cdp = (method, params = {}, sessionId) =>
@@ -679,6 +687,95 @@ try {
   const resD = await outcome("__d", "held request result");
   const calls14After = await walletCalls();
   check(resD.ok === true && calls14After.length === calls14 + 1 && calls14After.at(-1).b64 === served.transaction, `the held request completed with its own reviewed bytes; the other bytes never reached the wallet (${JSON.stringify(resD)})`);
+
+  // ---- 14b. A hostile Presign origin (plan A2-06): the server's answer to the extension's confirmation is replaced, as
+  //           whoever controls the domain, DNS or hosting could. A genuine approval is made in the review page each time;
+  //           the test forwards the extension's request to the real server and then answers the extension itself. Only an
+  //           answer signed, over the extension's own challenge, by the key the development build pins gets through.
+  //           Local only: the development build pins the published test key for http://localhost:3000.
+  if (INSTANCE === "local") {
+    const PRESIGN_LOCAL = "http://localhost:3000";
+    // Published on purpose (lib/presign/approval-signer.ts): the test key the development build pins for localhost.
+    const TEST_APPROVAL_SEED = createHash("sha256").update("presign-test-approval-key:not-a-secret").digest();
+    const genuine = async (body) =>
+      (await fetch(`${PRESIGN_LOCAL}/api/presign/signing/verify-approval`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8_000) })).json();
+    const resign = (seed, challenge, d) => {
+      const statement = approvalStatement({ challenge, payloadHash: d.payloadHash, type: d.type, walletAddress: d.walletAddress, targetOrigin: d.targetOrigin, requestId: d.requestId, expiresAt: d.expiresAt });
+      return Buffer.from(ed25519.sign(new TextEncoder().encode(statement), seed)).toString("base64");
+    };
+    const scenarios = [
+      {
+        name: "the genuine answer re-signed with a key the build does not pin (an attacker's, or one revoked by removing it)",
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data?.valid === true) g.data.signature = resign(randomBytes(32), req.challenge, g.data);
+          return g;
+        },
+      },
+      {
+        name: "the genuine answer with its signature removed",
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data) delete g.data.signature;
+          return g;
+        },
+      },
+      // The real server signs it, with the real key, for this very approval, but over another challenge: what an
+      // attacker holding an earlier, captured answer could replay.
+      { name: "a genuine answer signed over another challenge (a captured answer, replayed)", answer: (req) => genuine({ ...req, challenge: randomBytes(32).toString("hex") }) },
+      // Control: the interception and the statement rebuilt here are right, so the refusals above are about the signature.
+      {
+        name: "control: the genuine fields re-signed here with the pinned test key",
+        accepted: true,
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data?.valid === true) g.data.signature = resign(TEST_APPROVAL_SEED, req.challenge, g.data);
+          return g;
+        },
+      },
+    ];
+    let answering = null;
+    const intercepted = [];
+    const onPaused = (msg) => {
+      if (msg.method !== "Fetch.requestPaused" || msg.sessionId !== swSession) return;
+      const { requestId, request } = msg.params;
+      void (async () => {
+        try {
+          const raw = request.postData ?? (request.postDataEntries ?? []).map((e) => Buffer.from(e.bytes ?? "", "base64").toString("utf8")).join("");
+          const req = JSON.parse(raw);
+          intercepted.push(req);
+          const body = await answering(req);
+          await cdp("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "application/json" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, swSession);
+        } catch (error) {
+          console.error(`      hostile-origin interception failed: ${error.message}`);
+          await cdp("Fetch.failRequest", { requestId, errorReason: "Failed" }, swSession).catch(() => undefined);
+        }
+      })();
+    };
+    eventListeners.add(onPaused);
+    await cdp("Fetch.enable", { patterns: [{ urlPattern: "*verify-approval*", requestStage: "Request" }] }, swSession);
+    try {
+      for (const [i, s] of scenarios.entries()) {
+        await pace();
+        answering = s.answer;
+        const slot = `__h${i}`;
+        const before = (await walletCalls()).length;
+        const seen = intercepted.length;
+        await run("transaction", { slot });
+        const r = await reviewWindow();
+        await analyzed(r.session, `analysis (hostile origin ${i + 1})`);
+        await approveInPage(r.session, `primary action (hostile origin ${i + 1})`);
+        const res = await outcome(slot, `result (hostile origin ${i + 1})`);
+        const asked = intercepted.length === seen + 1 && /^[0-9a-f]{64}$/.test(intercepted.at(-1)?.challenge ?? "");
+        const after = await walletCalls();
+        if (s.accepted) check(asked && res.ok === true && after.length === before + 1 && after.at(-1).b64 === served.transaction, `hostile origin, ${s.name} → accepted: the wallet received exactly the reviewed bytes (${JSON.stringify(res)})`);
+        else check(asked && res.ok === false && /signature did not check out/.test(res.message ?? "") && after.length === before, `hostile origin, ${s.name} → refused, and the wallet was never asked (${JSON.stringify(res)})`);
+      }
+    } finally {
+      await cdp("Fetch.disable", {}, swSession).catch(() => undefined);
+      eventListeners.delete(onPaused);
+    }
+  }
 
   // ---- 15. Late injected providers (the /late page): window.solana assigned 12 s after load, past the first 10 s of rescans
   await pace();
