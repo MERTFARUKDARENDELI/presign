@@ -89,8 +89,8 @@ export function rpcSlotUsage(): Record<string, { active: number; waiting: number
 /**
  * Circuit breaker per provider and server instance (plan A3-11). After RPC_FAILURES_TO_OPEN failures in a row that say
  * the provider is down, it is skipped for RPC_OPEN_MS. Those failures are a network failure or a rejected key or plan,
- * on any method, and a timeout, HTTP 5xx or malformed answer only on BREAKER_CHEAP_METHODS: small, bounded reads that
- * no request can make slow. A heavy query a caller can steer (large accounts, simulation, history) must not let anyone
+ * on any method, and a timeout, HTTP 5xx or malformed answer only on BREAKER_CHEAP_METHODS, which take no
+ * caller-chosen parameters. A heavy query a caller can steer (large accounts, simulation, history) must not let anyone
  * switch a provider off for everyone (commit security review 2026-12-01). While open, the provider is skipped:
  * calls go straight to the next provider, or fail at once when none is left, instead of each spending its timeout and
  * retries on a provider that is down. Then one call is let through as a probe: an answer closes the circuit, another
@@ -98,22 +98,14 @@ export function rpcSlotUsage(): Record<string, { active: number; waiting: number
  * means it is up and does not count. Failing fast changes nothing about results: data that could not be read is still
  * reported as unavailable, never as safe.
  */
-/** Cheap reads with small, bounded answers: on these a timeout or 5xx means the provider is struggling, not the request. */
-export const BREAKER_CHEAP_METHODS: ReadonlySet<string> = new Set([
-  "getLatestBlockhash",
-  "isBlockhashValid",
-  "getSlot",
-  "getBlockHeight",
-  "getEpochInfo",
-  "getHealth",
-  "getVersion",
-  "getBalance",
-  "getSignatureStatuses",
-  "getFeeForMessage",
-  "getMinimumBalanceForRentExemption",
-  "getTokenAccountBalance",
-  "getTokenSupply",
-]);
+/**
+ * Methods no caller can make slow: they take no caller-chosen parameters (at most a commitment level), so a timeout or
+ * 5xx on them means the provider is struggling, not the request. Every analysis asks for a blockhash, so a real outage
+ * still opens the circuit. Methods with caller-chosen parameters are left out, even ones that are usually cheap:
+ * getSignatureStatuses with searchTransactionHistory searches the ledger, and an account or message can be heavy
+ * (commit security reviews, 2026-12-01).
+ */
+export const BREAKER_CHEAP_METHODS: ReadonlySet<string> = new Set(["getLatestBlockhash", "getSlot", "getBlockHeight", "getEpochInfo", "getHealth", "getVersion"]);
 export const RPC_FAILURES_TO_OPEN = 5;
 export const RPC_OPEN_MS = 30_000;
 

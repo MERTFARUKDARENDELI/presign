@@ -41,7 +41,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const call = () => rpcCall<{ value: string }>("getBalance", ["x"], { retries: 0 });
+// A method no caller can make slow (no caller-chosen parameters): its timeouts and 5xx count.
+const call = () => rpcCall<{ value: string }>("getLatestBlockhash", [{ commitment: "confirmed" }], { retries: 0 });
 const down = () => new TypeError("fetch failed");
 
 describe("RPC circuit breaker (plan A3-11)", () => {
@@ -118,11 +119,12 @@ describe("RPC circuit breaker (plan A3-11)", () => {
     const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
     const heavy = (method: string) => rpcCall(method, ["x"], { retries: 0 });
     helius = timeout;
-    for (const method of ["simulateTransaction", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getProgramAccounts"]) for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await heavy(method);
+    // Every method whose parameters a caller chooses, the usually cheap ones too (getSignatureStatuses can search history).
+    for (const method of ["simulateTransaction", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getProgramAccounts", "getSignatureStatuses", "getBalance", "getFeeForMessage", "isBlockhashValid"]) for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await heavy(method);
     helius = () => new Response("gateway timeout", { status: 504 });
     for (let i = 0; i < RPC_FAILURES_TO_OPEN * 2; i++) await heavy("getMultipleAccounts");
     expect(openRpcCircuits()).toEqual([]);
-    // The same timeouts on a cheap, bounded read do mean the provider is struggling.
+    // The same timeouts on a method without caller-chosen parameters do mean the provider is struggling.
     helius = timeout;
     for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await call();
     expect(openRpcCircuits()).toEqual(["helius"]);
