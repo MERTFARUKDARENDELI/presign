@@ -114,6 +114,26 @@ describe("RPC circuit breaker (plan A3-11)", () => {
     expect(text).not.toMatch(/test-helius-key|helius-rpc\.com/);
   });
 
+  it("a heavy query a caller can steer cannot switch a provider off for everyone: its timeouts and 5xx never count", async () => {
+    const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const heavy = (method: string) => rpcCall(method, ["x"], { retries: 0 });
+    helius = timeout;
+    for (const method of ["simulateTransaction", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getProgramAccounts"]) for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await heavy(method);
+    helius = () => new Response("gateway timeout", { status: 504 });
+    for (let i = 0; i < RPC_FAILURES_TO_OPEN * 2; i++) await heavy("getMultipleAccounts");
+    expect(openRpcCircuits()).toEqual([]);
+    // The same timeouts on a cheap, bounded read do mean the provider is struggling.
+    helius = timeout;
+    for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await call();
+    expect(openRpcCircuits()).toEqual(["helius"]);
+  });
+
+  it("a network failure counts on any method: no request content can cause one", async () => {
+    helius = down;
+    for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await rpcCall("getProgramAccounts", ["x"], { retries: 0 });
+    expect(openRpcCircuits()).toEqual(["helius"]);
+  });
+
   it("a rejected key (HTTP 401) counts: the provider cannot serve anything until it changes", async () => {
     helius = () => new Response("unauthorized", { status: 401 });
     for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) expect((await call()).result.value).toBe("fallback");

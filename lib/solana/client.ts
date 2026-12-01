@@ -31,8 +31,12 @@ export class RpcRequestError extends Error {
     readonly rpcCode?: number,
     /** This provider cannot serve the request (rejected key, plan, routing); the next provider may. Not retried on the same provider. */
     readonly providerSpecific = false,
-    /** The provider did not answer usefully (timeout, network, HTTP 5xx or a rejected key, malformed body): counts toward its circuit breaker. */
-    readonly transport = false,
+    /**
+     * What the failure says about the provider, for its circuit breaker: "down" (network failure, rejected key or plan:
+     * no request causes these), "slow" (timeout, HTTP 5xx, malformed answer: a heavy request can cause these, so they
+     * count only on cheap methods), "answered" (a rate limit or a JSON-RPC error: the provider is up), "none".
+     */
+    readonly health: "down" | "slow" | "answered" | "none" = "none",
   ) {
     super(message);
     this.name = "RpcRequestError";
@@ -83,14 +87,33 @@ export function rpcSlotUsage(): Record<string, { active: number; waiting: number
 }
 
 /**
- * Circuit breaker per provider and server instance (plan A3-11). After RPC_FAILURES_TO_OPEN transport failures in a
- * row (timeout, network error, HTTP 5xx, a rejected key, a malformed answer) the provider is skipped for RPC_OPEN_MS:
+ * Circuit breaker per provider and server instance (plan A3-11). After RPC_FAILURES_TO_OPEN failures in a row that say
+ * the provider is down, it is skipped for RPC_OPEN_MS. Those failures are a network failure or a rejected key or plan,
+ * on any method, and a timeout, HTTP 5xx or malformed answer only on BREAKER_CHEAP_METHODS: small, bounded reads that
+ * no request can make slow. A heavy query a caller can steer (large accounts, simulation, history) must not let anyone
+ * switch a provider off for everyone (commit security review 2026-12-01). While open, the provider is skipped:
  * calls go straight to the next provider, or fail at once when none is left, instead of each spending its timeout and
  * retries on a provider that is down. Then one call is let through as a probe: an answer closes the circuit, another
  * transport failure opens it again. Any answer from the provider (a rate limit, a rejected request, a missing method)
  * means it is up and does not count. Failing fast changes nothing about results: data that could not be read is still
  * reported as unavailable, never as safe.
  */
+/** Cheap reads with small, bounded answers: on these a timeout or 5xx means the provider is struggling, not the request. */
+export const BREAKER_CHEAP_METHODS: ReadonlySet<string> = new Set([
+  "getLatestBlockhash",
+  "isBlockhashValid",
+  "getSlot",
+  "getBlockHeight",
+  "getEpochInfo",
+  "getHealth",
+  "getVersion",
+  "getBalance",
+  "getSignatureStatuses",
+  "getFeeForMessage",
+  "getMinimumBalanceForRentExemption",
+  "getTokenAccountBalance",
+  "getTokenSupply",
+]);
 export const RPC_FAILURES_TO_OPEN = 5;
 export const RPC_OPEN_MS = 30_000;
 
@@ -157,7 +180,7 @@ async function callProvider<T>(
     });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    throw new RpcRequestError(timedOut ? "RPC request timed out" : "RPC network error", true, undefined, false, true);
+    throw new RpcRequestError(timedOut ? "RPC request timed out" : "RPC network error", true, undefined, false, timedOut ? "slow" : "down");
   }
 
   if (!response.ok) {
@@ -165,18 +188,18 @@ async function callProvider<T>(
     // Any other HTTP rejection is about this provider, not the request: 401/403 for an invalid, expired or revoked
     // key, 402/404/405 for a plan or URL problem. A request with bad params comes back as a JSON-RPC error instead.
     // A rate limit (429) means the provider is up: it does not count toward the breaker.
-    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable, undefined, !retryable, response.status !== 429);
+    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable, undefined, !retryable, response.status === 429 ? "answered" : retryable ? "slow" : "down");
   }
 
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    throw new RpcRequestError("RPC returned malformed JSON", true, undefined, false, true);
+    throw new RpcRequestError("RPC returned malformed JSON", true, undefined, false, "slow");
   }
 
   if (!body || typeof body !== "object") {
-    throw new RpcRequestError("RPC returned malformed response", true, undefined, false, true);
+    throw new RpcRequestError("RPC returned malformed response", true, undefined, false, "slow");
   }
   const obj = body as { result?: unknown; error?: { code?: number; message?: string } };
   if (obj.error) {
@@ -184,10 +207,10 @@ async function callProvider<T>(
     // -32005 node behind / -32004 block not available / -32016 min context slot not reached / -32603 internal are transient.
     const retryable = code === -32005 || code === -32004 || code === -32016 || code === -32603 || code === 429;
     // -32601 method not found: this provider (or its plan) lacks the method; another provider may have it (audit SOL-014).
-    throw new RpcRequestError(`RPC error ${code ?? "?"}: ${String(obj.error.message ?? "").slice(0, 200)}`, retryable, code, code === -32601);
+    throw new RpcRequestError(`RPC error ${code ?? "?"}: ${String(obj.error.message ?? "").slice(0, 200)}`, retryable, code, code === -32601, "answered");
   }
   if (!("result" in obj)) {
-    throw new RpcRequestError("RPC response missing result", true, undefined, false, true);
+    throw new RpcRequestError("RPC response missing result", true, undefined, false, "slow");
   }
   return obj.result as T;
 }
@@ -229,10 +252,10 @@ export async function rpcCall<T>(
         return { result, source: provider.source, fallbackUsed: index > 0 };
       } catch (error) {
         lastError = error instanceof RpcRequestError ? error : new RpcRequestError("RPC failure", true);
-        if (lastError.transport) providerFailed(provider.name, Date.now());
-        // A full local queue says nothing about the provider: a probe that never reached it is released, not counted.
-        else if (lastError.message === "RPC queue full") circuitOf(provider.name).probing = false;
-        else providerAnswered(provider.name);
+        if (lastError.health === "down" || (lastError.health === "slow" && BREAKER_CHEAP_METHODS.has(method))) providerFailed(provider.name, Date.now());
+        else if (lastError.health === "answered") providerAnswered(provider.name);
+        // A slow heavy request or a full local queue says nothing about the provider: a probe is released, not counted.
+        else circuitOf(provider.name).probing = false;
         if (lastError.providerSpecific) break;
         if (!lastError.retryable) {
           // Deterministic error (bad params, not found): another provider will answer the same.
