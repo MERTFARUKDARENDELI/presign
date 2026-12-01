@@ -38,7 +38,7 @@ const CONFUSABLES: Record<string, string> = {
   "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
 };
 
-const INVISIBLE = /[­​-‏⁠-⁤﻿]/g;
+const INVISIBLE = /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g;
 const fold = (s: string) => [...s.normalize("NFKC").toUpperCase()].map((ch) => CONFUSABLES[ch] ?? ch).join("").replace(INVISIBLE, "");
 
 /** Upper-cased, compatibility-normalized, confusables folded, "$" / spaces / invisible characters removed. */

@@ -70,3 +70,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     - Decide whether CI may roll back by itself. That needs a Vercel token with production rights stored in GitHub,
       which is why it is not done.
     - Railway (Watchtower): redeploy the previous deployment from its dashboard; there is no automatic check yet.
+18. **Notification channels (plan A3-17).** Watchtower's Slack and Discord delivery has never been tested live: point
+    `ALERT_WEBHOOK_URL` at a Slack test channel, then a Discord one, and check one alert arrives in each with no mention
+    or link. In Telegram, the next critical alert has a "Seen" button: press it once and check the group sees who
+    pressed it. E-mail delivery needs a provider account (a decision, with the privacy policy of stage A4).
+    Per-signer notifications need the database (A3-02).

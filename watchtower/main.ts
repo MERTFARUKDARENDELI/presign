@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import { parsePolicyFile, type PolicyJson } from "../lib/policy/file.ts";
 import { handleMessage, type IncomingMessage } from "./bot.ts";
 import { diffGuard, diffOverview, formatAlert, formatGuardAlert } from "./core.ts";
-import { deliver, inspectApi, RetryAfter, sendTelegram, telegram, type IoDeps } from "./io.ts";
+import { deliver, handleSeenPress, inspectApi, RetryAfter, sendTelegram, telegram, type IoDeps, type SeenPress } from "./io.ts";
 import { createRateLimiter, cycleTargets, LIMITS, runLimited, type RateLimiter } from "./limits.ts";
 import { ENV_CHAT, WatchStore, type TargetKind } from "./store.ts";
 
@@ -139,15 +139,21 @@ async function pollTarget(cfg: Config, store: WatchStore, target: string, kind: 
 interface TgUpdate {
   update_id: number;
   message?: { text?: string; chat: { id: number; type: IncomingMessage["chatType"] }; from?: { id: number } };
+  /** A press on a button of the bot's own message: the "Seen" button of a critical alert (plan A3-17). */
+  callback_query?: SeenPress;
 }
 
 async function pollBot(cfg: Config, store: WatchStore, limiter: RateLimiter, waitSeconds: number) {
   const offset = Number(store.getMeta("telegram_offset") ?? 0);
-  const updates = (await telegram<TgUpdate[]>(cfg, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: ["message"] }, deps, (waitSeconds + 10) * 1000)).result ?? [];
+  const updates = (await telegram<TgUpdate[]>(cfg, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: ["message", "callback_query"] }, deps, (waitSeconds + 10) * 1000)).result ?? [];
   for (const u of updates) {
     // The offset moves past an update only once it was handled (OPS-002: it was saved first, so a crash lost the
     // command); a command that throws is logged and skipped, not retried forever.
     try {
+      if (u.callback_query) {
+        await handleSeenPress(cfg, u.callback_query, deps);
+        continue;
+      }
       const m = u.message;
       if (!m?.text || !m.from) continue;
       const msg: IncomingMessage = { chat: String(m.chat.id), chatType: m.chat.type, user: String(m.from.id), text: m.text };
