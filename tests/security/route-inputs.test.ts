@@ -55,6 +55,20 @@ describe("API routes: input and output contracts (plan A3-09)", () => {
     }
   });
 
+  it("errors sent to clients carry no internals: no AppError is built from a caught error's message, stack or text (plan A3-12)", () => {
+    const sources = [...routes(path.join(ROOT, "app", "api")), ...(function all(dir: string): string[] {
+      return readdirSync(dir).flatMap((name) => {
+        const full = path.join(dir, name);
+        return statSync(full).isDirectory() ? all(full) : /\.ts$/.test(name) ? [full] : [];
+      });
+    })(path.join(ROOT, "lib"))];
+    expect(sources.length).toBeGreaterThan(100);
+    for (const f of sources) {
+      const src = readFileSync(f, "utf8");
+      for (const m of src.matchAll(/new AppError\(([\s\S]*?)\);/g)) expect(m[1], path.relative(ROOT, f)).not.toMatch(/\b(error|err|e|cause|reason)\.(message|stack)\b|String\((error|err|e)\)|`[^`]*\$\{(error|err|e)\}/);
+    }
+  });
+
   it("the history limit is a schema with the route's old behavior: an integer clamped to 1–50, default 20", () => {
     expect([null, "", "abc", "0", "-5", "1", "20", "37", "50", "51", "9999", "7.9"].map((v) => historyLimitSchema.parse(v))).toEqual([20, 20, 20, 20, 1, 1, 20, 37, 50, 50, 50, 7]);
   });
