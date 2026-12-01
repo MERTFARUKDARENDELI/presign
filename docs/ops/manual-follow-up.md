@@ -75,3 +75,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     or link. In Telegram, the next critical alert has a "Seen" button: press it once and check the group sees who
     pressed it. E-mail delivery needs a provider account (a decision, with the privacy policy of stage A4).
     Per-signer notifications need the database (A3-02).
+19. **Vercel plan (plan A3-19, a decision).** Check which plan the team running presign-app and presign-devnet is on.
+    Vercel's Hobby plan is for personal, non-commercial use. Presign as a product (paid tiers, a company) needs
+    Pro, and so do features this plan relies on: Observability Plus for the metrics of A3-13, longer log retention,
+    team members. Upgrade before charging anyone (A3-15) and record the cost in `docs/internal/ops/provider-budgets.md`.
+    Railway (Watchtower) and Upstash need the same check. Not done: needs the account owner.
