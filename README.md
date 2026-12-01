@@ -152,6 +152,7 @@ Please do not open a public issue for a security problem. See [SECURITY.md](SECU
 | [docs/status/modules.md](docs/status/modules.md) | Each module with its code, tests, live evidence and what is still to verify |
 | [docs/security/threat-coverage.md](docs/security/threat-coverage.md) | Every threat class, its rules, and the known limitations |
 | [docs/adr/](docs/adr/) | Architecture and product decisions (scope, first customers, open-core boundary, the product database) |
+| [docs/self-host.md](docs/self-host.md) | Running Presign and Watchtower in your own containers |
 | [docs/research/incidents-2026.md](docs/research/incidents-2026.md) | Sourced log of 2026 incidents and ecosystem changes that shape the rules |
 | [docs/business/](docs/business/) | Business one-pager and the customer interview kit |
 | [docs/guides/devnet-demo.md](docs/guides/devnet-demo.md) | The Presign Guard devnet walkthrough |

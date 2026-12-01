@@ -1,0 +1,20 @@
+# The self-host image (Dockerfile, plan A3-20) builds from the repository, never from local secrets or build output.
+# Environment files: settings are passed to the container at run time (docs/self-host.md), never baked into an image.
+.env
+.env.*
+!.env.example
+# Local build output and dependencies: the image installs and builds its own.
+node_modules
+.next
+coverage
+extension/dist
+extension/release
+guard/target
+# Version control, editor and agent state, private notes.
+.git
+.github
+.claude
+.vscode
+docs/internal
+/presign-*.md
+*.log
