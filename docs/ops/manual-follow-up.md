@@ -63,3 +63,10 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     the Custom Metrics Presign now emits can be queried. Set up an external uptime monitor on both sites'
     `/api/health` (every minute, alerting the operator channel), and publish its status page. Decide on browser error
     tracking (Sentry through the Vercel Marketplace, after the privacy review). Not done: needs accounts and a budget.
+17. **Post-deploy check and rollback (plan A3-14).** `.github/workflows/post-deploy.yml` runs once it is on `main`. After
+    the first production deploy, check that its run checked the right domain: Vercel names the environments, and
+    the workflow expects `Production – presign-app` / `– presign-devnet`. Then:
+    - Drill once on the devnet project: deploy a build with a missing variable, see the check fail, roll back, time it.
+    - Decide whether CI may roll back by itself. That needs a Vercel token with production rights stored in GitHub,
+      which is why it is not done.
+    - Railway (Watchtower): redeploy the previous deployment from its dashboard; there is no automatic check yet.

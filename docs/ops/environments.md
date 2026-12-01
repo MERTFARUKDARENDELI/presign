@@ -43,8 +43,10 @@ KMS keys (plan A2-04, later) follow the same rule: one key per environment, prod
 3. On staging: `GET /api/health` shows `environment: "staging"` and the expected statuses. `/`, `/verify`,
    `/transaction`, `/case/drift`, `/docs`, `/dashboard` and `/demo` load. One review runs end to end on devnet.
 4. A pull request from `staging` to `main` is reviewed and merged by a founder. Production deploys.
-5. On production: the same health and page checks. If anything is wrong, use Instant Rollback to the previous
-   deployment (`docs/ops/incident-response.md`) and fix through the same flow.
+5. On production: the same health and page checks, run automatically by `.github/workflows/post-deploy.yml`
+   (`scripts/ops/smoke.mjs`, plan A3-14) as soon as Vercel reports the deployment. It waits until the domain serves the
+   new commit, then fails, and notifies, if the configuration or a page is broken. If anything is wrong, use Instant
+   Rollback to the previous deployment (`docs/ops/incident-response.md`) and fix through the same flow.
 
 Vercel can also build a production deployment without moving the domain to it, then promote that same build after
 the checks. If the project enables that, step 4's checks run on the unpromoted deployment first.

@@ -19,6 +19,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
   return ok({
     // Which deployment answered: production, staging, preview or development (plan A3-01).
     environment: deploymentEnvironment(),
+    // The deployed commit (public in this repository), so a post-deploy check knows the new deployment answers (A3-14).
+    commit: process.env.VERCEL_GIT_COMMIT_SHA?.trim().slice(0, 12) || null,
     cluster,
     clusterError,
     helius: isHeliusConfigured(),
