@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { SystemProgram } from "@solana/web3.js";
+import { SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as healthRoute } from "@/app/api/health/route";
 import { POST as confirmRoute } from "@/app/api/presign/signing/verify-approval/route";
-import { confirmApproval, type ConfirmDeps } from "@/extension/src/lib/approval";
+import { confirmApproval, requiredSigners, type ConfirmDeps } from "@/extension/src/lib/approval";
 import { APPROVAL_PUBLIC_KEYS, approvalKeysFor, TEST_APPROVAL_PUBLIC_KEY } from "@/extension/src/lib/approval-keys";
 import { approvalStatement } from "@/extension/src/lib/approval-statement";
 import { bytesToBase64 } from "@/extension/src/lib/bytes";
@@ -15,7 +15,7 @@ import { approvalSigner, approvalSigningStatus, TEST_APPROVAL_SEED } from "@/lib
 import { payloadHashOf } from "@/lib/presign/payload";
 import { resetReplayRegistry } from "@/lib/presign/replay";
 import { sealToken, sessionBinding } from "@/lib/presign/tokens";
-import { ATTACKER, buildTx, WALLET } from "../helpers/fixtures";
+import { ATTACKER, BLOCKHASH, buildTx, key, WALLET } from "../helpers/fixtures";
 
 // Plan A2-04: the extension used to trust any "valid" that came over HTTPS from an allowed Presign origin. Whoever
 // controlled that origin (a hijacked domain or DNS record, as in the Name.com redirections of October 2026, or a
@@ -30,8 +30,8 @@ const digest: ConfirmDeps["digest"] = (bytes) => crypto.subtle.digest("SHA-256",
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
 const tx = () => buildTx([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 7 })]).bytes;
-const requestFor = (bytes: Uint8Array): ReviewRequest => ({ type: "TRANSACTION", payload: bytesToBase64(bytes), walletAddress: W, chain: "solana:mainnet", method: "signTransaction", walletName: "Test", index: 1, total: 1 });
-const approvalFor = (ph: string, rid = "rid-1", ttl = 120_000) => sealToken("approval", { rid, w: W, sb: sessionBinding("s".repeat(32)), ph, t: "TRANSACTION", choice: "SIGN", lvl: "LOW", to: SITE }, ttl, Date.now());
+const requestFor = (bytes: Uint8Array, walletAddress: string | null = W, type: ReviewRequest["type"] = "TRANSACTION"): ReviewRequest => ({ type, payload: bytesToBase64(bytes), walletAddress, chain: "solana:mainnet", method: type === "MESSAGE" ? "signMessage" : "signTransaction", walletName: "Test", index: 1, total: 1 });
+const approvalFor = (ph: string, rid = "rid-1", ttl = 120_000, w = W, t: ReviewRequest["type"] = "TRANSACTION") => sealToken("approval", { rid, w, sb: sessionBinding("s".repeat(32)), ph, t, choice: "SIGN", lvl: "LOW", to: SITE }, ttl, Date.now());
 
 let calls = 0;
 const deps = (over: Partial<ConfirmDeps> = {}): ConfirmDeps => ({
@@ -136,6 +136,35 @@ describe("signed approval confirmations", () => {
     const after = () => [newKey];
     expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes), approvalFor(ph), deps({ keysFor: after, fetch: impostor(TEST_APPROVAL_SEED) }))).toMatchObject({ ok: false, reason: expect.stringMatching(/signature did not check out/) });
     expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes), approvalFor(ph), deps({ keysFor: after, fetch: impostor(newSeed) }))).toEqual({ ok: true, payloadHash: ph });
+  });
+
+  it("a transaction request that names no wallet: the approved wallet must be a signer the captured bytes require", async () => {
+    // WALLET pays the fee, OTHER sends from its own account: both must sign. ATTACKER only receives.
+    const OTHER = key(7);
+    const bytes = buildTx([SystemProgram.transfer({ fromPubkey: OTHER, toPubkey: ATTACKER, lamports: 7 })]).bytes;
+    const ph = (await payloadHashOf("TRANSACTION", bytes))!;
+    expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes, null), approvalFor(ph, "rid-s1", 120_000, W), deps())).toEqual({ ok: true, payloadHash: ph });
+    expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes, null), approvalFor(ph, "rid-s2", 120_000, OTHER.toBase58()), deps())).toEqual({ ok: true, payloadHash: ph });
+    // An approval (genuine and signed: the real route and key) for a wallet these bytes need no signature from.
+    expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes, null), approvalFor(ph, "rid-s3", 120_000, ATTACKER.toBase58()), deps())).toMatchObject({ ok: false, reason: expect.stringMatching(/does not need a signature from/) });
+    // A request that names its wallet is checked against that wallet, as before.
+    expect(await confirmApproval(ORIGIN, SITE, requestFor(bytes, OTHER.toBase58()), approvalFor(ph, "rid-s4", 120_000, W), deps())).toMatchObject({ ok: false, reason: expect.stringMatching(/for another wallet/) });
+    // A message names no signers: unchanged.
+    const msg = new TextEncoder().encode("Sign in to dapp.example");
+    const mh = (await payloadHashOf("MESSAGE", msg))!;
+    expect(await confirmApproval(ORIGIN, SITE, requestFor(msg, null, "MESSAGE"), approvalFor(mh, "rid-s5", 120_000, ATTACKER.toBase58(), "MESSAGE"), deps())).toEqual({ ok: true, payloadHash: mh });
+  });
+
+  it("required signers are read from legacy and v0 messages; malformed messages give none", () => {
+    const OTHER = key(7);
+    const legacy = buildTx([SystemProgram.transfer({ fromPubkey: OTHER, toPubkey: ATTACKER, lamports: 7 })]).tx.compileMessage().serialize();
+    expect(requiredSigners(new Uint8Array(legacy))?.map((k) => Buffer.from(k).toString("hex"))).toEqual([WALLET, OTHER].map((k) => k.toBuffer().toString("hex")));
+    const v0 = new VersionedTransaction(new TransactionMessage({ payerKey: WALLET, recentBlockhash: BLOCKHASH, instructions: [SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 7 })] }).compileToV0Message()).message.serialize();
+    expect(v0[0]).toBe(0x80);
+    expect(requiredSigners(v0)?.map((k) => Buffer.from(k).toString("hex"))).toEqual([WALLET.toBuffer().toString("hex")]);
+    const header = (required: number, keys: number, keyBytes = 32 * keys) => Uint8Array.from([required, 0, 0, keys, ...new Array(keyBytes).fill(9)]);
+    for (const bad of [new Uint8Array(0), Uint8Array.from([0x80]), header(0, 1), header(2, 1), header(1, 2, 63), header(33, 33)]) expect(requiredSigners(bad)).toBeNull();
+    expect(requiredSigners(header(1, 2))).toHaveLength(1);
   });
 
   it("a browser that cannot check Ed25519 is told so, and nothing is approved", async () => {

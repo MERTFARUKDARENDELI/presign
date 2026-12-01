@@ -1,6 +1,7 @@
 import { approvalKeysFor } from "./approval-keys";
 import { approvalStatement, CHALLENGE_PATTERN } from "./approval-statement";
-import { base64ToBytes, transactionMessage } from "./bytes";
+import { base58ToBytes, base64ToBytes, readShortVec, sameBytes, transactionMessage } from "./bytes";
+import { copyRange } from "./primordials";
 import type { SignatureVerifier } from "./ed25519";
 import { isAllowedPresignOrigin, type ReviewRequest } from "./protocol";
 
@@ -17,7 +18,8 @@ import { isAllowedPresignOrigin, type ReviewRequest } from "./protocol";
  *   2. the server opens its sealed approval and answers valid only if it is
  *      genuine, unexpired, for that hash, and not confirmed before;
  *   3. the approval's type, wallet and site must be this review's: the wallet
- *      the request names and the site origin the browser reported;
+ *      the request names and the site origin the browser reported; when a
+ *      transaction request names no wallet, a signer its own bytes require;
  *   4. the answer must be signed, over a challenge chosen here for this one
  *      confirmation, by a key pinned in this build for that Presign origin
  *      (plan A2-04, ./approval-statement.ts). Controlling the origin (a hijacked
@@ -52,6 +54,36 @@ export async function payloadHashOfRequest(request: ReviewRequest, digest: Confi
   if (!bytes) return null;
   const covered = request.type === "TRANSACTION" ? transactionMessage(bytes) : bytes;
   return covered ? hex(await digest(covered)) : null;
+}
+
+/**
+ * The accounts a legacy / v0 transaction message requires signatures from: the first `numRequiredSignatures` static
+ * account keys, in order. Null when the message does not parse. Background side only.
+ */
+export function requiredSigners(message: Uint8Array): Uint8Array[] | null {
+  const versioned = message[0] === 0x80;
+  const header = versioned ? 1 : 0;
+  const required = message[header];
+  if (required === undefined || required === 0 || required > 32 || header + 3 > message.length) return null;
+  const keys = readShortVec(message, header + 3);
+  if (!keys || keys.value < required) return null;
+  const start = header + 3 + keys.size;
+  if (start + 32 * keys.value > message.length) return null;
+  const out: Uint8Array[] = [];
+  for (let i = 0; i < required; i++) out[i] = copyRange(message, start + 32 * i, start + 32 * (i + 1));
+  return out;
+}
+
+/** True when `wallet` (base58) is a signer the captured transaction itself requires, read from the request's own bytes. */
+export function transactionRequiresSignatureFrom(request: ReviewRequest, wallet: unknown): boolean {
+  if (request.type !== "TRANSACTION" || !request.payload || typeof wallet !== "string") return false;
+  const bytes = base64ToBytes(request.payload);
+  const message = bytes ? transactionMessage(bytes) : null;
+  const signers = message ? requiredSigners(message) : null;
+  const key = base58ToBytes(wallet);
+  if (!signers || !key || key.length !== 32) return false;
+  for (const signer of signers) if (sameBytes(signer, key)) return true;
+  return false;
 }
 
 export async function confirmApproval(presignOrigin: string, siteOrigin: string, request: ReviewRequest, approvalToken: string, deps: ConfirmDeps): Promise<Confirmation> {
@@ -95,6 +127,9 @@ export async function confirmApproval(presignOrigin: string, siteOrigin: string,
   }
   if (d.payloadHash !== payloadHash || d.type !== request.type) return { ok: false, reason: "the approval is for a different request, so nothing was sent to your wallet." };
   if (request.walletAddress !== null && d.walletAddress !== request.walletAddress) return { ok: false, reason: "the approval is for another wallet, so nothing was sent to your wallet." };
+  // A transaction request that names no wallet: the approved wallet must be one the captured bytes themselves require a
+  // signature from (checked here, not only by the server's analysis). A message names no signers, so it has no such check.
+  if (request.walletAddress === null && request.type === "TRANSACTION" && !transactionRequiresSignatureFrom(request, d.walletAddress)) return { ok: false, reason: "the approval is for a wallet this transaction does not need a signature from, so nothing was sent to your wallet." };
   if (d.targetOrigin !== siteOrigin) return { ok: false, reason: "the approval is for another site, so nothing was sent to your wallet." };
 
   // The signature (plan A2-04): over this challenge and the values checked above, by a key pinned for this origin.
