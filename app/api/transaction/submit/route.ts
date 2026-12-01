@@ -5,6 +5,7 @@ import { ok } from "@/lib/api/response";
 import { verifyPreparedForSubmit } from "@/lib/guard/prepare";
 import { verifyApprovalForSubmit } from "@/lib/presign/signing";
 import { sessionIdFrom } from "@/lib/presign/tokens";
+import { previousSubmission, rememberSubmission } from "@/lib/transaction/submissions";
 import { NOT_BOUND_MESSAGE, submitAnalyzedTransaction } from "@/lib/transaction/submit";
 import { signedTransactionSchema } from "@/lib/validation/schemas";
 
@@ -20,8 +21,13 @@ export const maxDuration = 60;
 export const POST = withApi({ name: "tx-submit", limit: 5, windowMs: 60_000 }, async (request) => {
   assertSameOriginRequest(request);
   const body = signedTransactionSchema.parse(await readJsonBody(request, 16_000));
+  // The same signed bytes again (a client that lost the first response): the first relay's result, nothing sent twice.
+  const previous = await previousSubmission("tx", body.signedTransaction);
+  if (previous) return ok({ ...previous, replayed: true });
   if (body.approvalToken) await verifyApprovalForSubmit(body.approvalToken, sessionIdFrom(request), body.signedTransaction, body.expectedMessageHash);
   else if (body.preparedToken) await verifyPreparedForSubmit(body.preparedToken, body.signedTransaction, body.expectedMessageHash);
   else throw new AppError("SECURITY_BLOCK", NOT_BOUND_MESSAGE, { reason: "NOT_BOUND" });
-  return ok(await submitAnalyzedTransaction(body.signedTransaction, body.expectedMessageHash));
+  const result = await submitAnalyzedTransaction(body.signedTransaction, body.expectedMessageHash);
+  await rememberSubmission("tx", body.signedTransaction, result);
+  return ok(result);
 });

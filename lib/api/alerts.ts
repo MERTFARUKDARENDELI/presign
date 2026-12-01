@@ -9,7 +9,7 @@
 import { deploymentEnvironment } from "./environment";
 
 /** Warnings worth waking someone for; every error-level event alerts too. */
-export const ALERT_EVENTS = new Set(["api.upstream_error", "shared_store.unavailable", "presign.ai_contradiction_dropped"]);
+export const ALERT_EVENTS = new Set(["api.upstream_error", "shared_store.unavailable", "presign.ai_contradiction_dropped", "rpc.circuit_open"]);
 export const ALERT_INTERVAL_MS = 10 * 60_000;
 
 const lastSent = new Map<string, { at: number; held: number }>();

@@ -31,6 +31,8 @@ export class RpcRequestError extends Error {
     readonly rpcCode?: number,
     /** This provider cannot serve the request (rejected key, plan, routing); the next provider may. Not retried on the same provider. */
     readonly providerSpecific = false,
+    /** The provider did not answer usefully (timeout, network, HTTP 5xx or a rejected key, malformed body): counts toward its circuit breaker. */
+    readonly transport = false,
   ) {
     super(message);
     this.name = "RpcRequestError";
@@ -80,6 +82,62 @@ export function rpcSlotUsage(): Record<string, { active: number; waiting: number
   return Object.fromEntries([...slots].map(([name, s]) => [name, { active: s.active, waiting: s.waiting.length }]));
 }
 
+/**
+ * Circuit breaker per provider and server instance (plan A3-11). After RPC_FAILURES_TO_OPEN transport failures in a
+ * row (timeout, network error, HTTP 5xx, a rejected key, a malformed answer) the provider is skipped for RPC_OPEN_MS:
+ * calls go straight to the next provider, or fail at once when none is left, instead of each spending its timeout and
+ * retries on a provider that is down. Then one call is let through as a probe: an answer closes the circuit, another
+ * transport failure opens it again. Any answer from the provider (a rate limit, a rejected request, a missing method)
+ * means it is up and does not count. Failing fast changes nothing about results: data that could not be read is still
+ * reported as unavailable, never as safe.
+ */
+export const RPC_FAILURES_TO_OPEN = 5;
+export const RPC_OPEN_MS = 30_000;
+
+interface Circuit {
+  failures: number;
+  openUntil: number;
+  probing: boolean;
+}
+const circuits = new Map<RpcProvider["name"], Circuit>();
+const circuitOf = (name: RpcProvider["name"]) => {
+  let c = circuits.get(name);
+  if (!c) circuits.set(name, (c = { failures: 0, openUntil: 0, probing: false }));
+  return c;
+};
+
+/** Whether a call may use the provider now; after the open period, only one probe at a time. */
+function admitted(name: RpcProvider["name"], now: number): boolean {
+  const c = circuitOf(name);
+  if (c.openUntil === 0) return true;
+  if (now < c.openUntil || c.probing) return false;
+  c.probing = true;
+  return true;
+}
+
+function providerAnswered(name: RpcProvider["name"]) {
+  circuits.set(name, { failures: 0, openUntil: 0, probing: false });
+}
+
+function providerFailed(name: RpcProvider["name"], now: number) {
+  const c = circuitOf(name);
+  c.failures++;
+  if (c.probing || c.failures >= RPC_FAILURES_TO_OPEN) {
+    if (c.openUntil === 0 || c.probing) logger.warn("rpc.circuit_open", { provider: name, failures: c.failures });
+    c.openUntil = now + RPC_OPEN_MS;
+  }
+  c.probing = false;
+}
+
+/** Providers whose circuit is open in this instance (for /api/health; names only). */
+export function openRpcCircuits(now: number = Date.now()): string[] {
+  return [...circuits].filter(([, c]) => c.openUntil !== 0 && (now < c.openUntil || c.probing)).map(([name]) => name);
+}
+
+export function resetRpcCircuits(): void {
+  circuits.clear();
+}
+
 let requestId = 0;
 
 async function callProvider<T>(
@@ -99,25 +157,26 @@ async function callProvider<T>(
     });
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    throw new RpcRequestError(timedOut ? "RPC request timed out" : "RPC network error", true);
+    throw new RpcRequestError(timedOut ? "RPC request timed out" : "RPC network error", true, undefined, false, true);
   }
 
   if (!response.ok) {
     const retryable = response.status === 429 || response.status >= 500;
     // Any other HTTP rejection is about this provider, not the request: 401/403 for an invalid, expired or revoked
     // key, 402/404/405 for a plan or URL problem. A request with bad params comes back as a JSON-RPC error instead.
-    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable, undefined, !retryable);
+    // A rate limit (429) means the provider is up: it does not count toward the breaker.
+    throw new RpcRequestError(`RPC HTTP ${response.status}`, retryable, undefined, !retryable, response.status !== 429);
   }
 
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    throw new RpcRequestError("RPC returned malformed JSON", true);
+    throw new RpcRequestError("RPC returned malformed JSON", true, undefined, false, true);
   }
 
   if (!body || typeof body !== "object") {
-    throw new RpcRequestError("RPC returned malformed response", true);
+    throw new RpcRequestError("RPC returned malformed response", true, undefined, false, true);
   }
   const obj = body as { result?: unknown; error?: { code?: number; message?: string } };
   if (obj.error) {
@@ -128,7 +187,7 @@ async function callProvider<T>(
     throw new RpcRequestError(`RPC error ${code ?? "?"}: ${String(obj.error.message ?? "").slice(0, 200)}`, retryable, code, code === -32601);
   }
   if (!("result" in obj)) {
-    throw new RpcRequestError("RPC response missing result", true);
+    throw new RpcRequestError("RPC response missing result", true, undefined, false, true);
   }
   return obj.result as T;
 }
@@ -156,14 +215,24 @@ export async function rpcCall<T>(
   for (let index = 0; index < providers.length; index++) {
     const provider = providers[index];
     for (let attempt = 0; attempt <= retries; attempt++) {
+      // A provider that is down is skipped without spending this call's timeout and retries on it.
+      if (!admitted(provider.name, Date.now())) {
+        lastError = new RpcRequestError("RPC provider circuit open", true);
+        break;
+      }
       try {
         const result = await inSlot(provider.name, () => callProvider<T>(provider, method, params, timeoutMs));
+        providerAnswered(provider.name);
         if (index > 0) {
           logger.warn("rpc.fallback_used", { method, provider: provider.name });
         }
         return { result, source: provider.source, fallbackUsed: index > 0 };
       } catch (error) {
         lastError = error instanceof RpcRequestError ? error : new RpcRequestError("RPC failure", true);
+        if (lastError.transport) providerFailed(provider.name, Date.now());
+        // A full local queue says nothing about the provider: a probe that never reached it is released, not counted.
+        else if (lastError.message === "RPC queue full") circuitOf(provider.name).probing = false;
+        else providerAnswered(provider.name);
         if (lastError.providerSpecific) break;
         if (!lastError.retryable) {
           // Deterministic error (bad params, not found): another provider will answer the same.

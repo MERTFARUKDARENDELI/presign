@@ -8,6 +8,7 @@ import { sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
 import { approvalSigningStatus } from "@/lib/presign/approval-signer";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
+import { openRpcCircuits } from "@/lib/solana/client";
 import { clusterConfigError, getCluster, isHeliusConfigured } from "@/lib/solana/config";
 
 /** Capability status for the UI. Reports only booleans and status enums — never secrets, and never calls the AI provider. */
@@ -21,6 +22,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     cluster,
     clusterError,
     helius: isHeliusConfigured(),
+    // RPC providers this instance is skipping after repeated failures (plan A3-11): names only, never a URL or key.
+    rpcCircuitsOpen: openRpcCircuits(),
     publicRpcFallback: process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true",
     // RugCheck indexes mainnet only, so it is inactive on devnet.
     rugcheck: process.env.RUGCHECK_DISABLED !== "true" && cluster === "mainnet-beta",
