@@ -146,15 +146,60 @@ function parsedToInstruction(entry: Raw, parentIndex: number, out: DecodedTransa
   };
 }
 
+/**
+ * Deepest runtime stack height: 9 with SIMD-0268 (eight nested calls, gate 6TkHkRmP7JZy1fdM6fg5uXn76wChQBWGokHBJzrLB3mj),
+ * 5 before it. Presign accepts the new limit on every cluster: a height up to 9 is placed in the tree, never cut off,
+ * so a call at depth 5 to 8 is decoded and judged like any other (an analyzer that stops at depth 4 would miss it).
+ */
+export const MAX_STACK_HEIGHT = 9;
+
+export interface InnerApplyResult {
+  applied: number;
+  /** Records that could not be decoded (their effects are unknown). */
+  malformed: number;
+  /** Records that could not be placed in the call tree (a level may be missing). */
+  unplaced: number;
+}
+
+function decodeRecord(item: Raw, parentIndex: number, stackHeight: number | null, keys: (string | null)[], decoded: DecodedTransaction): DecodedInstruction | null {
+  try {
+    if (item && typeof item === "object" && "parsed" in item) return parsedToInstruction(item, parentIndex, decoded);
+    if (item && typeof item.programIdIndex === "number" && Array.isArray(item.accounts) && typeof item.data === "string") {
+      const programId = keys[item.programIdIndex];
+      const accounts = (item.accounts as number[]).map((i) => keys[i]);
+      if (programId && accounts.every((a): a is string => typeof a === "string")) return decodeInnerRaw(programId, accounts, bs58.decode(item.data), parentIndex, stackHeight, decoded);
+    } else if (item && typeof item.programId === "string" && Array.isArray(item.accounts) && typeof item.data === "string") {
+      const accounts = item.accounts as unknown[];
+      if (accounts.every((a): a is string => typeof a === "string")) return decodeInnerRaw(item.programId, accounts, bs58.decode(item.data), parentIndex, stackHeight, decoded);
+    }
+  } catch {
+    // Undecodable data or an invalid key: counted as malformed below, never guessed.
+  }
+  return null;
+}
+
+/** A height the runtime can produce for an inner record: 2 (called by a top-level instruction) to MAX_STACK_HEIGHT. */
+function validHeight(h: unknown): h is number {
+  return typeof h === "number" && Number.isInteger(h) && h >= 2 && h <= MAX_STACK_HEIGHT;
+}
+
 export function applyInnerInstructions(
   decoded: DecodedTransaction,
   raw: unknown,
   source: "SIMULATION" | "EXECUTED",
-): { applied: number; malformed: number } {
-  if (!Array.isArray(raw)) return { applied: 0, malformed: 0 };
+): InnerApplyResult {
+  const tree = decoded.cpiTree ?? { maxDepth: 0, unplaced: 0, heightsReported: false };
+  decoded.cpiTree = tree;
+  if (!Array.isArray(raw)) return { applied: 0, malformed: 0, unplaced: 0 };
   const keys = decoded.accounts.map((a) => a.address);
+  const txFlags = new Map(decoded.accounts.filter((a) => a.address).map((a) => [a.address as string, a]));
   let applied = 0;
   let malformed = 0;
+  let unplaced = 0;
+  // Old records (and some RPCs) carry no stack heights at all: the calls are still decoded and judged, only their
+  // depth is unknown. A height on some records but not others is an inconsistency, and those records are unplaced.
+  const heightsReported = raw.some((g) => Array.isArray((g as Raw)?.instructions) && ((g as Raw).instructions as Raw[]).some((i) => typeof i?.stackHeight === "number"));
+  if (heightsReported) tree.heightsReported = true;
 
   for (const group of raw) {
     const g = group as Raw;
@@ -163,35 +208,52 @@ export function applyInnerInstructions(
       malformed++;
       continue;
     }
+    // Records come in execution order. Each one is called by the latest record one level up, or by the top-level
+    // instruction at height 2; a record can go one level deeper than the previous one, or back up any number of levels.
+    // callers[h] is the latest record at height h: its index, or "lost" when it could not be decoded (its level is
+    // known, its identity is not). A record whose caller is absent cannot be placed: a level is missing.
+    let previous = 1;
+    const callers: (number | "lost" | undefined)[] = [];
     for (const item of g.instructions as Raw[]) {
-      let decodedIx: DecodedInstruction | null = null;
-      const stackHeight = typeof item?.stackHeight === "number" ? item.stackHeight : null;
-      try {
-        if (item && typeof item === "object" && "parsed" in item) {
-          decodedIx = parsedToInstruction(item, parentIndex, decoded);
-        } else if (item && typeof item.programIdIndex === "number" && Array.isArray(item.accounts) && typeof item.data === "string") {
-          const programId = keys[item.programIdIndex];
-          const accounts = (item.accounts as number[]).map((i) => keys[i]);
-          if (programId && accounts.every((a): a is string => typeof a === "string")) {
-            decodedIx = decodeInnerRaw(programId, accounts, bs58.decode(item.data), parentIndex, stackHeight, decoded);
-          }
-        } else if (item && typeof item.programId === "string" && Array.isArray(item.accounts) && typeof item.data === "string") {
-          const accounts = item.accounts as unknown[];
-          if (accounts.every((a): a is string => typeof a === "string")) {
-            decodedIx = decodeInnerRaw(item.programId, accounts, bs58.decode(item.data), parentIndex, stackHeight, decoded);
-          }
+      const reported = typeof item?.stackHeight === "number" ? item.stackHeight : null;
+      // Depth known: a valid height that does not skip a level from where the stack can be.
+      let levelKnown = false;
+      let callerIndex: number | null | undefined;
+      if (heightsReported) {
+        if (!validHeight(reported)) {
+          // Missing among reported heights, out of range or not an integer: no level to put it on.
+          unplaced++;
+        } else {
+          levelKnown = true;
+          const caller = reported === 2 ? null : reported > previous + 1 ? undefined : callers[reported - 1];
+          if (caller === undefined) unplaced++; // a skipped level: the record that made this call is missing
+          else callerIndex = caller === "lost" ? undefined : caller;
+          callers.length = reported + 1;
+          callers[reported] = undefined;
+          previous = reported;
         }
-      } catch {
-        decodedIx = null;
       }
+
+      const decodedIx = decodeRecord(item, parentIndex, reported, keys, decoded);
       if (!decodedIx) {
         malformed++;
+        if (levelKnown) callers[reported as number] = "lost";
         continue;
       }
-      decoded.innerInstructions.push({ ...decodedIx, index: decoded.innerInstructions.length });
+      const index = decoded.innerInstructions.length;
+      const accounts = decodedIx.accounts.map((a) => {
+        const flags = a.address ? txFlags.get(a.address) : undefined;
+        return { ...a, txSigner: flags?.signer === true, txWritable: flags?.writable === true };
+      });
+      decoded.innerInstructions.push({ ...decodedIx, index, accounts, ...(callerIndex !== undefined ? { callerIndex } : {}) });
+      if (levelKnown) {
+        callers[reported as number] = index;
+        tree.maxDepth = Math.max(tree.maxDepth, (reported as number) - 1);
+      }
       applied++;
     }
   }
+  tree.unplaced += unplaced;
 
   const seen = new Set(decoded.programs.map((p) => p.programId));
   for (const ix of decoded.innerInstructions) {
@@ -200,15 +262,17 @@ export function applyInnerInstructions(
     decoded.programs.push({ programId: ix.programId, name: ix.programName, trust: ix.programTrust });
   }
   if (applied > 0) decoded.innerInstructionsSource = source;
-  return { applied, malformed };
+  return { applied, malformed, unplaced };
 }
 
 /**
- * Records `applyInnerInstructions` could not decode are calls whose effects are unknown, so the effects
- * they belong to cannot be COMPLETE. Adds a note to `effects` and returns true when there are any.
+ * Inner records `applyInnerInstructions` could not decode are calls whose effects are unknown, and records it could
+ * not place in the call tree mean a call may be missing; either way the effects cannot be COMPLETE. Adds a note to
+ * `effects` and returns true when there are any.
  */
-export function noteMalformedInner(result: { malformed: number }, effects: TransactionEffects): boolean {
-  if (result.malformed === 0) return false;
-  effects.notes.push(`${result.malformed} inner (CPI) instruction record(s) could not be decoded; what they do is not shown.`);
-  return true;
+export function noteIncompleteInner(result: { malformed: number; unplaced?: number }, effects: TransactionEffects): boolean {
+  const unplaced = result.unplaced ?? 0;
+  if (result.malformed > 0) effects.notes.push(`${result.malformed} inner (CPI) instruction record(s) could not be decoded; what they do is not shown.`);
+  if (unplaced > 0) effects.notes.push(`${unplaced} inner (CPI) instruction record(s) could not be placed in the call tree (a skipped or impossible call depth): a call may be missing, so what this transaction does cannot be fully verified.`);
+  return result.malformed > 0 || unplaced > 0;
 }

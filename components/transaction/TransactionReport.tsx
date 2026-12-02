@@ -86,7 +86,10 @@ export function TransactionReport({ analysis, symbols = {} }: { analysis: Transa
         {decoded.innerInstructions.length > 0 && (
           <div className="mt-5 border-t border-zinc-800 pt-4">
             <h4 className="text-sm font-semibold text-zinc-200">Internal program calls (CPI)</h4>
-            <p className="mb-2 text-xs text-zinc-500">From {decoded.innerInstructionsSource === "EXECUTED" ? "the executed transaction" : "the simulation"}.</p>
+            <p className="mb-2 text-xs text-zinc-500">
+              From {decoded.innerInstructionsSource === "EXECUTED" ? "the executed transaction" : "the simulation"}.
+              {decoded.cpiTree && (decoded.cpiTree.heightsReported ? ` Deepest call: ${decoded.cpiTree.maxDepth} level${decoded.cpiTree.maxDepth === 1 ? "" : "s"} below its instruction.` : " Call depth not reported.")}
+            </p>
             <InnerInstructionList instructions={decoded.innerInstructions} />
           </div>
         )}

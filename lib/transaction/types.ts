@@ -25,6 +25,14 @@ export interface InstructionAccountRef {
   address: string | null;
   signer: boolean;
   writable: boolean;
+  /**
+   * CPI (inner) instructions only, plan A5-02: the privileges the transaction itself gives this account. RPC does not
+   * report a call's own flags, but they are bounded by these at every depth: a call can never write an account the
+   * transaction does not mark writable, and a wallet's signature reaches a call only if the wallet signs the
+   * transaction. (A program can also sign for its own PDAs at any depth with invoke_signed; RPC does not show that.)
+   */
+  txSigner?: boolean;
+  txWritable?: boolean;
 }
 
 export interface DecodedInstruction {
@@ -41,7 +49,14 @@ export interface DecodedInstruction {
   dataLength: number;
   /** For inner (CPI) instructions: index of the top-level instruction that invoked it. */
   parentIndex?: number;
+  /** Runtime stack height as reported by RPC: 1 is a top-level instruction, 2 a call it makes, up to 9 (SIMD-0268). */
   stackHeight?: number | null;
+  /**
+   * For inner (CPI) instructions placed in the call tree (plan A5-02): index in `innerInstructions` of the call that
+   * made this one, or null when the top-level instruction `parentIndex` made it. Absent when the caller is not known
+   * (no stack heights reported, the caller's record could not be decoded, or this record could not be placed).
+   */
+  callerIndex?: number | null;
   /**
    * Base64 instruction data, kept for undecoded instructions so a later pass (Anchor IDL) can decode
    * them, and for Squads CPI instructions so the multisig analysis can read votes cast through a program.
@@ -144,6 +159,22 @@ export interface DecodedTransaction {
   /** CPI instructions, when known from simulation or the executed transaction record. */
   innerInstructions: DecodedInstruction[];
   innerInstructionsSource: "SIMULATION" | "EXECUTED" | "NONE";
+  /** The shape of the CPI call tree (plan A5-02); absent until inner instructions are applied. */
+  cpiTree?: CpiTreeSummary;
+}
+
+/**
+ * How deep the calls go and whether every inner record could be placed in the call tree. SIMD-0268 allows 8 nested
+ * calls (stack height 9) once its feature gate is active; 4 before. A record that cannot be placed (a skipped level,
+ * a height out of range, a height missing while others have one) means a call may be missing from what was decoded.
+ */
+export interface CpiTreeSummary {
+  /** Deepest nesting placed: 1 = called by a top-level instruction, 8 = the SIMD-0268 limit. 0 when none. */
+  maxDepth: number;
+  /** Inner records that could not be placed in the call tree. Any makes the analysis PARTIAL (TX_CPI_DEPTH_UNVERIFIED). */
+  unplaced: number;
+  /** False when the RPC reported no stack heights at all: the calls are listed, but their depth is unknown. */
+  heightsReported: boolean;
 }
 
 export interface SolBalanceChange {

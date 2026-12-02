@@ -118,6 +118,7 @@ export const RULE_CATALOG: RuleEntry[] = [
   { code: "TX_MINT_AUTHORITY_CHANGE", family: "transaction", severity: "MEDIUM", when: "A mint or freeze authority changes." },
   { code: "TX_DURABLE_NONCE", family: "transaction", severity: "MEDIUM", when: "The transaction uses a durable nonce, or carries an offline signature through a durable-nonce replacement (Anza programmatic signer, Blueshift Vector), and does not expire with its blockhash." },
   { code: "TX_CPI_GUARD_DISABLED", family: "transaction", severity: "MEDIUM", when: "Token-2022 CPI Guard is disabled." },
+  { code: "TX_CPI_DEPTH_UNVERIFIED", family: "transaction", severity: "MEDIUM", when: "An inner (CPI) call could not be placed in the call tree (a skipped level, or a depth beyond the eight SIMD-0268 allows): a call may be missing, so the analysis is partial." },
   { code: "TX_MEMO_SUSPICIOUS_LINK", family: "transaction", severity: "MEDIUM", when: "A memo contains a link with phishing traits (links are always shown defanged)." },
   { code: "TX_UNKNOWN_PROGRAM", family: "transaction", severity: "LOW", when: "An unverified program is called." },
   { code: "TX_SIMULATION_FAILED", family: "transaction", severity: "LOW", when: "The simulation fails; balance changes cannot be observed." },

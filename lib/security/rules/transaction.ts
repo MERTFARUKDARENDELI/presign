@@ -5,6 +5,7 @@ import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
 import { envelopeEvidence, envelopeLabel } from "@/lib/transaction/offline-signers";
+import { MAX_STACK_HEIGHT } from "@/lib/transaction/inner";
 import { boundedOutflow, walletNetChanges } from "@/lib/transaction/effects";
 import type { DecodedInstruction, DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
 import { buildAssessment } from "../engine";
@@ -157,6 +158,20 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
     statuses.push("PARTIAL");
   } else {
     statuses.push("COMPLETE");
+  }
+
+  // Plan A5-02: every inner (CPI) record must sit one level below a call that is there. A skipped or impossible
+  // level means a call may be missing from what was decoded, so the analysis is PARTIAL, never COMPLETE.
+  const tree = decoded.cpiTree;
+  if (tree && tree.unplaced > 0) {
+    statuses.push("PARTIAL");
+    const id = ev({
+      source: decoded.innerInstructionsSource === "EXECUTED" ? "ONCHAIN_RPC" : "SIMULATION",
+      label: "Inner (CPI) call tree",
+      observed: `${tree.unplaced} record(s) not placed; deepest placed call ${tree.maxDepth} level(s) down`,
+      condition: `each call one level below the call that made it, at most ${MAX_STACK_HEIGHT - 1} levels (SIMD-0268)`,
+    });
+    signals.push({ code: "TX_CPI_DEPTH_UNVERIFIED", title: "Call depth could not be verified", description: "Some of the program calls this transaction makes could not be placed in its call tree (a level is skipped or impossible). A call may be missing from what is shown, so its effect cannot be fully verified.", severity: "MEDIUM", evidenceIds: [id] });
   }
 
   const envelope = decoded.offlineSigner ?? null;

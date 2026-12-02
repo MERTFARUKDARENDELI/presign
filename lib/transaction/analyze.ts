@@ -17,7 +17,7 @@ import { mergeRisk } from "@/lib/presign/context-rules";
 import { receivedTokenSignals } from "@/lib/presign/received-tokens";
 import { recipientHistorySignals } from "@/lib/presign/recipient-history";
 import { decodeTransaction } from "./decoder";
-import { applyInnerInstructions, noteMalformedInner } from "./inner";
+import { applyInnerInstructions, noteIncompleteInner } from "./inner";
 import { parseTransactionInput } from "./input";
 import { effectsFromMeta, fetchExecutedTransaction, resolveLookupTables, simulateTransaction } from "./simulate";
 import type { DecodedTransaction, TransactionAnalysis, TransactionEffects } from "./types";
@@ -58,7 +58,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     const fromMeta = effectsFromMeta(keys, executed.meta, executed.slot);
     effects = fromMeta.effects;
     owners = fromMeta.tokenAccountOwners;
-    if (noteMalformedInner(inner, effects)) effectsStatus = "PARTIAL";
+    if (noteIncompleteInner(inner, effects)) effectsStatus = "PARTIAL";
   } else {
     tx = parsed.transaction;
     messageHash = await messageHashOfTx(parsed.bytes);
@@ -69,7 +69,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
       effects = sim.effects;
       owners = sim.tokenAccountOwners;
       effectsStatus = sim.effectsStatus;
-      if (noteMalformedInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
+      if (noteIncompleteInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
       fillTransferMints(decoded, sim.tokenAccountMints);
     } catch (error) {
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") throw error;
