@@ -3,6 +3,7 @@ import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { JUPITER_PREDICTION_PROGRAM_ID } from "@/lib/solana/constants";
 import { decodeJupiterPrediction, JUPITER_PREDICTION_IX } from "@/lib/trade/jupiter-prediction";
+import type { PredictionOrder } from "@/lib/trade/types";
 import { decodeInnerRaw, decodeTransaction } from "@/lib/transaction/decoder";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import fixture from "../fixtures/jupiter-prediction-2026-12-02.json";
@@ -151,7 +152,7 @@ describe("Jupiter Prediction orders executed on mainnet", () => {
     const [ix] = predictionIxs(d);
     expect(ix).toMatchObject({ type: "jupiterPrediction:createOrder2", parsed: true });
     expect(d.trades).toHaveLength(1);
-    const trade = d.trades?.[0];
+    const trade = d.trades?.[0] as PredictionOrder | undefined;
     expect(trade).toMatchObject({ side, action, owner: d.feePayer, settlementMint: JUPUSD, contractUnit: "micro" });
     expect(trade?.owner).toBe(accountOf(ix, "owner"));
     expect(trade?.marketResult).toBe(marketResultPda(trade?.marketId ?? ""));

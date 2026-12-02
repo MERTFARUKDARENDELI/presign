@@ -53,4 +53,63 @@ export interface PredictionOrder {
   marketResult: string | null;
 }
 
-export type TradeIntent = PredictionOrder;
+/** What a Jupiter Perpetuals instruction asks the program to do with a position. */
+export type PerpAction =
+  | "INCREASE"
+  | "DECREASE"
+  | "LIMIT_ORDER"
+  | "TAKE_PROFIT_STOP_LOSS"
+  | "UPDATE_LIMIT_ORDER"
+  | "UPDATE_TPSL"
+  | "UPDATE_DECREASE_REQUEST";
+
+/** An order on Jupiter Perpetuals (the JLP pool): open, grow, shrink or close a leveraged position, or set a trigger. */
+export interface PerpOrder {
+  kind: "perp-order";
+  venue: "jupiter-perps";
+  /** Top-level instruction index; for a CPI, the top-level instruction that invoked it. */
+  instruction: number;
+  cpi?: boolean;
+  /** The program's instruction name, e.g. "instantIncreasePosition". */
+  instructionName: string;
+  action: PerpAction;
+  owner: string | null;
+  /** The traded asset ("SOL", "ETH", "BTC"), from the position's custody account; null when not one of the pool's. */
+  market: string | null;
+  marketCustody: string | null;
+  side: "LONG" | "SHORT" | null;
+  /**
+   * "instruction": the instruction states the side. "position-account": derived from the position address, which the
+   * program computes from owner, pool, custody, collateral custody and the side byte. null: neither was available.
+   */
+  sideSource: "instruction" | "position-account" | null;
+  /** Asset that backs the position (the collateral custody's), e.g. "SOL" for a SOL long, "USDC" for a short. */
+  collateralAsset: string | null;
+  /** Change in position size, micro-USD. 0 with `entirePosition` means the whole position. */
+  sizeUsdMicro: string | null;
+  /** Collateral taken out (decreases), micro-USD. */
+  collateralUsdDeltaMicro: string | null;
+  entirePosition: boolean | null;
+  /** What the user puts in for an increase or limit order: raw units of `mint`. */
+  input: { mint: string | null; amountRaw: string; source: "collateralTokenDelta" | "preSwapAmountIn" } | null;
+  /** The worst price the order accepts, micro-USD (max when buying, min when selling). */
+  priceLimitMicroUsd: string | null;
+  /** True when that limit cannot stop any fill: u64::MAX when buying, 0 when selling. null when unknown. */
+  priceLimitUnbounded: boolean | null;
+  triggerPriceMicroUsd: string | null;
+  triggerAboveThreshold: boolean | null;
+  /** Where a decrease, close or TP/SL pays out. */
+  receivingAccount: string | null;
+  desiredMint: string | null;
+  /** Whether `receivingAccount` is the owner's associated token account for `desiredMint`. null when unknown. */
+  receivingAccountIsOwnerAta: boolean | null;
+  /**
+   * A floor on the leverage this order opens with, one decimal (e.g. "92.9"). It is size ÷ an upper bound on the
+   * input's dollar value, so the real leverage is never lower. null when the bytes give no such bound.
+   */
+  leverageAtLeast: string | null;
+  /** How the input was valued for `leverageAtLeast`. */
+  leverageBasis: string | null;
+}
+
+export type TradeIntent = PredictionOrder | PerpOrder;

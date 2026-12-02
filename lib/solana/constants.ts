@@ -12,6 +12,10 @@ export const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 export const MEMO_V1_PROGRAM_ID = "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo";
 /** Jupiter Prediction Market (YES/NO contracts), the program behind api.jup.ag/prediction/v1. */
 export const JUPITER_PREDICTION_PROGRAM_ID = "3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp";
+/** Jupiter Perpetuals (JLP pool), the program behind perps-api.jup.ag. */
+export const JUPITER_PERPS_PROGRAM_ID = "PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu";
+/** Native program that verifies Ed25519 signatures listed in its instruction (Jupiter Perps uses it for signed prices). */
+export const ED25519_PROGRAM_ID = "Ed25519SigVerify111111111111111111111111111";
 export const BPF_LOADER_UPGRADEABLE_ID = "BPFLoaderUpgradeab1e11111111111111111111111";
 export const BUBBLEGUM_PROGRAM_ID = "BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY";
 export const METAPLEX_CORE_PROGRAM_ID = "CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d";
@@ -59,6 +63,10 @@ export const KNOWN_PROGRAMS: Record<string, KnownProgram> = {
   metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s: { name: "Metaplex Token Metadata", trust: "known" },
   JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: { name: "Jupiter Aggregator v6", trust: "known" },
   [JUPITER_PREDICTION_PROGRAM_ID]: { name: "Jupiter Prediction Market", trust: "known" },
+  [JUPITER_PERPS_PROGRAM_ID]: { name: "Jupiter Perpetuals", trust: "known" },
+  // Owns the price accounts the Jupiter Perps custodies name as their oracle (checked on chain 2026-12-03).
+  DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e: { name: "Jupiter Doves Oracle", trust: "known" },
+  [ED25519_PROGRAM_ID]: { name: "Ed25519 Signature Verify", trust: "core" },
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { name: "Orca Whirlpools", trust: "known" },
   "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { name: "Raydium AMM v4", trust: "known" },
   CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { name: "Raydium CLMM", trust: "known" },
