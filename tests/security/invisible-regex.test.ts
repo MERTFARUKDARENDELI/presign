@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { cleanName } from "@/lib/presign/connection";
 import { analyzeMessage } from "@/lib/presign/message";
@@ -13,6 +14,19 @@ const INVISIBLE_LITERAL = /[­​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
 describe("hidden-character classes", () => {
   it("contain no literal invisible character in the source", () => {
     for (const f of ["lib/presign/connection.ts", "lib/presign/message.ts"]) expect(INVISIBLE_LITERAL.test(readFileSync(f, "utf8")), f).toBe(false);
+  });
+
+  it("no source file anywhere contains a literal invisible or bidi character (2026-12-02: watchtower, mcp, well-known tokens had some)", () => {
+    // Built from code points, so this test file adds none of its own.
+    const literal = new RegExp(`[${[[0xad, 0xad], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff, 0xfeff]].map(([a, b]) => `${String.fromCharCode(a)}-${String.fromCharCode(b)}`).join("")}]`);
+    const walk = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const full = path.join(dir, name);
+        return statSync(full).isDirectory() ? walk(full) : /\.(ts|tsx|mjs|js)$/.test(name) ? [full] : [];
+      });
+    const files = ["lib", "app", "components", "watchtower", "mcp", path.join("extension", "src"), "scripts"].flatMap((d) => walk(d));
+    expect(files.length).toBeGreaterThan(200);
+    for (const f of files) expect(literal.test(readFileSync(f, "utf8")), f).toBe(false);
   });
 
   it.each(HIDDEN.map((c) => [`U+${c.toString(16).toUpperCase().padStart(4, "0")}`, c]))("%s is removed from a connection name and flagged in a message", (_, c) => {

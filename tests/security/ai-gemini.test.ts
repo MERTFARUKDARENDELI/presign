@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as health } from "@/app/api/health/route";
-import { DEFAULT_GEMINI_MODEL, diagnoseGemini, generateWithGemini, resetGeminiDiagnostic } from "@/lib/ai/gemini";
+import { DEFAULT_GEMINI_MODEL, diagnoseGemini, geminiKey, geminiKeyHeldBack, generateWithGemini, resetGeminiDiagnostic } from "@/lib/ai/gemini";
+import { resetAiStatus } from "@/lib/ai/status";
+import { resetRateLimits } from "@/lib/api/rate-limit";
+import { explainSigningFindings } from "@/lib/presign/explain";
+import type { SigningFindings } from "@/lib/presign/types";
 
 // A fake backup key. It must never appear in a URL, an error message or a response.
 const FAKE_KEY = `AIza-test-${"y".repeat(30)}`;
@@ -13,7 +17,11 @@ function stubFetch(impl: (url: string, init?: RequestInit) => Promise<Response>)
 }
 const reply = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
 
-beforeEach(() => resetGeminiDiagnostic());
+beforeEach(() => {
+  resetGeminiDiagnostic();
+  resetAiStatus();
+  resetRateLimits();
+});
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -113,5 +121,51 @@ describe("Gemini backup — the key check (no tokens generated)", () => {
     expect(JSON.parse(text).data.aiBackup).toBe(true);
     expect(text).not.toContain(FAKE_KEY);
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+// Plan A1-11: on Gemini's free tier Google may use requests to improve its products, and an explanation carries the
+// user's findings. Production uses the key only when the operator confirms the paid tier.
+describe("Gemini backup in production needs GEMINI_PAID_TIER=true", () => {
+  const findings = (): SigningFindings => ({ type: "TRANSACTION", application: "x", domain: null, riskLevel: "MEDIUM", riskScore: 50, analysisStatus: "COMPLETE", technicalValidation: "VALID", signals: [{ code: "TX_TOKEN_OUTFLOW", severity: "MEDIUM", title: "Tokens leave", description: "d" }], whatHappens: [], assetMovements: [], authorityChanges: [], programs: [], simulation: "", multisig: [] });
+  const geminiText = () => reply({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Risk: MEDIUM\nTokens leave your wallet." }] } }] });
+
+  it("without the confirmation the key is held back: no backup call, health says so", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GEMINI_API_KEY", FAKE_KEY);
+    vi.stubEnv("GEMINI_PAID_TIER", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    const f = stubFetch(geminiText());
+    expect(geminiKey()).toBeNull();
+    expect(geminiKeyHeldBack()).toBe(true);
+    const r = await explainSigningFindings(findings());
+    expect(r.unavailableReason).toBe("NOT_CONFIGURED");
+    expect(f).not.toHaveBeenCalled();
+    const data = JSON.parse(await (await health(new Request("http://localhost/api/health", { headers: { "x-forwarded-for": "10.9.9.8" } }))).text()).data;
+    expect(data.aiBackup).toBe(false);
+    expect(data.aiBackupHeldBack).toBe(true);
+  });
+
+  it("with GEMINI_PAID_TIER=true the backup answers when Claude cannot", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GEMINI_API_KEY", FAKE_KEY);
+    vi.stubEnv("GEMINI_PAID_TIER", "true");
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    const f = stubFetch(geminiText());
+    expect(geminiKey()).toBe(FAKE_KEY);
+    expect(geminiKeyHeldBack()).toBe(false);
+    const r = await explainSigningFindings(findings());
+    expect(r.provider).toBe("gemini");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("development uses the key without the confirmation; only the exact value 'true' confirms", () => {
+    vi.stubEnv("GEMINI_API_KEY", FAKE_KEY);
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("GEMINI_PAID_TIER", "");
+    expect(geminiKey()).toBe(FAKE_KEY);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("GEMINI_PAID_TIER", "yes");
+    expect(geminiKey()).toBeNull();
   });
 });

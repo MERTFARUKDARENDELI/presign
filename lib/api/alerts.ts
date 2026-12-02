@@ -6,9 +6,10 @@
  * error code and a redacted, truncated error message: never request bodies,
  * keys or headers. Without the variable nothing is sent.
  */
+import { deploymentEnvironment } from "./environment";
 
 /** Warnings worth waking someone for; every error-level event alerts too. */
-export const ALERT_EVENTS = new Set(["api.upstream_error", "shared_store.unavailable", "presign.ai_contradiction_dropped"]);
+export const ALERT_EVENTS = new Set(["api.upstream_error", "shared_store.unavailable", "presign.ai_contradiction_dropped", "rpc.circuit_open"]);
 export const ALERT_INTERVAL_MS = 10 * 60_000;
 
 const lastSent = new Map<string, { at: number; held: number }>();
@@ -38,7 +39,7 @@ export function queueAlert(level: string, event: string, fields: Record<string, 
   const text = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : null);
   const error = fields?.error && typeof fields.error === "object" ? (fields.error as { message?: unknown }) : null;
   const line = [
-    `Presign ${level.toUpperCase()}: ${event}`,
+    `Presign ${level.toUpperCase()} (${deploymentEnvironment()}): ${event}`,
     text(fields?.route) && `route ${text(fields?.route)}`,
     text(fields?.code) && `code ${text(fields?.code)}`,
     text(error?.message) && `error: ${text(error?.message)}`,

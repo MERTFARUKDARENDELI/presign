@@ -37,6 +37,10 @@ const REACHED_OTHERWISE: Record<string, string> = {
   "/": "the logo and every breadcrumb",
   "/connect": "the Connect wallet button in the header",
   "/extension/review": "opened by the browser extension for a captured request; never navigated to",
+  // Plans A4-03, A4-04: linked from the footer once published (status: final); a 404 while a draft.
+  "/terms": "the footer's legal links, once the text is final",
+  "/privacy": "the footer's legal links, once the text is final",
+  "/privacy/kvkk": "the footer's legal links, once the text is final",
 };
 
 describe("information architecture", () => {

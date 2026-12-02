@@ -1,0 +1,837 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Presign API",
+    "version": "1",
+    "description": "Know exactly what you sign. Deterministic, evidence-based analysis of Solana transactions and Squads proposals before they are signed. Presign never signs and never holds keys for you. Versioning and deprecation: docs/api/versioning.md."
+  },
+  "servers": [
+    {
+      "url": "https://presign-app.vercel.app",
+      "description": "mainnet-beta"
+    },
+    {
+      "url": "https://presign-devnet.vercel.app",
+      "description": "devnet"
+    }
+  ],
+  "paths": {
+    "/api/v1/transaction/analyze": {
+      "post": {
+        "summary": "Analyze a transaction (serialized base64/base58, or a signature) before signing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "walletAddress": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "enum": [
+                          1
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "multisig": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "default": "HIGH",
+                        "type": "string",
+                        "enum": [
+                          "MEDIUM",
+                          "HIGH",
+                          "CRITICAL"
+                        ]
+                      },
+                      "authorityHolders": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "none"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "requireGuardFor": {
+                        "maxItems": 7,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "program-upgrade",
+                            "upgrade-authority",
+                            "program-close",
+                            "token-authority",
+                            "account-reassign",
+                            "admin-transfer",
+                            "admin-action"
+                          ]
+                        }
+                      },
+                      "guards": {
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "minGuardDelaySeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2592000
+                      },
+                      "minTimeLockSeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7776000
+                      },
+                      "minThreshold": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "allowedPrograms": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "spl-token",
+                                "token-2022",
+                                "associated-token",
+                                "compute-budget",
+                                "memo",
+                                "bpf-loader",
+                                "squads"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "allowedRecipients": {
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "outflowLimits": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                        }
+                      },
+                      "requireVerifiedUpgrades": {
+                        "type": "boolean"
+                      },
+                      "forbidDurableNonce": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "input"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The analysis.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "risk",
+                        "gate"
+                      ],
+                      "properties": {
+                        "risk": {
+                          "type": "object",
+                          "required": [
+                            "level",
+                            "status",
+                            "signals"
+                          ],
+                          "properties": {
+                            "level": {
+                              "type": "string",
+                              "enum": [
+                                "SAFE",
+                                "LOW",
+                                "MEDIUM",
+                                "HIGH",
+                                "CRITICAL",
+                                "UNKNOWN"
+                              ],
+                              "description": "Deterministic verdict. UNKNOWN when it could not be established, never SAFE."
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "COMPLETE",
+                                "PARTIAL",
+                                "INSUFFICIENT_DATA",
+                                "UNAVAILABLE"
+                              ],
+                              "description": "How complete the analysis was. PARTIAL or worse never yields the gate no_known_risk."
+                            },
+                            "score": {
+                              "type": "number",
+                              "nullable": true
+                            },
+                            "signals": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "code",
+                                  "severity",
+                                  "title"
+                                ],
+                                "properties": {
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "LOW",
+                                      "MEDIUM",
+                                      "HIGH",
+                                      "CRITICAL"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "gate": {
+                          "type": "string",
+                          "enum": [
+                            "block",
+                            "require_human_review",
+                            "no_known_risk"
+                          ],
+                          "description": "For automated signers: block means do not sign; only no_known_risk may proceed without a person."
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (error.code INVALID_INPUT)."
+          },
+          "429": {
+            "description": "Rate limited; see Retry-After."
+          },
+          "500": {
+            "description": "Unexpected error; no internal detail is returned."
+          },
+          "502": {
+            "description": "An upstream provider (RPC) failed; the result is unavailable, never safe."
+          }
+        }
+      }
+    },
+    "/api/v1/multisig/inspect": {
+      "post": {
+        "summary": "Inspect a Squads proposal, a multisig or a Presign Guard",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "input": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "signer": {
+                    "type": "string"
+                  },
+                  "policy": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "number",
+                        "enum": [
+                          1
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "multisig": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "default": "HIGH",
+                        "type": "string",
+                        "enum": [
+                          "MEDIUM",
+                          "HIGH",
+                          "CRITICAL"
+                        ]
+                      },
+                      "authorityHolders": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "none"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "requireGuardFor": {
+                        "maxItems": 7,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "program-upgrade",
+                            "upgrade-authority",
+                            "program-close",
+                            "token-authority",
+                            "account-reassign",
+                            "admin-transfer",
+                            "admin-action"
+                          ]
+                        }
+                      },
+                      "guards": {
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "minGuardDelaySeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2592000
+                      },
+                      "minTimeLockSeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 7776000
+                      },
+                      "minThreshold": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "allowedPrograms": {
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "spl-token",
+                                "token-2022",
+                                "associated-token",
+                                "compute-budget",
+                                "memo",
+                                "bpf-loader",
+                                "squads"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "allowedRecipients": {
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "outflowLimits": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                        }
+                      },
+                      "requireVerifiedUpgrades": {
+                        "type": "boolean"
+                      },
+                      "forbidDurableNonce": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "input"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "kind proposal or guard-action carries an inspection with risk and gate; multisig and guard carry a setup overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "proposal",
+                            "multisig",
+                            "guard",
+                            "guard-action"
+                          ]
+                        },
+                        "inspection": {
+                          "type": "object",
+                          "properties": {
+                            "risk": {
+                              "type": "object",
+                              "required": [
+                                "level",
+                                "status",
+                                "signals"
+                              ],
+                              "properties": {
+                                "level": {
+                                  "type": "string",
+                                  "enum": [
+                                    "SAFE",
+                                    "LOW",
+                                    "MEDIUM",
+                                    "HIGH",
+                                    "CRITICAL",
+                                    "UNKNOWN"
+                                  ],
+                                  "description": "Deterministic verdict. UNKNOWN when it could not be established, never SAFE."
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "COMPLETE",
+                                    "PARTIAL",
+                                    "INSUFFICIENT_DATA",
+                                    "UNAVAILABLE"
+                                  ],
+                                  "description": "How complete the analysis was. PARTIAL or worse never yields the gate no_known_risk."
+                                },
+                                "score": {
+                                  "type": "number",
+                                  "nullable": true
+                                },
+                                "signals": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "required": [
+                                      "code",
+                                      "severity",
+                                      "title"
+                                    ],
+                                    "properties": {
+                                      "code": {
+                                        "type": "string"
+                                      },
+                                      "severity": {
+                                        "type": "string",
+                                        "enum": [
+                                          "LOW",
+                                          "MEDIUM",
+                                          "HIGH",
+                                          "CRITICAL"
+                                        ]
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "gate": {
+                              "type": "string",
+                              "enum": [
+                                "block",
+                                "require_human_review",
+                                "no_known_risk"
+                              ],
+                              "description": "For automated signers: block means do not sign; only no_known_risk may proceed without a person."
+                            }
+                          }
+                        },
+                        "overview": {
+                          "type": "object"
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (error.code INVALID_INPUT)."
+          },
+          "429": {
+            "description": "Rate limited; see Retry-After."
+          },
+          "500": {
+            "description": "Unexpected error; no internal detail is returned."
+          },
+          "502": {
+            "description": "An upstream provider (RPC) failed; the result is unavailable, never safe."
+          }
+        }
+      }
+    },
+    "/api/v1/token": {
+      "get": {
+        "summary": "Risk of a token mint",
+        "parameters": [
+          {
+            "name": "mint",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The token's risk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "mint",
+                        "risk"
+                      ],
+                      "properties": {
+                        "mint": {
+                          "type": "string"
+                        },
+                        "risk": {
+                          "type": "object",
+                          "required": [
+                            "level",
+                            "status",
+                            "signals"
+                          ],
+                          "properties": {
+                            "level": {
+                              "type": "string",
+                              "enum": [
+                                "SAFE",
+                                "LOW",
+                                "MEDIUM",
+                                "HIGH",
+                                "CRITICAL",
+                                "UNKNOWN"
+                              ],
+                              "description": "Deterministic verdict. UNKNOWN when it could not be established, never SAFE."
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "COMPLETE",
+                                "PARTIAL",
+                                "INSUFFICIENT_DATA",
+                                "UNAVAILABLE"
+                              ],
+                              "description": "How complete the analysis was. PARTIAL or worse never yields the gate no_known_risk."
+                            },
+                            "score": {
+                              "type": "number",
+                              "nullable": true
+                            },
+                            "signals": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "code",
+                                  "severity",
+                                  "title"
+                                ],
+                                "properties": {
+                                  "code": {
+                                    "type": "string"
+                                  },
+                                  "severity": {
+                                    "type": "string",
+                                    "enum": [
+                                      "LOW",
+                                      "MEDIUM",
+                                      "HIGH",
+                                      "CRITICAL"
+                                    ]
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input (error.code INVALID_INPUT)."
+          },
+          "429": {
+            "description": "Rate limited; see Retry-After."
+          },
+          "500": {
+            "description": "Unexpected error; no internal detail is returned."
+          },
+          "502": {
+            "description": "An upstream provider (RPC) failed; the result is unavailable, never safe."
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "summary": "Which capabilities this deployment has (never a secret)",
+        "responses": {
+          "200": {
+            "description": "Capability status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data",
+                    "error"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "environment": {
+                          "type": "string"
+                        },
+                        "cluster": {
+                          "type": "string"
+                        },
+                        "ai": {
+                          "type": "object"
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "error": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see Retry-After."
+          }
+        }
+      }
+    }
+  }
+}

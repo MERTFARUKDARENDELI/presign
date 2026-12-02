@@ -1,6 +1,6 @@
 import type { InspectResult } from "../lib/multisig/types.ts";
 import { firstAddress, policyFor, type PolicyJson } from "../lib/policy/file.ts";
-import type { Alert } from "./core.ts";
+import { SEEN_DATA, seenByKeyboard, seenKeyboard, type Alert } from "./core.ts";
 import { ENV_CHAT } from "./store.ts";
 
 /**
@@ -83,8 +83,32 @@ export async function telegram<T>(cfg: IoConfig, method: string, body: object, d
   return { ok: false, result: null };
 }
 
-export async function sendTelegram(cfg: IoConfig, chat: string, html: string, deps: IoDeps): Promise<boolean> {
-  return (await telegram(cfg, "sendMessage", { chat_id: chat, text: html, parse_mode: "HTML", disable_web_page_preview: true }, deps)).ok;
+export async function sendTelegram(cfg: IoConfig, chat: string, html: string, deps: IoDeps, replyMarkup?: object): Promise<boolean> {
+  return (await telegram(cfg, "sendMessage", { chat_id: chat, text: html, parse_mode: "HTML", disable_web_page_preview: true, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) }, deps)).ok;
+}
+
+/** A button press on a bot message (Telegram callback_query), as far as the "Seen" button needs it. */
+export interface SeenPress {
+  id: string;
+  data?: string;
+  from?: { first_name?: string };
+  message?: { message_id: number; chat: { id: number } };
+}
+
+/**
+ * Someone pressed "Seen" on a critical alert (plan A3-17): the button becomes "Seen by <name> · <time> UTC" for the
+ * whole group, so a critical alert is not left unread because everyone assumed someone else had it. Any other press is
+ * only answered (Telegram expects every press to be).
+ */
+export async function handleSeenPress(cfg: IoConfig, press: SeenPress, deps: IoDeps, now: Date = new Date()): Promise<boolean> {
+  if (press.data !== SEEN_DATA || !press.message) {
+    await telegram(cfg, "answerCallbackQuery", { callback_query_id: press.id }, deps);
+    return false;
+  }
+  const edited = await telegram(cfg, "editMessageReplyMarkup", { chat_id: press.message.chat.id, message_id: press.message.message_id, reply_markup: seenByKeyboard(press.from?.first_name, now) }, deps);
+  await telegram(cfg, "answerCallbackQuery", { callback_query_id: press.id, text: edited.ok ? "Recorded: the group sees that you are on it." : "Could not record it. Tell the group directly." }, deps);
+  deps.log("alert.seen", { recorded: edited.ok });
+  return edited.ok;
 }
 
 /**
@@ -110,10 +134,12 @@ export async function deliver(cfg: IoConfig, chats: string[], alert: Alert, deps
   console.log(`\n${alert.text}\n`);
   let all = true;
   for (const chat of chats) {
+    // A critical alert carries a "Seen" button in Telegram (plan A3-17); webhooks get the text only.
+    const markup = alert.critical ? seenKeyboard() : undefined;
     if (chat === ENV_CHAT) {
-      if (cfg.envChat && !(await sendTelegram(cfg, cfg.envChat, alert.html, deps))) all = false;
+      if (cfg.envChat && !(await sendTelegram(cfg, cfg.envChat, alert.html, deps, markup))) all = false;
       if (!(await postWebhook(cfg, alert, deps))) all = false;
-    } else if (!(await sendTelegram(cfg, chat, alert.html, deps))) {
+    } else if (!(await sendTelegram(cfg, chat, alert.html, deps, markup))) {
       all = false;
     }
   }

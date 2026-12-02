@@ -29,9 +29,9 @@ export function clusterConfigError(raw: string | undefined = process.env.SOLANA_
 }
 
 export function getCluster(): Cluster {
-  const error = clusterConfigError();
+  const problem = clusterConfigError();
   // Fail closed: no analysis or relay on a cluster that was not chosen.
-  if (error) throw new AppError("NOT_CONFIGURED", `${error} Nothing was analyzed or sent.`, { reason: "INVALID_CLUSTER" });
+  if (problem) throw new AppError("NOT_CONFIGURED", `${problem} Nothing was analyzed or sent.`, { reason: "INVALID_CLUSTER" });
   return process.env.SOLANA_CLUSTER?.trim().toLowerCase() === "devnet" ? "devnet" : "mainnet-beta";
 }
 

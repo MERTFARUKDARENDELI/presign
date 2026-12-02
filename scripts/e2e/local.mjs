@@ -8,7 +8,7 @@
 // Nothing here reaches production, a real wallet or a chain. The production extension build is not what runs here.
 // Usage: node scripts/e2e/local.mjs [--headed]
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect } from "node:net";
@@ -72,6 +72,12 @@ const env = {
   KV_REST_API_TOKEN: "",
   UPSTASH_REDIS_REST_URL: "",
   UPSTASH_REDIS_REST_TOKEN: "",
+  // One `next start` process, no shared store: single use is held in its memory (lib/api/shared-store.ts).
+  PRESIGN_SINGLE_INSTANCE: "true",
+  // Approval confirmations are signed (plan A2-04). A production build signs only with a configured key, so the
+  // server gets the published test key (lib/presign/approval-signer.ts, TEST_APPROVAL_SEED): not a secret, and the
+  // only key the development extension pins, for http://localhost:3000 alone (extension/src/lib/approval-keys.ts).
+  PRESIGN_APPROVAL_SIGNING_KEY: createHash("sha256").update("presign-test-approval-key:not-a-secret").digest("base64"),
 };
 const server = spawn(process.execPath, [path.join(root, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT)], {
   cwd: root,
