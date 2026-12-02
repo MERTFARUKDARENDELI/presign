@@ -27,6 +27,13 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Plan stage A4: company, legal, compliance (2026-12-02, branch `plan/a4-legal-compliance`)
+
+| Item | Status |
+|---|---|
+| A4-01 company, A4-02 founders' agreement, A4-08 regulatory opinion, A4-09 trademark, A4-10 insurance, A4-11 accounting, A4-12 payment provider | Owner decisions with lawyer and accountant. Questions and checklists prepared (local, `docs/internal/ops/company-legal.md`) |
+| A4-03 terms, A4-04 privacy and KVKK | DRAFTS · legal review waiting. `docs/legal/terms.md` (Terms of Use and API terms), `docs/legal/privacy.md` (privacy and cookie policy, GDPR) and `docs/legal/kvkk-aydinlatma.md` (KVKK notice) are written from what the code actually does; [brackets] mark what the company and a lawyer must settle. `/terms`, `/privacy` and `/privacy/kvkk` render them, and the footer links them, only when a document's front matter says `status: final`: a draft is a 404, so nothing goes live through a merge. The text is bundled (`lib/legal/texts.generated.ts`, kept identical to the Markdown by a test), never read from disk at runtime. The renderer turns HTML into text and links only https or site paths. Checked on a production build: drafts answer 404 with no footer link; a document set to final rendered and was linked. `tests/unit/legal.test.tsx` (7); negative controls (status ignored, a Markdown edit not regenerated, any link target accepted) each fail |
+
 ### Plan stage A3: product foundation (2026-12-01, branch `plan/a3-product-foundation`)
 
 | Item | Status |
