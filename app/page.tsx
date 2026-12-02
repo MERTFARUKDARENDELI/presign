@@ -20,7 +20,7 @@ const PRINCIPLES = [
   { icon: Scale, title: "Never \"safe\" by default", body: "Missing data is never read as safety. Incomplete checks say so, and the verdict stays unrated." },
   { icon: ListChecks, title: "Evidence, not scores", body: "Each finding links to the exact on-chain fact it comes from, so a co-signer can check it independently." },
   { icon: Bot, title: "AI explains, never decides", body: "The risk verdict comes from deterministic rules. An AI layer may explain it; it cannot change it." },
-  { icon: ShieldAlert, title: "No keys, no signing", body: "Presign never asks for keys or seed phrases and never signs. It relays only what your wallet signed after your review, and sends findings to an AI model only when you ask." },
+  { icon: ShieldAlert, title: "No keys, no signing", body: "Presign never asks for keys or seed phrases and never signs for your wallet. It relays only what your wallet signed after your review, and sends findings to an AI model only when you ask." },
 ];
 
 const LINK = "text-brand-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-brand";

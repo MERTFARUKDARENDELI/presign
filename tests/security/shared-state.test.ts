@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as healthRoute } from "@/app/api/health/route";
 import { isAppError } from "@/lib/api/errors";
 import { withApi } from "@/lib/api/handler";
 import { addressBucket, checkRateLimit, checkRateLimitShared, clientKey, resetRateLimits } from "@/lib/api/rate-limit";
-import { resetSharedStoreCircuit, sharedStoreStatus } from "@/lib/api/shared-store";
+import { resetSharedStoreCircuit, sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { consumeOnce, resetReplayRegistry } from "@/lib/presign/replay";
 
 const STORE = "https://presign-test.upstash.io";
@@ -48,6 +49,65 @@ describe("rate limiter evicts the least recently used clients, not everyone", ()
       if (i % 1_000 === 0) checkRateLimit("route:abuser", 3, 60_000, now);
     }
     expect(checkRateLimit("route:abuser", 3, 60_000, now).allowed).toBe(false);
+  });
+});
+
+// Plan A1-10: production without a shared store used to keep single use per instance, silently — removing the store's
+// variables by mistake let another instance accept the same approval or submission again.
+describe("production without a shared store", () => {
+  const noStore = () => {
+    for (const name of ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "KV_REST_API_URL", "KV_REST_API_TOKEN", "PRESIGN_SINGLE_INSTANCE"]) vi.stubEnv(name, "");
+  };
+  const refusal = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return e;
+    }
+    return null;
+  };
+
+  it("refuses single-use claims (503, SHARED_STORE_NOT_CONFIGURED) and keeps nothing in memory", async () => {
+    noStore();
+    vi.stubEnv("NODE_ENV", "production");
+    expect(singleUseMode()).toBe("refused");
+    const now = Date.now();
+    const error = await refusal(consumeOnce("approve", "rid-p", now + 60_000, now));
+    expect(isAppError(error) && error.status).toBe(503);
+    expect(isAppError(error) && (error.details as { reason?: string }).reason).toBe("SHARED_STORE_NOT_CONFIGURED");
+    // Declaring one instance afterwards finds nothing already taken: the refusal claimed nothing.
+    vi.stubEnv("PRESIGN_SINGLE_INSTANCE", "true");
+    expect(await consumeOnce("approve", "rid-p", now + 60_000, now)).toBe(true);
+  });
+
+  it("a deployment that declares one instance keeps single use in memory, replays still refused", async () => {
+    noStore();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PRESIGN_SINGLE_INSTANCE", "true");
+    expect(singleUseMode()).toBe("memory");
+    const now = Date.now();
+    expect(await consumeOnce("submit", "rid-s", now + 60_000, now)).toBe(true);
+    expect(await consumeOnce("submit", "rid-s", now + 60_000, now)).toBe(false);
+    // Only the exact value "true" declares it.
+    vi.stubEnv("PRESIGN_SINGLE_INSTANCE", "1");
+    expect(singleUseMode()).toBe("refused");
+  });
+
+  it("development keeps memory; a configured store is always used", () => {
+    noStore();
+    vi.stubEnv("NODE_ENV", "development");
+    expect(singleUseMode()).toBe("memory");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KV_REST_API_URL", STORE);
+    vi.stubEnv("KV_REST_API_TOKEN", "test-token");
+    expect(singleUseMode()).toBe("shared");
+  });
+
+  it("/api/health reports the mode as singleUse", async () => {
+    noStore();
+    vi.stubEnv("NODE_ENV", "production");
+    const res = await healthRoute(new Request("https://presign-app.vercel.app/api/health"));
+    expect(((await res.json()) as { data: { singleUse: string } }).data.singleUse).toBe("refused");
   });
 });
 

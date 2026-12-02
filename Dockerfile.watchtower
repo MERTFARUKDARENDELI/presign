@@ -4,9 +4,10 @@
 # e.g. WATCH_DB=/data/watchtower.db with a volume mounted at /data, so subscriptions survive redeploys.
 # Run exactly one instance per bot token: Telegram allows a single getUpdates consumer.
 #
-# Base image pinned by digest (audit 2026-10-18, CI-005): node:24-slim as of 2026-10-14, the same digest from Docker
-# Hub's tag API and the registry's Docker-Content-Digest header (checked 2026-10-19). Update it deliberately.
-FROM node:24-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5
+# Base image pinned by digest (audit 2026-10-18, CI-005). 2026-12-02: node:24.22.3-slim (Docker Hub tag API, updated
+# 2026-11-24), replacing the 2026-10-14 node:24-slim, which predates the fix for CVE-2026-111497 (Brotli decoder,
+# remote code execution; fixed in 24.22.1). Docker checks the content against the digest. Update it deliberately.
+FROM node:24.22.3-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 WORKDIR /app
 COPY package.json ./
 COPY watchtower ./watchtower
