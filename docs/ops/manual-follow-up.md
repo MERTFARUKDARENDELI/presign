@@ -80,3 +80,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     Pro, and so do features this plan relies on: Observability Plus for the metrics of A3-13, longer log retention,
     team members. Upgrade before charging anyone (A3-15) and record the cost in `docs/internal/ops/provider-budgets.md`.
     Railway (Watchtower) and Upstash need the same check. Not done: needs the account owner.
+20. **Legal texts (plans A4-03, A4-04).** Give `docs/legal/terms.md`, `privacy.md` and `kvkk-aydinlatma.md`, with
+    `data-inventory.md` as their factual basis, to a lawyer once the company exists (A4-01). Fill in the [brackets].
+    To publish one, set `status: final` in its front matter and run
+    `UPDATE_LEGAL=1 npx vitest run tests/unit/legal.test.tsx`; its page then renders and the footer links it. The
+    privacy policy URL is needed for the Chrome Web Store listing (A8-11).

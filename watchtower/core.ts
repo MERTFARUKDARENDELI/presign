@@ -270,7 +270,7 @@ export function formatGuardAlert(event: GuardWatchEvent, baseUrl: string, nowSec
 
 // ---------------------------------------------------------------- bot commands
 
-export type BotCommand = { cmd: "watch" | "unwatch" | "check"; arg: string } | { cmd: "list" | "help" } | null;
+export type BotCommand = { cmd: "watch" | "unwatch" | "check"; arg: string } | { cmd: "list" | "help" | "forget" } | null;
 
 /** "/watch@PresignBot <addr>" → { cmd: "watch", arg }. Anything that is not a known command is null. */
 export function parseCommand(text: string): BotCommand {
@@ -284,6 +284,8 @@ export function parseCommand(text: string): BotCommand {
       return arg ? { cmd: m[1], arg } : { cmd: "help" };
     case "list":
       return { cmd: "list" };
+    case "forget":
+      return { cmd: "forget" };
     case "start":
     case "help":
       return { cmd: "help" };
@@ -298,6 +300,7 @@ export const HELP_TEXT = [
   "/watch &lt;multisig or guard address, or Squads link&gt; — alert this chat about new proposals",
   "/unwatch &lt;address&gt; — stop",
   "/list — what this chat watches",
+  "/forget — delete everything Watchtower holds for this chat",
   "/check &lt;Squads link, proposal, or &lt;multisig&gt; #&lt;n&gt;&gt; — one-off brief",
   "",
   `Limits: ${LIMITS.perChat} targets per chat; ${LIMITS.perUserPerMinute} /check or /watch a minute per person.`,
