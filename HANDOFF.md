@@ -99,6 +99,7 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 | 2026-11-29/30 | Next.js 16.4.5 security update; local branches integrated; master plan v1.0 (24 stages, 295 items) and productization report written |
 | 2026-11-30 → 12-02 | Plan stages A0–A4 executed and merged (PRs #5–#11 on 2026-12-02, deployed); A5-01..03 committed on `plan/a5-network-compat` (pushed 2026-12-03) |
 | 2026-12-02 | Decision to develop in parallel with two developers and separate Claude sessions; these handoff documents |
+| 2026-12-03 | A5-01..03 merged to `main` through PR #21 (merge commit `51b3d1a`), by the owner's decision before the other founder's review; these handoff documents follow with PR #20 |
 
 ## 4. Technical decisions (and why)
 
@@ -145,8 +146,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 done) | `plan/a5-network-compat`, open as [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) (base `main`), not merged | Merge #21 before #20; next: A5-04..A5-14 | Mert (Lane A) **[assignment unverified]** |
-| These handoff docs | `docs/project-handoff` (on top of A5) | PR #20 open against `plan/a5-network-compat`; merge it after #21 | — |
+| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A) **[assignment unverified]** |
+| These handoff docs | `docs/project-handoff` | Reach `main` with PR #20 (base `main` since #21 was merged) | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
 | Presign Trade Guard (perps) | worktrees `hackathon/trade-guard`, `claude/nifty-lederberg-e483c8` | Idea only, no code | undecided |

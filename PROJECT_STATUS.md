@@ -1,6 +1,6 @@
 # Project Status — Presign
 
-Last updated: 2026-12-02. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED · PREPARED (owner step waiting).
+Last updated: 2026-12-03. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED · PREPARED (owner step waiting).
 
 "VERIFIED" = implemented, unit/integration tested, typecheck + lint + build passing, and (where noted) exercised against real mainnet data through the API. Nothing here means "production-ready".
 
@@ -16,11 +16,11 @@ The sections below this one are a dated log. Where an older entry disagrees with
 
 | Item | State | Source |
 |---|---|---|
-| `main` (GitHub) | `e5bed08`. PRs #5–#11 merged on 2026-12-02: Next.js 16.4.5 security update, the integrated local work (audit remediation, AI cap fix, dev tooling, Claude config, UX), plan stages **A0, A1, A2 (A2-04, A2-06), A3 (doable items), A4 (drafts, retention)**. Both Vercel projects run this commit | `git log origin/main`, `/api/health` `commit` |
-| `plan/a5-network-compat` | 3 commits on top of `main`, pushed 2026-12-03, open as [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) against `main`, **not merged**: A5-01 `fd88a3f`, A5-02 `3e143b5`, A5-03 `026703a` | `git rev-list origin/main..origin/plan/a5-network-compat`, `gh pr view 21` |
-| `docs/project-handoff` | This handoff documentation, on top of `plan/a5-network-compat`; PR #20 open against that branch, to merge after #21 | `gh pr view 20`, 2026-12-03 |
-| Open PRs | #21 (A5-01..A5-03, base `main`; merge first); #20 (these documents, stacked on #21); Dependabot #12–#19 (see known issues); #4 (Tarık, README recognition) is already contained in `main` and can be closed | `gh pr list`, 2026-12-03 |
-| Other local branches / worktrees | Older work branches under `.claude/worktrees/` are merged or stale (manual-follow-up item 13). `hackathon/trade-guard` and `claude/nifty-lederberg-e483c8` (a "Presign Trade Guard" perps idea) sit at `main` with no commits and no changes | `git worktree list` |
+| `main` (GitHub) | PRs #5–#11 merged on 2026-12-02 (`e5bed08`): Next.js 16.4.5 security update, the integrated local work (audit remediation, AI cap fix, dev tooling, Claude config, UX), plan stages **A0, A1, A2 (A2-04, A2-06), A3 (doable items), A4 (drafts, retention)**. On 2026-12-03 [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) (A5-01..A5-03, merge commit `51b3d1a`) and PR #20 (these documents). Every push to `main` deploys both Vercel projects | `git log origin/main`, `/api/health` `commit` |
+| `plan/a5-network-compat` | **Merged** into `main` through PR #21 on 2026-12-03 (merge commit `51b3d1a`; merged by the owner's decision before the other founder's review): A5-01 `fd88a3f`, A5-02 `3e143b5`, A5-03 `026703a` | `gh pr view 21` |
+| `docs/project-handoff` | This handoff documentation; it reaches `main` with PR #20 (base `main` since PR #21 was merged) | `gh pr view 20`, 2026-12-03 |
+| Open PRs | Dependabot #12–#19 (see known issues); #4 (Tarık, README recognition) is already contained in `main` and can be closed | `gh pr list`, 2026-12-03 |
+| Other local branches / worktrees | Older work branches under `.claude/worktrees/` are merged or stale (manual-follow-up item 13). `hackathon/trade-guard` and `claude/nifty-lederberg-e483c8` (a "Presign Trade Guard" perps idea) sit at `e5bed08` (the 2026-12-02 `main`) with no commits and no changes | `git worktree list` |
 
 ### Verification baseline (2026-12-02)
 
@@ -47,7 +47,7 @@ The sections below this one are a dated log. Where an older entry disagrees with
 | Feature | Evidence level |
 |---|---|
 | Squads v4 proposal / multisig inspection (`/verify`, `/api/multisig/inspect`): decode, vault simulation, authority classification, votes signed in advance, Signer Brief, batches (first 10), buffers | Tests (~102 cases); mainnet: Drift Security Council #7–#9, batches, buffers |
-| Transaction analysis (`/transaction`, `/api/transaction/analyze`): decoder for System, SPL Token, Token-2022, Stake, Bubblegum, BPF loader, Squads, Guard, Anchor IDLs; lookup tables; CPI call tree to depth 8 (A5-02, not merged); v1 up to 4,096 bytes (A5-03, not merged) | Tests; Drift exploit bytes CRITICAL on mainnet |
+| Transaction analysis (`/transaction`, `/api/transaction/analyze`): decoder for System, SPL Token, Token-2022, Stake, Bubblegum, BPF loader, Squads, Guard, Anchor IDLs; lookup tables; CPI call tree to depth 8 (A5-02, in `main` since 2026-12-03); v1 up to 4,096 bytes (A5-03, in `main` since 2026-12-03) | Tests; Drift exploit bytes CRITICAL on mainnet |
 | Simulation with pre-state snapshots, slot drift, concurrent-change bounds; failed / unavailable never "passed" | Tests; devnet demo proposal simulated end to end (2026-11-30) |
 | Deterministic risk engine (~125 catalogued rules, `/rules`), evidence on every signal, machine gate | Tests incl. gate consistency and mutation testing |
 | Secure Connect, ownership verification, pre-sign review with human override, payload integrity, single use, idempotent relays | Tests (~103 integrity cases); Phantom on devnet (2026-10-10) |

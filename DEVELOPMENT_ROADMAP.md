@@ -1,6 +1,6 @@
 # Presign — Development roadmap
 
-Last updated: 2026-12-02. Source: the founders' master plan v1.0 of 2026-11-30 (24 stages, 295 items,
+Last updated: 2026-12-03. Source: the founders' master plan v1.0 of 2026-11-30 (24 stages, 295 items,
 `A<stage>-<n>` ids), which lives **locally** in `docs/internal/presign-master-plan.md` (excluded from git; share it
 privately). This file is the public, engineering-level summary; when it and the plan disagree, ask the plan's owner
 and fix this file. Current state: [PROJECT_STATUS.md](PROJECT_STATUS.md). How the code is built:
@@ -22,7 +22,7 @@ founder's review).
 | A2 | Domain and trust anchor | A2-04 signed approvals and A2-06 hostile-origin e2e merged. A2-01/02/03/05 wait on the domain purchase |
 | A3 | Product foundation | Doable items merged (A3-01, 09–14, 17, 19, 20, 22). A3-02..08, 15, 16, 18, 21 wait on ADR-004 (database) or A4 |
 | A4 | Company, legal, compliance | Drafts and retention merged; lawyer / accountant decisions with the owner |
-| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 done on `plan/a5-network-compat` (open as PR #21, not merged); A5-04..A5-14 next |
+| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 merged to `main` (PR #21, `51b3d1a`, 2026-12-03); A5-04..A5-14 next |
 | A6–A23 | See §4–§6 | Not started (a few items exist partly in code; the plan marks them `DOĞRULA` / `TAMAMLA`) |
 
 ---
@@ -39,10 +39,10 @@ In order. P0 items block users or production safety.
 2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
-3. **Bring A5 to `main`.** A5-01..A5-03 are open as
-   [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) (base `main`, head `plan/a5-network-compat`); the
-   other founder reviews and merges it. These handoff documents are stacked on that branch (PR #20): merge #21
-   first, then #20. A5-04..A5-14 come in later PRs (the plan rule: one stage per PR, stacked when needed).
+3. **A5-01..A5-03 are in `main`.** Merged through
+   [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`), by the
+   owner's decision before the other founder's review; these handoff documents follow with PR #20. A5-04..A5-14 come
+   in later PRs from `main` (the plan rule: one stage per PR, stacked when needed).
 4. **Dependabot triage:** #19 TypeScript 7.0.2 (fails the web job — investigate or close), #13 / #14 Guard test
    crates (fail the Guard job — likely API changes in solana-message 6 / solana-keypair 4), #12 anchor-lang 1.2.2,
    #15 npm minor/patch group, #16 Anthropic SDK 1.x (major: check `lib/ai/client.ts`), #17 `@types/node` 26,
@@ -60,9 +60,9 @@ In order. P0 items block users or production safety.
 
 | ID | Item | Type | Main files | Notes |
 |---|---|---|---|---|
-| A5-01 | `mainnet` and `mainnet-beta` both accepted; `api.mainnet.solana.com` | GÜNCELLE | `lib/solana/cluster.ts` | **Done, not merged** (`fd88a3f`) |
-| A5-02 | CPI depth 4 → 8 (SIMD-0268), call tree, `TX_CPI_DEPTH_UNVERIFIED` | TAMAMLA | `lib/transaction/inner.ts` | **Done, not merged** (`3e143b5`) |
-| A5-03 | Transaction v1 (SIMD-0385) 4,096 bytes, account / signature / instruction limits | TAMAMLA | `lib/transaction/input.ts`, `limits.ts` | **Done, not merged** (`026703a`). The 64 → 96 account limit mentioned in research is unconfirmed; code uses 64 |
+| A5-01 | `mainnet` and `mainnet-beta` both accepted; `api.mainnet.solana.com` | GÜNCELLE | `lib/solana/cluster.ts` | **Done, in `main`** (`fd88a3f`, PR #21) |
+| A5-02 | CPI depth 4 → 8 (SIMD-0268), call tree, `TX_CPI_DEPTH_UNVERIFIED` | TAMAMLA | `lib/transaction/inner.ts` | **Done, in `main`** (`3e143b5`, PR #21) |
+| A5-03 | Transaction v1 (SIMD-0385) 4,096 bytes, account / signature / instruction limits | TAMAMLA | `lib/transaction/input.ts`, `limits.ts` | **Done, in `main`** (`026703a`, PR #21). The 64 → 96 account limit mentioned in research is unconfirmed; code uses 64 |
 | A5-04 | 200 ms slots / Alpenglow: blockhash lifetime on the review screen, approval TTL from measurement, review-latency metric | GÜNCELLE | `lib/presign/flow.ts`, `app/extension/review` | Touches UI (Lane B) and flow (Lane A) |
 | A5-05 | sBPFv3 (SIMD-0500) build chain for Guard | GÜNCELLE | `.github/workflows/ci.yml`, `guard/rust-toolchain.toml` | Required for new deploys once the gate is active |
 | A5-06 | Show the sBPF version on the program page | YENİ | `lib/verify/upgrade.ts` | |
