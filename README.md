@@ -42,7 +42,7 @@ The response's `inspection.risk` is `CRITICAL` with status `PARTIAL`, and `inspe
 | **Watchtower** | Protocol & treasury teams | Add the bot to the signers' Telegram group and send `/watch <multisig>`: every new proposal's brief reaches every signer within one poll (every 30 s by default) — an independent second channel, not a lock: a proposal with no time lock can be approved and executed between two polls — and so does any vote that lands on a pending proposal through a durable nonce. Also Slack / Discord webhooks. |
 | **Presign Guard** (on-chain, live on devnet, unaudited) | Protocols with critical authorities | A Solana program that holds admin / upgrade / mint authorities: actions using them are scheduled, wait a fixed delay, and any single guardian can veto them. Presign shows the countdown and offers veto / execute. See [`guard/DESIGN.md`](guard/DESIGN.md). |
 | **Team policy** | Teams with rules | One JSON file: approved authority holders, actions that must go through Presign Guard, minimum time lock / threshold, approved programs and recipients, outflow caps, verified upgrades, no durable nonces. Checked on every proposal in `/verify`, the API, Watchtower and MCP; a rule that cannot be checked is flagged, never assumed. See [`/docs#policy`](app/docs/page.tsx). |
-| **HTTP API & MCP server** | Wallets, custodians, bots, AI agents | The same engine as JSON, and as MCP tools for agents. Every result about something to sign — a transaction, a proposal, a Guard action — carries a deterministic `gate`: `block` / `require_human_review` / `no_known_risk`; overviews of a multisig's or a guard's setup describe standing risk and carry none. |
+| **HTTP API & MCP server** | Wallets, custodians, bots, AI agents | The same engine as JSON, and as MCP tools for agents. Every result about something to sign — a transaction, a proposal, a Guard action — carries a deterministic `gate`: `block` / `require_human_review` / `no_known_risk`; overviews of a multisig's or a guard's setup describe standing risk and carry none. Third parties use the versioned `/api/v1` endpoints, documented in [`/openapi.json`](public/openapi.json) ([versioning](docs/api/versioning.md)). |
 | **Browser extension** | Anyone signing on any site | Load [`extension/`](extension/README.md) in Chrome (not yet on the Chrome Web Store; one devnet run with Phantom so far, see [Verification status](#verification-status)): when a website asks your wallet to sign through the wallet APIs it wraps (Wallet Standard, and injected providers at the window properties it knows; a Solana provider elsewhere is logged as not protected), Presign's review opens first and the wallet only after your decision — no link to share. The wallet receives only bytes whose hash Presign's server approved, and while protection is on a request it cannot review is refused. The hook does not depend on built-ins a site can replace, but a site written for a particular wallet can still reach it through that wallet's own page code, so the wallet's confirmation window stays the final check; withholding a signature for other bytes from such a site is best effort. |
 | **Wallet & token tools** | Holders | The original scanner: token authorities, Token-2022 extensions, concentration, age, metadata phishing, cleanup (burn / close / revoke). |
 
@@ -84,7 +84,7 @@ Design rules carried over from the original engine:
 - **Every signal references evidence** (source, observed value, rule); the engine throws if one does not.
 - **Names from an IDL state intent, not behavior**, and are labelled as such. An IDL account not owned by the program is ignored.
 - **The AI layer explains; it never decides.** Verdicts and gates come from rules.
-- **No keys, no server-side signing.** Presign never holds keys or seed phrases and never signs. It is not purely read-only: it relays a transaction your wallet already signed when you ask it to (an approved review, a cleanup, a Guard veto / execute), it asks your wallet for a one-time ownership signature that authorizes nothing, the browser extension holds third-party sites' signing requests until you decide, and the optional AI explanation sends the findings to Anthropic (or Google, as a backup) only when you ask for it.
+- **No wallet keys, no signing for you.** Presign never holds a wallet's keys or seed phrases and never signs a transaction or message for a wallet. Its one key is its own: it signs the approval confirmations the browser extension checks, so a hijacked domain cannot approve anything. It is not purely read-only: it relays a transaction your wallet already signed when you ask it to (an approved review, a cleanup, a Guard veto / execute), it asks your wallet for a one-time ownership signature that authorizes nothing, the browser extension holds third-party sites' signing requests until you decide, and the optional AI explanation sends the findings to Anthropic (or Google, as a backup) only when you ask for it.
 
 ## Getting started
 
@@ -134,7 +134,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 
 | Invariant | How it is enforced |
 |---|---|
-| Never signs, never holds keys | No keypairs server-side; Watchtower and MCP only read through the API. |
+| Never signs for you, never holds your keys | No wallet keypairs server-side (Presign's own key signs only the extension's approval confirmations); Watchtower and MCP only read through the API. |
 | Missing data ≠ safe | Engine + tests; unavailable payloads raise signals, incomplete analyses cannot reach `no_known_risk`. |
 | Untrusted text | Memos, logs, IDL names and metadata are treated as data; links are defanged; Telegram HTML is escaped. |
 | Secrets | Server-only env vars; client bundle scanned; logger redacts keys; Watchtower never logs its bot token. |
@@ -151,7 +151,9 @@ Please do not open a public issue for a security problem. See [SECURITY.md](SECU
 | [PROJECT_STATUS.md](PROJECT_STATUS.md) | Current state and the dated log of what was verified, how and when |
 | [docs/status/modules.md](docs/status/modules.md) | Each module with its code, tests, live evidence and what is still to verify |
 | [docs/security/threat-coverage.md](docs/security/threat-coverage.md) | Every threat class, its rules, and the known limitations |
-| [docs/adr/](docs/adr/) | Architecture and product decisions (scope, first customers, open-core boundary) |
+| [docs/adr/](docs/adr/) | Architecture and product decisions (scope, first customers, open-core boundary, the product database) |
+| [docs/self-host.md](docs/self-host.md) | Running Presign and Watchtower in your own containers |
+| [docs/api/versioning.md](docs/api/versioning.md) | The versioned API (`/api/v1`), its OpenAPI document and the deprecation policy |
 | [docs/research/incidents-2026.md](docs/research/incidents-2026.md) | Sourced log of 2026 incidents and ecosystem changes that shape the rules |
 | [docs/business/](docs/business/) | Business one-pager and the customer interview kit |
 | [docs/guides/devnet-demo.md](docs/guides/devnet-demo.md) | The Presign Guard devnet walkthrough |

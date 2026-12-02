@@ -1,4 +1,5 @@
 import { confirmApproval } from "./lib/approval";
+import { ed25519Verifier } from "./lib/ed25519";
 import { DEV_BUILD, presignBaseFor, reviewableRequest, UNSUPPORTED_NETWORK, type ExternalMessage } from "./lib/protocol";
 import { applyConfirmation, applyOutcome, DEFAULT_SETTINGS, handleExternal, logEntryForUnreviewed, logEntryOf, modeFor, newPending, type LogEntry, type PendingReview, type Settings } from "./lib/store";
 
@@ -119,6 +120,10 @@ chrome.runtime.onMessageExternal.addListener((msg: ExternalMessage, sender: chro
       const confirmation = await confirmApproval(r.presignOrigin, r.origin, r.request, result.effect.approvalToken, {
         fetch: (url, init) => fetch(url, init),
         digest: (bytes) => crypto.subtle.digest("SHA-256", bytes as BufferSource),
+        // The answer must be signed by a key pinned for that Presign origin (plan A2-04).
+        verify: ed25519Verifier(crypto.subtle),
+        challenge: () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""),
+        now: () => Date.now(),
       });
       result = applyConfirmation(r, confirmation);
     }

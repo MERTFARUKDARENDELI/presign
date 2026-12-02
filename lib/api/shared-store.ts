@@ -94,6 +94,19 @@ export async function claimOnce(key: string, ttlMs: number): Promise<boolean> {
   return out?.result === "OK";
 }
 
+/** SET key value PX ttl: stores (or replaces) a short-lived value. */
+export async function putValue(key: string, value: string, ttlMs: number): Promise<void> {
+  const out = (await send("", ["SET", key, value, "PX", String(Math.max(1, Math.ceil(ttlMs)))])) as { result?: unknown; error?: unknown };
+  if (out?.error || out?.result !== "OK") throw new Error("shared store error");
+}
+
+/** GET key: the stored value, or null when there is none (expired or never set). */
+export async function getValue(key: string): Promise<string | null> {
+  const out = (await send("", ["GET", key])) as { result?: unknown; error?: unknown };
+  if (out?.error) throw new Error("shared store error");
+  return typeof out?.result === "string" ? out.result : null;
+}
+
 /** One hit in the current fixed window: INCR, expiring with the window. */
 export async function countHit(key: string, windowMs: number, now: number = Date.now()): Promise<{ count: number; resetMs: number }> {
   const window = Math.floor(now / windowMs);

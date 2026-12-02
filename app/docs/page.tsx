@@ -60,7 +60,7 @@ export default function DocsPage() {
         <h2 className="text-3xl font-bold">API, agents &amp; alerts</h2>
         <p className="mt-3 text-zinc-400">
           The same deterministic engine behind the {BRAND.name} UI, three ways: an HTTP API for wallets and backends, an MCP server for AI agents, and Watchtower alerts for
-          multisig teams. {BRAND.name} never takes keys and never signs; it relays only transactions your wallet signed after a review (or that it prepared, for Guard), and sends findings to an AI model only when you ask.
+          multisig teams. {BRAND.name} never takes your keys and never signs for your wallet; it relays only transactions your wallet signed after a review (or that it prepared, for Guard), and sends findings to an AI model only when you ask.
         </p>
         <nav aria-label="On this page" className="mt-4 flex flex-wrap gap-2 text-sm">
           {[["api", "HTTP API"], ["gate", "The gate"], ["presign-flow", "Secure connect & pre-sign"], ["extension", "Browser extension"], ["policy", "Team policy"], ["mcp", "MCP for agents"], ["agent-guard", "Guard snippet"], ["watchtower", "Watchtower"], ["presign-guard", "Presign Guard (on-chain)"]].map(([id, label]) => (
@@ -146,7 +146,7 @@ export default function DocsPage() {
           <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Fails closed</span> — while protection is on, a request {BRAND.name} cannot review (too large, too many signatures, malformed, review window unavailable) is never sent to the wallet unreviewed; only the extension&apos;s own switches (off, or off for this site) let requests through.</li>
           <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Ownership, once per session</span> — {BRAND.name} approves only for a wallet you proved is yours with a message that authorizes nothing; your wallet extension works on the review page too.</li>
           <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">Approvals are confirmed, not trusted</span> — before anything goes to the wallet, the extension computes the payload hash from the bytes it captured and asks the Presign server the review came from (<span className="font-mono text-xs">POST /api/presign/signing/verify-approval</span>) whether its sealed approval is genuine, unexpired, for exactly that hash, and unused. Otherwise the request is blocked.</li>
-          <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">No keys; one kind of request</span> — the extension never signs and never holds keys. Its only request is that confirmation, to a Presign origin only, without cookies; a test fails on any other.</li>
+          <li className="rounded-lg border border-zinc-800 p-3"><span className="font-semibold">No keys; one kind of request</span> — the extension never signs and holds no private key; it checks that Presign signed the confirmation with a key pinned in its build. Its only request is that confirmation, to a Presign origin only, without cookies; a test fails on any other.</li>
         </ul>
         <Code>{`npm run build:extension
 # Chrome → chrome://extensions → Developer mode → Load unpacked → extension/dist`}</Code>

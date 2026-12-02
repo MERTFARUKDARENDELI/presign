@@ -36,7 +36,7 @@ const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 export async function handleMessage(msg: IncomingMessage, deps: BotDeps): Promise<string | null> {
   const command = parseCommand(msg.text);
   if (!command) return null;
-  const needsAdmin = command.cmd === "watch" || command.cmd === "unwatch";
+  const needsAdmin = command.cmd === "watch" || command.cmd === "unwatch" || command.cmd === "forget";
   if (needsAdmin && msg.chatType !== "private" && !(await deps.isAdmin(msg.chat, msg.user))) {
     return "Only group administrators can change what this group watches.";
   }
@@ -56,6 +56,11 @@ export async function handleMessage(msg: IncomingMessage, deps: BotDeps): Promis
     case "list": {
       const subs = deps.store.subscriptions(msg.chat);
       return subs.length ? ["This chat watches:", ...subs.map((s) => `• ${s.kind} <code>${s.target}</code>`)].join("\n") : "This chat watches nothing yet. Use /watch &lt;multisig address&gt;.";
+    }
+    case "forget": {
+      // Plan A4-06: a chat deletes its own data. Administrators only in a group, like /watch.
+      const removed = deps.store.forgetChat(msg.chat);
+      return removed ? `Deleted: this chat no longer watches anything (${removed} target${removed === 1 ? "" : "s"}), and Watchtower keeps nothing else about it.` : "Watchtower holds nothing for this chat.";
     }
     case "unwatch": {
       const target = command.arg.split(/\s+/)[0];

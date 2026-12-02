@@ -1,0 +1,49 @@
+name: post-deploy
+
+# Plan A3-14 (docs/ops/environments.md). After Vercel reports a successful Production deployment of this repository,
+# check that the production domain serves that commit and is healthy (scripts/ops/smoke.mjs):
+# - health and configuration: session secret, shared single use, approval signing key;
+# - the main pages.
+# A failure fails this run, which notifies the repository's watchers. Rolling back stays a person's action (Instant
+# Rollback; docs/ops/incident-response.md) until the owner decides to give CI a token that can do it.
+# Read-only: no token, no secret, no write permission. Event values reach the shell only through environment
+# variables, never interpolated into a script.
+on:
+  deployment_status:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Post-deploy check
+    if: github.event.deployment_status.state == 'success' && startsWith(github.event.deployment.environment, 'Production')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Check production
+        env:
+          ENVIRONMENT: ${{ github.event.deployment.environment }}
+          COMMIT: ${{ github.event.deployment.sha }}
+        run: |
+          case "$ENVIRONMENT" in
+            *presign-devnet*) url=https://presign-devnet.vercel.app ;;
+            *presign-app*) url=https://presign-app.vercel.app ;;
+            *) echo "::notice::No production domain is known for this environment; nothing was checked."; exit 0 ;;
+          esac
+          node scripts/ops/smoke.mjs "$url" --commit "$COMMIT"
+      - name: Next steps
+        if: failure()
+        run: |
+          {
+            echo "## Production check failed"
+            echo "The new production deployment is not healthy (see the log above)."
+            echo "Roll back in Vercel (Deployments → previous production deployment → Instant Rollback),"
+            echo "then fix through a pull request. docs/ops/incident-response.md has the procedure."
+          } >> "$GITHUB_STEP_SUMMARY"

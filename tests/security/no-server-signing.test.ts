@@ -3,8 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Static guard: the server never holds keys and never signs for the user.
- * Signing exists only in the browser, through the connected wallet adapter.
+ * Static guard: the server never holds a wallet's key and never signs for the user.
+ * Signing for a wallet exists only in the browser, through the connected wallet adapter.
+ *
+ * One exception, Presign's own key (plan A2-04): it signs the approval confirmations the browser extension checks.
+ * It is not a wallet's key, it lives in one file, and it signs only the approval statement, which starts with a
+ * fixed version tag (so it is never a transaction or a wallet message). The test below pins all of that.
  */
 const ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -23,6 +27,11 @@ const isServer = (f: string, src: string) => rel(f).startsWith("app/api/") || /^
 // Anything that would let code produce a signature or load a private key.
 const SIGNING = /\.(partialSign|sign)\(|signTransaction|signAllTransactions|signMessage|fromSecretKey|Keypair\.generate|secretKey|ed25519\.sign|nacl\.sign|bip39|mnemonicToSeed/;
 
+// The one signing call the server may make (plan A2-04), exactly as written, in exactly one file.
+const APPROVAL_SIGNER = "lib/presign/approval-signer.ts";
+const APPROVAL_SIGN_CALL = "ed25519.sign(new TextEncoder().encode(statement), seed)";
+const read = (relPath: string) => readFileSync(path.join(ROOT, relPath), "utf8");
+
 describe("server never signs on the user's behalf", () => {
   it("has server modules to check", () => {
     expect(all.filter((f) => isServer(f, readFileSync(f, "utf8"))).length).toBeGreaterThan(10);
@@ -31,9 +40,25 @@ describe("server never signs on the user's behalf", () => {
   it("no server module (app/api or server-only) can sign or load a private key", () => {
     const offenders = all.filter((f) => {
       const src = readFileSync(f, "utf8");
-      return isServer(f, src) && SIGNING.test(src);
+      return isServer(f, src) && SIGNING.test(rel(f) === APPROVAL_SIGNER ? src.replace(APPROVAL_SIGN_CALL, "") : src);
     });
     expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it("the server's one key (plan A2-04) signs only approval statements, in one file, and only signing.ts uses it", () => {
+    const src = read(APPROVAL_SIGNER);
+    expect(src.split(APPROVAL_SIGN_CALL).length - 1).toBe(1);
+    // What it signs is always the statement these fields form, never bytes handed in.
+    expect(src).toMatch(/const statement = approvalStatement\(fields\);\s+return statement === null \? null : Buffer\.from\(ed25519\.sign\(new TextEncoder\(\)\.encode\(statement\), seed\)\)/);
+    // No Solana library, no wallet code: nothing in this file can build a transaction or a wallet message.
+    const imports = [...src.matchAll(/^import (?:[^"]+ from )?"([^"]+)";$/gm)].map((m) => m[1]).sort();
+    expect(imports).toEqual(["@/extension/src/lib/approval-statement", "@noble/curves/ed25519.js", "node:crypto", "server-only"]);
+    // The statement opens with its version tag; a Solana transaction message cannot start with it.
+    expect(read("extension/src/lib/approval-statement.ts")).toMatch(/return \[\s*APPROVAL_STATEMENT_VERSION,/);
+    // Who may use the key: the extension confirmation in signing.ts; /api/health only reads its status.
+    const users = all.filter((f) => /approval-signer"/.test(readFileSync(f, "utf8"))).map(rel).sort();
+    expect(users).toEqual(["app/api/health/route.ts", "lib/presign/signing.ts"]);
+    expect(read("app/api/health/route.ts")).toMatch(/^import \{ approvalSigningStatus \} from "@\/lib\/presign\/approval-signer";$/m);
   });
 
   it("no module anywhere loads a secret key or generates a keypair", () => {

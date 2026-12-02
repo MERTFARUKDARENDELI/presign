@@ -24,6 +24,21 @@ afterEach(() => {
 });
 
 describe("operator alerts (PRESIGN_ALERT_WEBHOOK_URL)", () => {
+  it("an alert names the deployment it came from (plan A3-01): staging and preview are never mistaken for production", () => {
+    vi.stubEnv("PRESIGN_ALERT_WEBHOOK_URL", HOOK);
+    const head = (env: Record<string, string>) => {
+      resetAlerts();
+      posts = [];
+      for (const [k, v] of Object.entries({ VERCEL_ENV: "", PRESIGN_ENVIRONMENT: "", ...env })) vi.stubEnv(k, v);
+      logger.error("api.unhandled_error", { route: "x" });
+      return posts[0]?.body.text.split(":")[0];
+    };
+    expect(head({ VERCEL_ENV: "production" })).toBe("Presign ERROR (production)");
+    expect(head({ VERCEL_ENV: "production", PRESIGN_ENVIRONMENT: "staging" })).toBe("Presign ERROR (staging)");
+    expect(head({ VERCEL_ENV: "preview", PRESIGN_ENVIRONMENT: "production" })).toBe("Presign ERROR (preview)");
+    expect(head({})).toBe("Presign ERROR (development)");
+  });
+
   it("nothing is sent without the variable, or to a non-https URL", () => {
     logger.error("api.unhandled_error", { route: "x" });
     vi.stubEnv("PRESIGN_ALERT_WEBHOOK_URL", "http://hooks.example.com/presign");
@@ -37,7 +52,7 @@ describe("operator alerts (PRESIGN_ALERT_WEBHOOK_URL)", () => {
     expect(posts).toHaveLength(1);
     const { url, body } = posts[0];
     expect(url).toBe(HOOK);
-    expect(body.text).toMatch(/^Presign ERROR: api\.unhandled_error · route presign-analyze · code X · error: boom/);
+    expect(body.text).toMatch(/^Presign ERROR \(development\): api\.unhandled_error · route presign-analyze · code X · error: boom/);
     expect(body.content).toBe(body.text);
     expect(body.text).not.toMatch(/sk-ant|AAAA|payload/);
   });
@@ -49,7 +64,7 @@ describe("operator alerts (PRESIGN_ALERT_WEBHOOK_URL)", () => {
     expect(posts).toHaveLength(0);
     logger.warn("api.upstream_error", { route: "tx-analyze", code: "RPC_ERROR" });
     logger.warn("presign.ai_contradiction_dropped", {});
-    expect(posts.map((p) => p.body.text.split(" · ")[0])).toEqual(["Presign WARN: api.upstream_error", "Presign WARN: presign.ai_contradiction_dropped"]);
+    expect(posts.map((p) => p.body.text.split(" · ")[0])).toEqual(["Presign WARN (development): api.upstream_error", "Presign WARN (development): presign.ai_contradiction_dropped"]);
   });
 
   it("at most one alert per event per interval, then a count of what was held back", () => {
@@ -103,6 +118,6 @@ describe("log level and risk level stay independent, in the line and in alerts",
     logger.error("api.unhandled_error", { risk: "HIGH", route: "presign-approve" });
     expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).map((l) => [l.level, l.risk])).toEqual([["info", "CRITICAL"], ["warn", "LOW"], ["error", "HIGH"]]);
     // Alerts follow the line's level only: the CRITICAL-risk info line does not alert.
-    expect(posts.map((p) => p.body.text.split(" · ")[0])).toEqual(["Presign WARN: api.upstream_error", "Presign ERROR: api.unhandled_error"]);
+    expect(posts.map((p) => p.body.text.split(" · ")[0])).toEqual(["Presign WARN (development): api.upstream_error", "Presign ERROR (development): api.unhandled_error"]);
   });
 });

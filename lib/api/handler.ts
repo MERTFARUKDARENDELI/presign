@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { ZodError } from "zod";
 import { flushAlerts } from "./alerts";
 import { AppError, isAppError } from "./errors";
+import { outcomeOf, recordMetric } from "./metrics";
 import { logger } from "./logger";
 import { checkRateLimitShared, clientKey } from "./rate-limit";
 import { fail } from "./response";
@@ -72,7 +73,7 @@ export function withApi(
   options: RouteOptions,
   handler: (request: Request) => Promise<Response>,
 ): (request: Request) => Promise<Response> {
-  return async (request: Request) => {
+  const handle = async (request: Request): Promise<Response> => {
     const service = isServiceRequest(request);
     const rl = await checkRateLimitShared(`${options.name}:${service ? "service" : clientKey(request)}`, service ? options.limit * SERVICE_LIMIT_FACTOR : options.limit, options.windowMs);
     if (!rl.allowed) {
@@ -109,6 +110,16 @@ export function withApi(
       await flushAlerts();
       return fail("UNKNOWN_ERROR", "An unexpected error occurred.", 500);
     }
+  };
+  // Every route's latency and outcome (plan A3-13), except health checks, which uptime monitors call all the time.
+  if (options.name === "health") return handle;
+  return async (request: Request) => {
+    const startedAt = performance.now();
+    const response = await handle(request);
+    const tags = { route: options.name, outcome: outcomeOf(response.status) };
+    recordMetric("api.requests", 1, tags);
+    recordMetric("api.duration_ms", performance.now() - startedAt, tags);
+    return response;
   };
 }
 

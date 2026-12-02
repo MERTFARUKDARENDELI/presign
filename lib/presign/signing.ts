@@ -14,6 +14,7 @@ import { ANALYSIS_VERSION, deriveDecision, expectedChoiceFor, machineGate, simul
 import { domainSignals, expectedEffectSignals, mergeRisk } from "./context-rules";
 import { analyzeMessage } from "./message";
 import { decodePayload, payloadHashOf } from "./payload";
+import { approvalSigner } from "./approval-signer";
 import { consumeOnce } from "./replay";
 import { boundToSession, canonicalJson, openToken, randomId, sealToken, sessionBinding, sha256Hex } from "./tokens";
 import type {
@@ -360,8 +361,8 @@ export async function approveSigning(input: ApproveSigningInput, sid: string | n
 }
 
 export type ApprovalConfirmation =
-  | { valid: true; requestId: string; type: SigningRequestType; payloadHash: string; walletAddress: string; targetOrigin: string | null; choice: UserChoice; riskLevel: RiskVerdict; expiresAt: string }
-  | { valid: false; reason: "INVALID" | "EXPIRED" | "PAYLOAD_MISMATCH" | "ALREADY_USED" };
+  | { valid: true; requestId: string; type: SigningRequestType; payloadHash: string; walletAddress: string; targetOrigin: string | null; choice: UserChoice; riskLevel: RiskVerdict; expiresAt: string; keyId: string; signature: string }
+  | { valid: false; reason: "INVALID" | "EXPIRED" | "PAYLOAD_MISMATCH" | "ALREADY_USED" | "SIGNING_NOT_CONFIGURED" };
 
 /**
  * For the browser extension, before it hands a request to the wallet: is this
@@ -369,15 +370,29 @@ export type ApprovalConfirmation =
  * (which the extension computes itself from the bytes it captured)? An approval
  * is confirmed once. No session is needed: the token is sealed, short-lived
  * and was issued only through approveSigning's checks.
+ *
+ * A "valid" answer is signed (plan A2-04): the extension checks the signature over
+ * its own challenge, the payload hash, type, wallet, site, request id and expiry
+ * with a public key pinned in its build. Without a signing key nothing is
+ * confirmed, and the approval is not spent.
  */
-export async function confirmApprovalForExtension(approvalToken: string, payloadHash: string, now: number = Date.now()): Promise<ApprovalConfirmation> {
+export async function confirmApprovalForExtension(approvalToken: string, payloadHash: string, challenge: string, now: number = Date.now()): Promise<ApprovalConfirmation> {
   const opened = openToken<SealedApproval>("approval", approvalToken, now);
   if (!opened.ok) return { valid: false, reason: opened.reason === "EXPIRED" ? "EXPIRED" : "INVALID" };
   const a = opened.data;
   if (a.ph !== payloadHash) return { valid: false, reason: "PAYLOAD_MISMATCH" };
+  const signer = approvalSigner();
+  if (!signer) {
+    logger.warn("presign.approval_signing_not_configured", {});
+    return { valid: false, reason: "SIGNING_NOT_CONFIGURED" };
+  }
+  const expiresAt = new Date(opened.exp).toISOString();
+  // Signed before it is spent (a refusal below discards the signature), so a malformed challenge spends nothing.
+  const signature = signer.signStatement({ challenge, payloadHash: a.ph, type: a.t, walletAddress: a.w, targetOrigin: a.to, requestId: a.rid, expiresAt });
+  if (!signature) return { valid: false, reason: "INVALID" };
   if (!(await consumeOnce("extension-approval", a.rid, opened.exp, now))) return { valid: false, reason: "ALREADY_USED" };
-  logger.info("presign.extension_approval_confirmed", { type: a.t, risk: a.lvl, choice: a.choice });
-  return { valid: true, requestId: a.rid, type: a.t, payloadHash: a.ph, walletAddress: a.w, targetOrigin: a.to, choice: a.choice, riskLevel: a.lvl, expiresAt: new Date(opened.exp).toISOString() };
+  logger.info("presign.extension_approval_confirmed", { type: a.t, risk: a.lvl, choice: a.choice, keyId: signer.keyId });
+  return { valid: true, requestId: a.rid, type: a.t, payloadHash: a.ph, walletAddress: a.w, targetOrigin: a.to, choice: a.choice, riskLevel: a.lvl, expiresAt, keyId: signer.keyId, signature };
 }
 
 /**

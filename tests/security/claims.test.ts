@@ -30,6 +30,7 @@ const NOT_TRUE: Array<[RegExp, string]> = [
   [/\b(even )?a compromised multisig cannot remove (the )?guardians\b/i, "the devnet Guard program still lets a compromised proposer replace a sole guardian"],
   [/\bevery (analysis|result|response) carries a .?gate\b/i, "overviews of a multisig's or a guard's setup carry no gate"],
   [/\bno risk signal found by complete checks\b/i, "no_known_risk also covers informational LOW signals; it is not 'no signal'"],
+  [/\bpresign (signs nothing|never signs(?! for)|never holds keys|holds no keys)\b/i, "Presign's own key signs the extension's approval confirmations (plan A2-04); it holds no wallet key and never signs for a wallet"],
   [/\beverything is read-only\b|\bpresign is read-only\b/i, "Presign relays signed transactions, asks for ownership signatures, holds extension requests and can send findings to an AI provider"],
 ];
 
@@ -80,10 +81,12 @@ describe("Presign's own words make none of the claims the audit ruled out", () =
       "Every analysis carries a gate for automated signers.",
       "No risk signal found by complete checks.",
       "Everything is read-only: Presign never takes keys.",
+      "Presign signs nothing and holds no keys.",
+      "Presign never signs, never holds keys and never sees your seed phrase.",
     ];
     for (const c of claims) expect(NOT_TRUE.some(([p]) => p.test(c)), c).toBe(true);
     // …and leave the true, careful wording alone.
-    for (const ok of ["Results are evidence-based signals, not guarantees.", "Not yet tried with a real wallet extension.", "Presign Guard is unaudited.", "AI explains, never decides.", "No risk signal was raised by the completed checks. This is not a guarantee of safety.", "It does not guarantee that anything is safe."]) {
+    for (const ok of ["Results are evidence-based signals, not guarantees.", "Not yet tried with a real wallet extension.", "Presign Guard is unaudited.", "AI explains, never decides.", "No risk signal was raised by the completed checks. This is not a guarantee of safety.", "It does not guarantee that anything is safe.", "Presign never signs for your wallet, never holds your keys and never sees your seed phrase."]) {
       expect(NOT_TRUE.some(([p]) => p.test(ok)), ok).toBe(false);
     }
   });
