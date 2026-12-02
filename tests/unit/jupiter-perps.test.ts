@@ -3,7 +3,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { JUPITER_PERPS_PROGRAM_ID } from "@/lib/solana/constants";
-import { decodeJupiterPerps, JLP_CUSTODIES, JUPITER_PERPS_IX } from "@/lib/trade/jupiter-perps";
+import { decodeJupiterPerps, JLP_CUSTODIES, JUPITER_PERPS_IX, linkPreSwaps } from "@/lib/trade/jupiter-perps";
 import type { PerpOrder } from "@/lib/trade/types";
 import { decodeInnerRaw, decodeTransaction } from "@/lib/transaction/decoder";
 import type { DecodedTransaction } from "@/lib/transaction/types";
@@ -233,6 +233,53 @@ describe("Jupiter Perps data that is wrong or hostile", () => {
   ])("%s: named, not parsed, no order", (_label, mutate) => {
     const { data, accounts } = apiOrderInstruction("long50-sol", "instantIncreasePosition");
     expect(decodeJupiterPerps(Uint8Array.from(mutate(Buffer.from(data))), accounts)).toMatchObject({ type: "jupiterPerps:instantIncreasePosition", parsed: false, order: null });
+  });
+
+  describe("a pre-swap counts as the increase's input only when the whole chain matches", () => {
+    // long100-usdc: 3 setTokenLedger → 4 instantIncreasePositionPreSwap → 5 instantIncreasePosition.
+    const setup = () => {
+      const d = decodeApi("long100-usdc");
+      const order: PerpOrder = { ...only(d), input: null, leverageAtLeast: null, leverageBasis: null };
+      const instructions = structuredClone(d.instructions);
+      const account = (index: number, name: string) => {
+        const a = instructions.find((i) => i.index === index)?.accounts.find((x) => x.name === name);
+        if (!a) throw new Error(`no ${name} on #${index}`);
+        return a;
+      };
+      return { order, instructions, account };
+    };
+
+    it("the API's own chain links", () => {
+      const { order, instructions } = setup();
+      linkPreSwaps([order], instructions);
+      expect(order).toMatchObject({ input: { amountRaw: "12000000", source: "preSwapAmountIn" }, leverageAtLeast: "92.9" });
+    });
+
+    it.each([
+      ["the pre-swap belongs to another owner", (s: ReturnType<typeof setup>) => void (s.account(4, "owner").address = new PublicKey(Buffer.alloc(32, 9)).toBase58())],
+      ["the pre-swap pays into another custody", (s: ReturnType<typeof setup>) => void (s.account(4, "dispensingCustody").address = "G18jKKXQwBbrHeiK3C9MRXhkHsLHf7XgCSisykV46EZa")],
+      ["the pre-swap pays into another token account", (s: ReturnType<typeof setup>) => void (s.account(4, "receivingAccount").address = new PublicKey(Buffer.alloc(32, 9)).toBase58())],
+      ["the ledger was set on another account", (s: ReturnType<typeof setup>) => void (s.account(3, "tokenLedger").address = new PublicKey(Buffer.alloc(32, 9)).toBase58())],
+      ["no ledger is set before the pre-swap", (s: ReturnType<typeof setup>) => void (s.instructions.find((i) => i.index === 3)!.type = "token:transfer")],
+      ["another instruction sits between the pre-swap and the increase", (s: ReturnType<typeof setup>) => {
+        for (const i of s.instructions) if (i.index >= 5) i.index += 1;
+        s.instructions.push({ ...structuredClone(s.instructions.find((i) => i.index === 2)!), index: 5, type: "token:transfer" });
+        s.order.instruction = 6;
+      }],
+    ])("%s: no input, no leverage floor", (_label, tamper) => {
+      const s = setup();
+      tamper(s);
+      linkPreSwaps([s.order], s.instructions);
+      expect(s.order).toMatchObject({ input: null, leverageAtLeast: null });
+    });
+
+    it("one pre-swap never funds two increases", () => {
+      const { order, instructions } = setup();
+      const twin: PerpOrder = { ...order };
+      linkPreSwaps([order, twin], instructions);
+      expect(order.input).not.toBeNull();
+      expect(twin.input).toBeNull();
+    });
   });
 
   it("an unknown discriminator is left to the caller", () => {

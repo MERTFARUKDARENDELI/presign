@@ -395,16 +395,42 @@ export function perpInfo(o: Omit<PerpOrder, "instruction" | "cpi">): Record<stri
  * swapped in (Jupiter's API builds the pair when the input is not the collateral token). Links the two so the order
  * knows its input, then values it again. Only top-level instructions of one transaction are linked.
  */
-export function linkPreSwaps(
-  orders: Array<PerpOrder | { kind: string }>,
-  instructions: Array<{ index: number; type: string; parsed: boolean; info: Record<string, string | null> }>,
-): void {
+type LinkableInstruction = { index: number; programId?: string; type: string; parsed: boolean; info: Record<string, string | null>; accounts: Array<{ name: string; address: string | null }> };
+
+const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+
+/**
+ * The pre-swap that funds an instantIncreasePosition, or null. The program takes the increase's collateral as the
+ * change in `fundingAccount` since setTokenLedger recorded it, so the pre-swap's amount is the input only when the
+ * whole chain is exactly setTokenLedger → pre-swap → increase: the same token account and ledger throughout, the
+ * same owner, the pre-swap paying into the increase's collateral custody, and nothing else in between that could
+ * add to that account (compute-budget instructions aside). Anything else leaves the input unknown.
+ */
+function fundingPreSwap(o: PerpOrder, instructions: LinkableInstruction[], used: Set<number>): LinkableInstruction | null {
+  const acct = (i: LinkableInstruction | undefined, name: string) => i?.accounts.find((a) => a.name === name)?.address ?? null;
+  const increase = instructions.find((i) => i.index === o.instruction && i.type === "jupiterPerps:instantIncreasePosition");
+  const funding = acct(increase, "fundingAccount");
+  const ledger = acct(increase, "tokenLedger");
+  const collateralCustody = acct(increase, "collateralCustody");
+  if (!increase || !funding || !ledger || !collateralCustody || !o.owner) return null;
+  const before = instructions.filter((i) => i.index < o.instruction && i.programId !== COMPUTE_BUDGET).sort((a, b) => b.index - a.index);
+  const [swap, set] = before;
+  if (!swap || !set || used.has(swap.index)) return null;
+  if (swap.type !== "jupiterPerps:instantIncreasePositionPreSwap" || !swap.parsed || !swap.info.amountIn) return null;
+  if (acct(swap, "owner") !== o.owner || acct(swap, "receivingAccount") !== funding || acct(swap, "dispensingCustody") !== collateralCustody) return null;
+  if (set.type !== "jupiterPerps:setTokenLedger" || acct(set, "tokenLedger") !== ledger || acct(set, "tokenAccount") !== funding) return null;
+  return swap;
+}
+
+export function linkPreSwaps(orders: Array<PerpOrder | { kind: string }>, instructions: LinkableInstruction[]): void {
+  const used = new Set<number>();
   for (const order of orders) {
     if (order.kind !== "perp-order") continue;
     const o = order as PerpOrder;
     if (o.cpi || o.instructionName !== "instantIncreasePosition" || o.input !== null) continue;
-    const swap = [...instructions].reverse().find((i) => i.index < o.instruction && i.type === "jupiterPerps:instantIncreasePositionPreSwap" && i.parsed);
+    const swap = fundingPreSwap(o, instructions, used);
     if (!swap?.info.amountIn) continue;
+    used.add(swap.index);
     o.input = { mint: swap.info.inputMint ?? null, amountRaw: swap.info.amountIn, source: "preSwapAmountIn" };
     const floor = leverageFloor(o);
     o.leverageAtLeast = floor?.atLeast ?? null;
