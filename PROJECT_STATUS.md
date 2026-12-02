@@ -1,29 +1,106 @@
 # Project Status — Presign
 
-Last updated: 2026-11-30. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
+Last updated: 2026-12-03. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED · PREPARED (owner step waiting).
 
 "VERIFIED" = implemented, unit/integration tested, typecheck + lint + build passing, and (where noted) exercised against real mainnet data through the API. Nothing here means "production-ready".
 
 The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** and refocused on pre-sign verification for Solana multisigs. The history below the Presign section describes the original engine, which Presign builds on.
 
-## Current status (2026-11-30) — read this first
+How to update this file (two developers in parallel): change only the rows of the item your PR delivers, and the snapshot below only for facts your PR changes. Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Next steps: [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md). Onboarding: [HANDOFF.md](HANDOFF.md).
 
-The sections below are a dated log. Where an older entry disagrees with this table, this table is current.
+## Current snapshot (2026-12-02) — read this first
 
-| Area | Current state | Source |
+The sections below this one are a dated log. Where an older entry disagrees with this snapshot, the snapshot is current.
+
+### Where the code is
+
+| Item | State | Source |
 |---|---|---|
-| Code | All local work is integrated and pushed for review, **not merged, not deployed**: PR #5 (Next.js 16.4.5, zod 4.6.7: critical Next.js advisories) and PR #6 (`integration/local-branches`: the 2026-10-18/19 audit remediation, the AI cap fix, dev tooling, Claude Code config, UX). `main` is still `13c1fd5` | GitHub, 2026-11-30 |
-| Productization | Master plan of 2026-11-30 in progress (stage A0: inventory and decisions). ADR-001 (Solana first) and ADR-002 (first customers) proposed, awaiting both founders | `docs/adr/` |
-| Tests | 1,278 tests in 87 files on PR #6 (`npm test`, no network, RPC mocked at the edge) | `npm test`, 2026-11-30 |
-| CI | typecheck, lint, test, build, extension build, dependency gate, Guard LiteSVM and extension e2e (headless Chrome, mock RPC). All pass on PR #5 and PR #6; the extension e2e job ran in CI for the first time on PR #6. CI does not gate Vercel or Railway deployments, and `main` has no branch protection | PR checks, 2026-11-30 |
-| Dependencies | `main` fails the dependency gate (Next.js 16.3.8: two critical advisories); PR #5 and PR #6 passed it on 2026-11-30. Since 2026-12-01 a new critical advisory fails the gate on every branch, `main` included: GHSA-ghv9-86vm-4v8m, `cross-spawn` 7.0.6 (command injection on Windows when spawning batch files), reached through eslint, execa (Stryker, shadcn) and React Native's dev middleware (wallet-adapter-mobile). Fixed releases 7.1.x exist within the `^7` ranges: a lockfile update, not done yet | `npm run audit:gate`, 2026-11-30 and 2026-12-01 |
-| Live sites | https://presign-app.vercel.app (mainnet-beta), https://presign-devnet.vercel.app (devnet), both answering `/api/health`. The old alias https://solana-ai-defender.vercel.app serves without a redirect (`canonicalOrigin` null on both) | live GET, 2026-11-30 |
-| AI | Anthropic key set on the deployments (2026-10-10); a live Claude explanation was produced on 2026-10-17. The Gemini backup is enabled in production (`aiBackup` true) and has not produced one. Status readiness (`READY`) is per server instance; a cold instance shows "not used yet" | `/api/health`, 2026-11-30; README |
-| Presign Guard | Deployed on **devnet only**, unaudited. The source tightened the veto rule on 2026-10-18; the **devnet program still runs the old rule** until it is upgraded (needs the owner's approval) | `guard/DESIGN.md` |
-| Real wallets | Phantom on devnet, in part (2026-10-10, 2026-10-17). Solflare, Backpack, mobile: not tested. The 2026-10-19 audit tested no real wallet | entries below |
-| Extension e2e | Local isolated runs recorded: 62/62 (2026-10-10), 64/64, 80/80 (2026-10-18); result of 2026-10-19 in the audit report; CI job passes on PR #6 (2026-11-30); 92/92 with signed approvals (A2-04, 2026-11-30) and 96/96 with the hostile-origin checks (A2-06, 2026-12-01) on `plan/a2-trust-anchor`, locally | entries below; PR #6 checks |
-| v1 transactions | Decoded and analyzed; submitting v1 is refused | `SUPPORTED_TX_VERSION`, `lib/transaction/submit.ts` |
-| Watchtower | Live on Railway; which instance it asks (`PRESIGN_API_URL`) is set there and was last observed as devnet. Polls; informs, does not enforce | README |
+| `main` (GitHub) | PRs #5–#11 merged on 2026-12-02 (`e5bed08`): Next.js 16.4.5 security update, the integrated local work (audit remediation, AI cap fix, dev tooling, Claude config, UX), plan stages **A0, A1, A2 (A2-04, A2-06), A3 (doable items), A4 (drafts, retention)**. On 2026-12-03 [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) (A5-01..A5-03, merge commit `51b3d1a`) and PR #20 (these documents). Every push to `main` deploys both Vercel projects | `git log origin/main`, `/api/health` `commit` |
+| `plan/a5-network-compat` | **Merged** into `main` through PR #21 on 2026-12-03 (merge commit `51b3d1a`; merged by the owner's decision before the other founder's review): A5-01 `fd88a3f`, A5-02 `3e143b5`, A5-03 `026703a` | `gh pr view 21` |
+| `docs/project-handoff` | This handoff documentation; it reaches `main` with PR #20 (base `main` since PR #21 was merged) | `gh pr view 20`, 2026-12-03 |
+| Open PRs | Dependabot #12–#19 (see known issues); #4 (Tarık, README recognition) is already contained in `main` and can be closed | `gh pr list`, 2026-12-03 |
+| Other local branches / worktrees | Older work branches under `.claude/worktrees/` are merged or stale (manual-follow-up item 13). `hackathon/trade-guard` and `claude/nifty-lederberg-e483c8` (a "Presign Trade Guard" perps idea) sit at `e5bed08` (the 2026-12-02 `main`) with no commits and no changes | `git worktree list` |
+
+### Verification baseline (2026-12-02)
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` on `026703a` | pass |
+| `npm run lint` on `026703a` | pass |
+| `npm test` on `026703a` | **1,442 tests in 105 files** pass (~18 s, no network) |
+| CI on `main` (`e5bed08`, push) | ci.yml pass (web, audit gate, Guard LiteSVM, extension e2e, self-host) |
+| Post-deploy check on `main` | **FAILED** on both production deploys of 2026-12-02: `approvalSigning is "missing", not "configured"` (see known issues 1) |
+| Not re-run today | `npm run build`, `npm run build:extension`, `npm run audit:gate`, local extension e2e, Guard `cargo test`, Stryker. Last local results: build and extension build pass (2026-11-30), extension e2e 96/96 (2026-12-01), Guard 11/11 (2026-11-30); CI ran all but Stryker on `e5bed08` |
+
+### Live sites (`GET /api/health`, 2026-12-02)
+
+| Site | Result |
+|---|---|
+| presign-app.vercel.app | `environment` production, `commit` e5bed08, `cluster` mainnet-beta, helius true, rugcheck true, `ai` CONFIGURED, `aiBackup` false (`aiBackupHeldBack` true), session secret true, `sharedStore` configured + reachable, `singleUse` shared, **`approvalSigning` missing**, `canonicalOrigin` null, alert webhook true |
+| presign-devnet.vercel.app | Same, with `cluster` devnet and rugcheck false |
+| solana-ai-defender.vercel.app (old alias) | Serves without a redirect (OPS-005) |
+| Watchtower (Railway, `@presign_watchtower_bot`) | Not re-checked today; last observed asking the devnet instance |
+
+### Completed and working (implemented, tested; live evidence where noted)
+
+| Feature | Evidence level |
+|---|---|
+| Squads v4 proposal / multisig inspection (`/verify`, `/api/multisig/inspect`): decode, vault simulation, authority classification, votes signed in advance, Signer Brief, batches (first 10), buffers | Tests (~102 cases); mainnet: Drift Security Council #7–#9, batches, buffers |
+| Transaction analysis (`/transaction`, `/api/transaction/analyze`): decoder for System, SPL Token, Token-2022, Stake, Bubblegum, BPF loader, Squads, Guard, Anchor IDLs; lookup tables; CPI call tree to depth 8 (A5-02, in `main` since 2026-12-03); v1 up to 4,096 bytes (A5-03, in `main` since 2026-12-03) | Tests; Drift exploit bytes CRITICAL on mainnet |
+| Simulation with pre-state snapshots, slot drift, concurrent-change bounds; failed / unavailable never "passed" | Tests; devnet demo proposal simulated end to end (2026-11-30) |
+| Deterministic risk engine (~125 catalogued rules, `/rules`), evidence on every signal, machine gate | Tests incl. gate consistency and mutation testing |
+| Secure Connect, ownership verification, pre-sign review with human override, payload integrity, single use, idempotent relays | Tests (~103 integrity cases); Phantom on devnet (2026-10-10) |
+| Browser extension (MV3): interception, review before the wallet, signed approval confirmations (A2-04), hostile-origin checks (A2-06) | Local e2e 96/96; CI e2e job; Phantom on devnet in part. **Not usable on production until known issue 1 is fixed** |
+| Presign Guard program + TS integration (schedule → CRITICAL → veto → refused execute) | 11 LiteSVM tests; devnet end to end (2026-10-02/11); **unaudited, devnet only** |
+| Team policy | Tests; Drift #7 against a council policy |
+| Watchtower (Telegram alerts, `/watch`, `/check`, `/forget`, "Seen" button, backups) | Tests; live Telegram alerts 2026-10-11 and 2026-10-17 |
+| MCP server (3 tools, stdio) | Tests; `gate: block` on Drift #7 from a stdio session |
+| AI explanations (Claude), citation and contradiction checks, daily cap | Tests; one live Claude explanation (2026-10-17) |
+| Wallet and token tools, burn & reclaim | Tests; mainnet read-only validation (2026-09-25) |
+| API hardening: zod on every route, envelope, SSRF guard, RPC circuit breaker, metrics, `/api/v1` + OpenAPI, self-host image | Tests; self-host image built and smoke-checked in CI |
+| Legal drafts (terms, privacy, KVKK) with pages that 404 until final | Tests; drafts await legal review |
+
+### Partial or missing
+
+| Area | State |
+|---|---|
+| Real wallets | Phantom on devnet only (partly). Solflare, Backpack, Ledger, mobile, Phantom on mainnet: not tested (A8-02) |
+| Chrome Web Store | Not published (A8-11; needs the domain, the privacy policy URL and the store data declaration) |
+| Database, accounts, organizations, API keys, billing | Not started: ADR-004 proposed, waiting on both founders and provisioning (A3-02 → A3-03..A3-08, A3-15) |
+| Watchtower 2.0 (streaming, backfill, heartbeat, Postgres, e-mail) | Not started (A9); Slack / Discord delivery never tested live |
+| Nonce early warning (new nonce naming a member) | Not shipped; needs a stream (A7-07) |
+| Offline-signer authorization message review, Vector passthrough decode | Not shipped (A7-01, A7-02) |
+| Squads v3, SPL Governance / Realms, Bubblegum v2 and Metaplex Core decoding | Not decoded (flagged only) |
+| Threat-intelligence feed (blocklists, domains) | None; unknown programs and domains shown as unknown (A11) |
+| Staging environment, branch protection, deploy gate | Owner steps (A3-01, A1-02) |
+| Gemini backup | Implemented; off in production until `GEMINI_PAID_TIER=true` on a paid key; never produced a live explanation |
+| Submitting v1 transactions | Refused by design (`SUPPORTED_TX_VERSION`); analysis of v1 works |
+
+### Known issues
+
+1. **Extension approvals refused in production** (`approvalSigning: missing` on both sites since the 2026-12-02 deploy). Since A2-04 the extension accepts an approval only with a confirmation signed by `PRESIGN_APPROVAL_SIGNING_KEY` and pinned in `extension/src/lib/approval-keys.ts`; production has no key and no pinned public key. The post-deploy workflow fails for this reason. Fix (owner + one PR): generate a key per project (`node scripts/ops/approval-key.mjs`), set it in Vercel, pin the public keys in the extension, ship server and extension together (`docs/ops/manual-follow-up.md` item 14).
+2. **Devnet Guard runs the old veto rule** (predates 2026-10-18): a compromised proposer can swap a guardian for its own key without that guardian being able to veto. Upgrade needs the owner's approval; until then use two or more guardians on devnet.
+3. **Failing Dependabot PRs:** #19 (TypeScript 7.0.2) fails the web job; #13 (solana-message 6) and #14 (solana-keypair 4) fail the Guard job. #12, #15, #16, #17, #18 pass CI but are not reviewed or merged.
+4. **Old alias** `solana-ai-defender.vercel.app` serves without a redirect; `PRESIGN_CANONICAL_ORIGIN` is unset on both projects (waits on the domain decision, A2-01/A2-03).
+5. **`main` has no branch protection** and CI does not gate Vercel or Railway deploys: a push to `main` deploys production even when CI fails.
+6. **Watchtower's target instance is unconfirmed** (`PRESIGN_API_URL` on Railway was last observed pointing at devnet).
+7. Caches are per server instance; rate limits fall back to per-instance memory without the store (by design, documented).
+8. The production extension bundle contains the test public key's text (trusted only in development builds; tested).
+9. Gap in the extension e2e: it does not call `solana:signIn` itself.
+
+### To test next
+
+- After known issue 1 is fixed: the extension against production (approve, cancel, CRITICAL override) and a green post-deploy run.
+- Real wallets: Phantom mainnet, Solflare, Backpack, Ledger through Phantom (A8-02).
+- A5 changes against live data: `mainnet` cluster naming on a deployment, real v1 transactions over 1,232 bytes, the CPI tree on deep real transactions; the Drift replay still CRITICAL · PARTIAL.
+- Slack / Discord delivery, the Telegram "Seen" button in a real group, Watchtower's `/forget`.
+- Gemini backup in production once the paid tier is set.
+- Guard upgrade on devnet with the current veto rule, then the demo scenario again.
+
+### Waiting on the owner
+
+PR merges; ADR-001..004 approval by both founders; approval signing keys (item 14); domain purchase (A2-01) and everything after it (A2-02/03/05); branch protection and deploy gate; staging project and taking the production session secret off Preview (item 15); Observability Plus, uptime monitor (item 16); Vercel plan (item 19); legal review and publishing (item 20); Gemini paid tier; Guard devnet upgrade; hardware keys, secret rotation, provider budgets, private vulnerability reporting (A1 owner steps); GitHub Projects import of the plan (A0-07).
 
 ## Presign (2026-09-27 →)
 
@@ -33,6 +110,7 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 |---|---|
 | A5-01 Solana 1.0 naming | IMPLEMENTED · TESTING. Solana dropped the "mainnet beta" label on 2026-11-16. `SOLANA_CLUSTER` and `NEXT_PUBLIC_SOLANA_CLUSTER` now accept `mainnet` and `mainnet-beta` (same cluster), parsed by one function for server and browser (`lib/solana/cluster.ts`); anything else is still refused. The public fallback and the wallet context use `api.mainnet.solana.com` (checked live: same genesis hash `5eykt4Us…` and version as the old host), and the CSP allows that host instead of the old one. The UI says "mainnet"; API, MCP and stored data keep `cluster: "mainnet-beta"` (a public contract), so no caller breaks. The live projects need no change. `tests/security/cluster-config.test.ts` (+11), `tests/unit/csp.test.ts` (+1); negative controls (parser refusing `mainnet`, the old fallback host, the old CSP host, the old browser check) fail 6, 2, 2 and 1 tests |
 | A5-02 CPI depth 4 → 8 (SIMD-0268) | IMPLEMENTED · TESTING. SIMD-0268 (gate `6TkHkRmP7JZy1fdM6fg5uXn76wChQBWGokHBJzrLB3mj`, not active on any cluster as of 2026-12-02) raises the nesting limit to 8 (stack height 9). Presign never cut CPI records off at depth 4; now every record is also placed in a call tree (`lib/transaction/inner.ts`): its caller (`callerIndex`), its depth (deepest in `decoded.cpiTree`), and per account the privileges the transaction grants (`txSigner`, `txWritable`), which bound the call's own flags at every depth (RPC does not report those). A record that cannot be placed (a skipped level, a height outside 2–9, a height missing among reported ones) makes the analysis PARTIAL with a note and `TX_CPI_DEPTH_UNVERIFIED` (MEDIUM); records with no heights at all (old transactions) are judged as before, depth unknown. The report indents calls by depth and says the depth in text. `tests/unit/cpi-depth.test.ts` (23, an eight-level chain whose unlimited approval at depth 8 is flagged like a top-level one, and three fast-check properties: any input never throws and every caller sits one level up; any runtime walk is placed completely; a skipped level is always caught), `tests/ui/cpi-tree.test.tsx` (3), one pipeline test; negative controls (a missing caller treated as top level, the old limit 5, a limit of 10, the rule without PARTIAL, the note ignoring unplaced records, no depth text, the pipeline ignoring them) fail 5, 4, 2, 7, 1, 1 and 1 tests. Mainnet activation is followed under A5-07 |
+| A5-03 Transaction v1 limits (SIMD-0385) | IMPLEMENTED · TESTING (`026703a`). Legacy and v0 stay one 1,232-byte packet; v1 may be 4,096 bytes. Every format may load at most 64 accounts and list none twice; v1 also has at most 12 signatures and 64 instructions. web3.js checks none of these, so `parseTransactionInput` (`lib/transaction/input.ts`, constants in `lib/transaction/limits.ts`) does and names the limit a transaction breaks. Real mainnet v1 transactions of 1,499 and 1,593 bytes, refused before, are now analyzed (`tests/fixtures/mainnet-v1.json`). The analyze, MCP and AI-tool input limits share one constant (6,000 characters); signed-transaction relays keep the legacy/v0 bound and submitting v1 stays refused. `tests/unit/tx-limits.test.ts` (19 cases). The plan text mentions a possible 64 → 96 account limit in a later Agave release; not confirmed, the code uses 64 |
 
 ### Plan stage A4: company, legal, compliance (2026-12-02, branch `plan/a4-legal-compliance`)
 
