@@ -19,6 +19,7 @@ import { DRIFT_EXPLOIT_TXS } from "@/lib/demo/drift";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { api, ApiClientError } from "@/lib/client/api";
+import { MAX_TX_INPUT_LENGTH } from "@/lib/transaction/limits";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { isValidPublicKey } from "@/lib/validation/schemas";
 
@@ -85,7 +86,7 @@ export default function TransactionClient() {
       >
         <div className="space-y-1.5">
           <label htmlFor="tx-input" className="text-sm font-medium text-zinc-200">Transaction or signature</label>
-          <Textarea id="tx-input" value={input} onChange={(e) => setInput(e.target.value)} rows={5} maxLength={2000} spellCheck={false} placeholder="Signature or base64/base58 serialized transaction" className="border-zinc-800 bg-zinc-900 font-mono text-xs" />
+          <Textarea id="tx-input" value={input} onChange={(e) => setInput(e.target.value)} rows={5} maxLength={MAX_TX_INPUT_LENGTH} spellCheck={false} placeholder="Signature or base64/base58 serialized transaction" className="border-zinc-800 bg-zinc-900 font-mono text-xs" />
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <div className="min-w-0 flex-1 space-y-1.5">

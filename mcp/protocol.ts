@@ -1,4 +1,5 @@
 import { gateFor } from "../lib/agent/gate.ts";
+import { MAX_TX_INPUT_LENGTH } from "../lib/transaction/limits.ts";
 import type { InspectResult } from "../lib/multisig/types.ts";
 import type { RiskAssessment } from "../lib/security/risk.ts";
 import type { TransactionAnalysis } from "../lib/transaction/types.ts";
@@ -36,7 +37,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        transaction: { type: "string", description: "Serialized transaction (base64 or base58) or a transaction signature", minLength: 1, maxLength: 2000 },
+        transaction: { type: "string", description: "Serialized transaction (base64 or base58) or a transaction signature", minLength: 1, maxLength: MAX_TX_INPUT_LENGTH },
         signer: { ...ADDRESS, description: "Address of the wallet that would sign (perspective for balance changes)" },
       },
       required: ["transaction"],
