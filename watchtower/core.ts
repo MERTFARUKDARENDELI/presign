@@ -79,7 +79,16 @@ export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-const HIDDEN = /[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g;
+// Control characters plus zero-width and bidi-override characters. Built from code points so the source holds no
+// invisible character a reviewer cannot see (tests/security/invisible-regex.test.ts).
+const HIDDEN_RANGES: Array<[number, number]> = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x200b, 0x200f],
+  [0x202a, 0x202e],
+  [0x2066, 0x2069],
+];
+const HIDDEN = new RegExp(`[${HIDDEN_RANGES.map(([a, b]) => `${String.fromCharCode(a)}-${String.fromCharCode(b)}`).join("")}]`, "g");
 /** "https://x" → "https:⁄⁄x": chat apps no longer turn it into a link. */
 const defangUrls = (s: string) => s.replace(/\b([a-z][a-z0-9+.-]*):\/\//gi, "$1:⁄⁄");
 
@@ -96,7 +105,7 @@ export function plainUntrusted(s: string): string {
     .replace(/&/g, "＆")
     .replace(/\[/g, "［")
     .replace(/\]/g, "］")
-    .replace(/@/g, "@⁠");
+    .replace(/@/g, "@\u2060");
 }
 
 /** The same text for Telegram HTML: escaped, links defanged, hidden characters removed. */
@@ -111,6 +120,26 @@ export interface Alert {
   text: string;
   /** Telegram HTML. */
   html: string;
+  /** A CRITICAL verdict: Telegram shows a "Seen" button, and the group sees who pressed it (plan A3-17). */
+  critical?: boolean;
+}
+
+/** callback_data of the "Seen" button on a critical alert. */
+export const SEEN_DATA = "presign:seen";
+
+/** The inline keyboard of a critical alert in Telegram: one button, for someone to say they are on it. */
+export function seenKeyboard() {
+  return { inline_keyboard: [[{ text: "👁 Seen, I'm on it", callback_data: SEEN_DATA }]] };
+}
+
+/**
+ * The button after someone pressed it: who and when (UTC); pressing it again does nothing. The name is the person's
+ * Telegram first name: plain text in a button label (no HTML), with control and direction characters removed, at most
+ * 32 characters.
+ */
+export function seenByKeyboard(name: unknown, at: Date) {
+  const who = (typeof name === "string" ? name.replace(HIDDEN, "").trim().slice(0, 32) : "") || "someone";
+  return { inline_keyboard: [[{ text: `✅ Seen by ${who} · ${at.toISOString().slice(11, 16)} UTC`, callback_data: `${SEEN_DATA}:done` }]] };
 }
 
 export function verifyLink(baseUrl: string, multisig: string, index?: string): string {
@@ -123,6 +152,7 @@ export function formatAlert(event: WatchEvent, baseUrl: string, inspection: Prop
   const lines: string[] = [];
   const html: string[] = [];
   const link = verifyLink(baseUrl, event.multisig, event.kind === "posture-change" ? undefined : event.index);
+  let critical = event.kind === "posture-change" && event.to === "CRITICAL";
 
   if (event.kind === "posture-change") {
     lines.push(`Multisig ${short(event.multisig)} setup risk changed: ${event.from} → ${event.to}`);
@@ -135,6 +165,7 @@ export function formatAlert(event: WatchEvent, baseUrl: string, inspection: Prop
     html.push(`Proposal <b>#${escapeHtml(event.index)}</b> of multisig ${short(event.multisig)}: ${escapeHtml(event.from)} → <b>${escapeHtml(event.to)}</b>`);
   } else {
     const level = inspection?.risk.level ?? "UNKNOWN";
+    critical = level === "CRITICAL";
     const icon = VERDICT_ICON[level] ?? "❔";
     lines.push(`${icon} New proposal #${event.index} on multisig ${short(event.multisig)} — ${level}`);
     html.push(`${icon} <b>New proposal #${escapeHtml(event.index)}</b> on multisig ${short(event.multisig)} — <b>${escapeHtml(level)}</b>`);
@@ -170,7 +201,7 @@ export function formatAlert(event: WatchEvent, baseUrl: string, inspection: Prop
   }
   lines.push(`Verify before signing: ${link}`);
   html.push(`<a href="${escapeHtml(link)}">Verify before signing</a>`);
-  return { text: lines.join("\n"), html: html.join("\n") };
+  return { text: lines.join("\n"), html: html.join("\n"), critical };
 }
 
 // ---------------------------------------------------------------- Presign Guard
@@ -234,12 +265,12 @@ export function formatGuardAlert(event: GuardWatchEvent, baseUrl: string, nowSec
   }
   lines.push(`Review or veto: ${link}`);
   html.push(`<a href="${escapeHtml(link)}">Review or veto</a>`);
-  return { text: lines.join("\n"), html: html.join("\n") };
+  return { text: lines.join("\n"), html: html.join("\n"), critical: level === "CRITICAL" };
 }
 
 // ---------------------------------------------------------------- bot commands
 
-export type BotCommand = { cmd: "watch" | "unwatch" | "check"; arg: string } | { cmd: "list" | "help" } | null;
+export type BotCommand = { cmd: "watch" | "unwatch" | "check"; arg: string } | { cmd: "list" | "help" | "forget" } | null;
 
 /** "/watch@PresignBot <addr>" → { cmd: "watch", arg }. Anything that is not a known command is null. */
 export function parseCommand(text: string): BotCommand {
@@ -253,6 +284,8 @@ export function parseCommand(text: string): BotCommand {
       return arg ? { cmd: m[1], arg } : { cmd: "help" };
     case "list":
       return { cmd: "list" };
+    case "forget":
+      return { cmd: "forget" };
     case "start":
     case "help":
       return { cmd: "help" };
@@ -267,6 +300,7 @@ export const HELP_TEXT = [
   "/watch &lt;multisig or guard address, or Squads link&gt; — alert this chat about new proposals",
   "/unwatch &lt;address&gt; — stop",
   "/list — what this chat watches",
+  "/forget — delete everything Watchtower holds for this chat",
   "/check &lt;Squads link, proposal, or &lt;multisig&gt; #&lt;n&gt;&gt; — one-off brief",
   "",
   `Limits: ${LIMITS.perChat} targets per chat; ${LIMITS.perUserPerMinute} /check or /watch a minute per person.`,

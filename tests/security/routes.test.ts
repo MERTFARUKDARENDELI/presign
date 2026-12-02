@@ -131,7 +131,7 @@ describe("POST /api/cleanup/submit", () => {
       networkUntouched();
     });
 
-    it("a prepared, signable cleanup is relayed once; a second submission is refused", async () => {
+    it("a prepared, signable cleanup is relayed once; the same signed bytes again get the first result (plan A3-11), other bytes are refused", async () => {
       const { resetReplayRegistry } = await import("@/lib/presign/replay");
       resetReplayRegistry();
       const { sealCleanupToken } = await import("@/lib/cleanup/token");
@@ -139,13 +139,18 @@ describe("POST /api/cleanup/submit", () => {
       const hash = await messageHashOf(tx.bytes);
       relayOk();
       accounts.mockResolvedValue({ accounts: new Map() } as never);
-      const body = { signedTransaction: tx.b64, expectedMessageHash: hash, intent, cleanupToken: sealCleanupToken(hash, intent) };
+      const cleanupToken = sealCleanupToken(hash, intent);
+      const body = { signedTransaction: tx.b64, expectedMessageHash: hash, intent, cleanupToken };
       const first = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", body)));
       expect(first.status).toBe(200);
       expect(first.body.data).toMatchObject({ signature: "sig-c", status: "confirmed" });
+      // A client that lost the first response sends the same bytes again: the first result, nothing relayed twice.
       const again = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", body)));
-      expect(again.status).toBe(409);
-      expect(again.body.error?.message).toMatch(/already submitted/);
+      expect(again.status).toBe(200);
+      expect(again.body.data).toMatchObject({ signature: "sig-c", status: "confirmed", replayed: true, postVerification: { checked: false } });
+      // Other bytes with the spent token match no earlier result and are refused as before.
+      const other = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { ...body, signedTransaction: buildTx(buildCleanupInstructions(intent)).base64 })));
+      expect(other.status).toBe(409);
       expect(rpc.mock.calls.filter(([m]) => m === "sendTransaction")).toHaveLength(1);
     });
 
@@ -217,6 +222,27 @@ describe("POST /api/transaction/submit", () => {
     expect(r.body.data).toMatchObject({ signature: "sig-1", status: "confirmed" });
     expect(rpc.mock.calls[0][0]).toBe("sendTransaction");
     expect(rpc.mock.calls[0][1]).toEqual([tx.b64, expect.objectContaining({ skipPreflight: false })]);
+  });
+
+  it("the same signed transaction submitted again gets the first relay's result; it is never relayed twice (plan A3-11)", async () => {
+    // Its own bytes: signing is deterministic, and the test above already spent a token for transfer()'s message.
+    const tx = signed([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 2 })]);
+    const hash = await messageHashOf(tx.bytes);
+    rpc.mockImplementation(async (method: string) => (method === "sendTransaction" ? { result: "sig-2" } : { result: { value: [{ err: null, confirmationStatus: "confirmed" }] } }) as never);
+    const body = { signedTransaction: tx.b64, expectedMessageHash: hash, preparedToken: prepared(hash) };
+    const first = await json(await txSubmitRoute(post("/api/transaction/submit", body)));
+    expect(first.body.data, JSON.stringify(first.body.error)).toMatchObject({ signature: "sig-2", status: "confirmed" });
+    const again = await json(await txSubmitRoute(post("/api/transaction/submit", body)));
+    expect(again.status).toBe(200);
+    expect(again.body.data).toEqual({ signature: "sig-2", status: "confirmed", error: null, replayed: true });
+    // Even without any token: the result of these exact bytes is public, and nothing is sent.
+    const bare = await json(await txSubmitRoute(post("/api/transaction/submit", { signedTransaction: tx.b64, expectedMessageHash: hash })));
+    expect(bare.body.error ?? null, JSON.stringify(bare)).toBeNull();
+    expect(bare.body.data).toMatchObject({ signature: "sig-2", replayed: true });
+    expect(rpc.mock.calls.filter(([m]) => m === "sendTransaction")).toHaveLength(1);
+    // Other bytes match nothing: without a token they are refused as before.
+    const other = signed([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 8 })]);
+    expect((await txSubmitRoute(post("/api/transaction/submit", { signedTransaction: other.b64, expectedMessageHash: await messageHashOf(other.bytes) }))).status).toBe(409);
   });
 
   it("400 on schema violations", async () => {
