@@ -4,9 +4,11 @@ import { Loader2, Play } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
 import { TransactionReport } from "@/components/transaction/TransactionReport";
 import { api, ApiClientError } from "@/lib/client/api";
 import { DRIFT_EXPLOIT_TXS } from "@/lib/demo/drift";
+import { clusterLabel } from "@/lib/solana/cluster";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +18,7 @@ const LABELS = ["Member 1: create + approve (pre-signed)", "Member 2: approve + 
 export function DriftReplay() {
   const [selected, setSelected] = useState(0);
   const [state, setState] = useState<{ index: number; analysis: TransactionAnalysis | null; error: string | null; loading: boolean } | null>(null);
-  const cluster = process.env.NEXT_PUBLIC_SOLANA_CLUSTER === "devnet" ? "devnet" : "mainnet-beta";
+  const cluster = CLIENT_CLUSTER;
 
   function run(index: number) {
     setSelected(index);
@@ -31,7 +33,7 @@ export function DriftReplay() {
     <div className="space-y-4">
       {cluster !== "mainnet-beta" && (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
-          This deployment is configured for {cluster}. The replay reads Drift&apos;s mainnet accounts, so the multisig, proposal and IDL lookups will be reported as unavailable here.
+          This deployment is configured for {clusterLabel(cluster)}. The replay reads Drift&apos;s mainnet accounts, so the multisig, proposal and IDL lookups will be reported as unavailable here.
         </p>
       )}
       <div className="flex flex-col gap-2 sm:flex-row">

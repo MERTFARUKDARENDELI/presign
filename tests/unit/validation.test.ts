@@ -39,7 +39,7 @@ describe("address validation", () => {
 
 describe("schemas", () => {
   it("rejects oversized transaction input", () => {
-    expect(transactionInputSchema.safeParse({ input: "A".repeat(5000) }).success).toBe(false);
+    expect(transactionInputSchema.safeParse({ input: "A".repeat(6_001) }).success).toBe(false); // plan A5-03: 6,000 fits a 4,096-byte v1 in base58
     expect(transactionInputSchema.safeParse({ input: "" }).success).toBe(false);
   });
 

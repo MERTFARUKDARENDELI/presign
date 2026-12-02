@@ -43,7 +43,7 @@ describe("inner (CPI) instructions", () => {
       ],
     }], "SIMULATION");
 
-    expect(r).toEqual({ applied: 4, malformed: 0 });
+    expect(r).toEqual({ applied: 4, malformed: 0, unplaced: 0 });
     expect(d.innerInstructionsSource).toBe("SIMULATION");
     expect(d.solTransfers).toContainEqual(expect.objectContaining({ from: W, to: A, lamports: "5000000", cpi: true, instruction: 0 }));
     expect(d.approvals).toContainEqual(expect.objectContaining({ delegate: A, owner: W, unlimited: true, cpi: true }));
@@ -84,9 +84,9 @@ describe("inner (CPI) instructions", () => {
         null,
       ] },
     ], "SIMULATION");
-    expect(r).toEqual({ applied: 0, malformed: 6 });
+    expect(r).toEqual({ applied: 0, malformed: 6, unplaced: 0 });
     expect(d.innerInstructionsSource).not.toBe("SIMULATION");
-    expect(applyInnerInstructions(d, null, "SIMULATION")).toEqual({ applied: 0, malformed: 0 });
+    expect(applyInnerInstructions(d, null, "SIMULATION")).toEqual({ applied: 0, malformed: 0, unplaced: 0 });
   });
 
   it("registers programs only reached via CPI", () => {

@@ -8,7 +8,7 @@
   "servers": [
     {
       "url": "https://presign-app.vercel.app",
-      "description": "mainnet-beta"
+      "description": "mainnet"
     },
     {
       "url": "https://presign-devnet.vercel.app",
@@ -29,7 +29,7 @@
                   "input": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 2000
+                    "maxLength": 6000
                   },
                   "walletAddress": {
                     "type": "string"

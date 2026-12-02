@@ -11,6 +11,7 @@ import { RiskDetails } from "@/components/security/RiskDetails";
 import { SignerBrief } from "@/components/multisig/SignerBrief";
 import { PolicyReportCard } from "@/components/policy/PolicyReportCard";
 import { InnerInstructionList, InstructionList } from "./InstructionList";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 /** A titled report section. Kept under this name for the multisig and Guard reports that import it. */
 export function Card({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
@@ -85,7 +86,10 @@ export function TransactionReport({ analysis, symbols = {} }: { analysis: Transa
         {decoded.innerInstructions.length > 0 && (
           <div className="mt-5 border-t border-zinc-800 pt-4">
             <h4 className="text-sm font-semibold text-zinc-200">Internal program calls (CPI)</h4>
-            <p className="mb-2 text-xs text-zinc-500">From {decoded.innerInstructionsSource === "EXECUTED" ? "the executed transaction" : "the simulation"}.</p>
+            <p className="mb-2 text-xs text-zinc-500">
+              From {decoded.innerInstructionsSource === "EXECUTED" ? "the executed transaction" : "the simulation"}.
+              {decoded.cpiTree && (decoded.cpiTree.heightsReported ? ` Deepest call: ${decoded.cpiTree.maxDepth} level${decoded.cpiTree.maxDepth === 1 ? "" : "s"} below its instruction.` : " Call depth not reported.")}
+            </p>
             <InnerInstructionList instructions={decoded.innerInstructions} />
           </div>
         )}
@@ -168,7 +172,7 @@ function RiskSummary({ id, analysis, headline }: { id: string; analysis: Transac
         </div>
         <div>
           <dt className="text-zinc-500">Network</dt>
-          <dd className="text-zinc-200">{analysis.cluster}</dd>
+          <dd className="text-zinc-200">{clusterLabel(analysis.cluster)}</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-zinc-500">Seen from</dt>

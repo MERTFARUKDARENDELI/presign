@@ -5,6 +5,7 @@ import { RiskDetails } from "@/components/security/RiskDetails";
 import { Card } from "@/components/transaction/TransactionReport";
 import { PolicyReportCard } from "@/components/policy/PolicyReportCard";
 import { formatUnixSeconds } from "./ProposalReport";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 const PENDING = new Set(["Draft", "Active", "Approved"]);
 
@@ -17,7 +18,7 @@ export function MultisigOverview({ overview, onInspect }: { overview: Overview; 
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold">Multisig setup</h2>
-          <span className="text-xs text-zinc-500"><Address value={overview.multisig} n={8} /> · {overview.cluster}</span>
+          <span className="text-xs text-zinc-500"><Address value={overview.multisig} n={8} /> · {clusterLabel(overview.cluster)}</span>
         </div>
         {acc && (
           <p className="mb-3 text-sm text-zinc-300">

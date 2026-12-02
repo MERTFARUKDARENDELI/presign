@@ -1,5 +1,6 @@
 import bs58 from "bs58";
 import { z } from "zod";
+import { MAX_SIGNED_TX_LENGTH, MAX_TX_INPUT_LENGTH } from "@/lib/transaction/limits";
 
 /**
  * Input validation for every API boundary. Nothing reaches RPC/providers/AI
@@ -55,8 +56,8 @@ export const signatureSchema = z
   .trim()
   .refine(isValidSignature, { message: "Invalid transaction signature." });
 
-/** Solana packets are ≤1232 bytes; base64 of that is ≤1644 chars. Allow slack for base58. */
-export const MAX_TX_INPUT_LENGTH = 2_000;
+/** Text limits of a serialized transaction (lib/transaction/limits.ts): a v1 transaction is up to 4,096 bytes. */
+export { MAX_SIGNED_TX_LENGTH, MAX_TX_INPUT_LENGTH };
 
 export const transactionInputSchema = z.object({
   input: z.string().trim().min(1, "Transaction input is required.").max(MAX_TX_INPUT_LENGTH, "Transaction input is too large."),
@@ -106,7 +107,7 @@ export const cleanupIntentSchema = z.object({
 });
 
 export const submitSignedSchema = z.object({
-  signedTransaction: z.string().trim().min(1).max(MAX_TX_INPUT_LENGTH).refine(isBase64, "Must be base64."),
+  signedTransaction: z.string().trim().min(1).max(MAX_SIGNED_TX_LENGTH).refine(isBase64, "Must be base64."),
   /** sha256 hex of the message bytes the user confirmed. */
   expectedMessageHash: z.string().regex(/^[0-9a-f]{64}$/),
   intent: cleanupIntentSchema,
@@ -115,7 +116,7 @@ export const submitSignedSchema = z.object({
 });
 
 export const signedTransactionSchema = z.object({
-  signedTransaction: z.string().trim().min(1).max(MAX_TX_INPUT_LENGTH).refine(isBase64, "Must be base64."),
+  signedTransaction: z.string().trim().min(1).max(MAX_SIGNED_TX_LENGTH).refine(isBase64, "Must be base64."),
   expectedMessageHash: z.string().regex(/^[0-9a-f]{64}$/),
   /** Present when the transaction was signed through Presign's pre-sign review: binds it to that approval. */
   approvalToken: z.string().min(20).max(8_000).optional(),

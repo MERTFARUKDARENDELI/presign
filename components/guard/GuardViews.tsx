@@ -11,6 +11,7 @@ import { RiskDetails } from "@/components/security/RiskDetails";
 import { Card } from "@/components/transaction/TransactionReport";
 import { InstructionList } from "@/components/transaction/InstructionList";
 import { GuardActionButtons } from "./GuardActionButtons";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 const utc = (s: string) => new Date(Number(s) * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 
@@ -98,7 +99,7 @@ export function GuardOverviewView({ overview, onInspect }: { overview: GuardOver
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <ShieldCheck className="size-5 text-sky-300" aria-hidden />
           <h2 className="text-lg font-semibold">Presign Guard</h2>
-          <span className="text-xs text-zinc-500"><Address value={overview.guard} n={8} /> · {overview.cluster}</span>
+          <span className="text-xs text-zinc-500"><Address value={overview.guard} n={8} /> · {clusterLabel(overview.cluster)}</span>
         </div>
         <p className="mb-3 text-sm text-zinc-300">
           Delay {formatDelay(g.delaySeconds)} · {g.guardians.length} guardian(s), any one can veto · proposer <Address value={g.proposer} /> · holds authorities as <Address value={overview.guardSigner} n={6} />

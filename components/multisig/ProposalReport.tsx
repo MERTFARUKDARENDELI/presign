@@ -9,6 +9,7 @@ import { Card } from "@/components/transaction/TransactionReport";
 import { InnerInstructionList, InstructionList } from "@/components/transaction/InstructionList";
 import { PolicyReportCard } from "@/components/policy/PolicyReportCard";
 import { BriefCard } from "./SignerBrief";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 export function formatUnixSeconds(ts: string | null): string | null {
   if (!ts || !/^-?\d+$/.test(ts)) return null;
@@ -58,7 +59,7 @@ export function ProposalReport({ inspection }: { inspection: ProposalInspection 
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold">Proposal risk</h2>
           <span className="text-xs text-zinc-500">
-            proposal #{inspection.transactionIndex} · {inspection.transactionKind === "config" ? "configuration change" : inspection.transactionKind === "vault" ? "vault transaction" : inspection.transactionKind === "batch" ? "batch of vault transactions" : "transaction account missing"} · {inspection.cluster}
+            proposal #{inspection.transactionIndex} · {inspection.transactionKind === "config" ? "configuration change" : inspection.transactionKind === "vault" ? "vault transaction" : inspection.transactionKind === "batch" ? "batch of vault transactions" : "transaction account missing"} · {clusterLabel(inspection.cluster)}
           </span>
           {inspection.stale && <span className="rounded border border-amber-500/40 px-1.5 text-xs text-amber-200" title="Created before the last configuration change; it can no longer be executed.">stale</span>}
         </div>

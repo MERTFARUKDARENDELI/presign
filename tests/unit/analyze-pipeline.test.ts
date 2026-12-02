@@ -116,6 +116,23 @@ describe("analyzeTransaction pipeline", () => {
     expect(r.risk.level).toBe("CRITICAL");
   });
 
+  it("plan A5-02: a CPI record on a skipped level makes the API's effects and verdict PARTIAL, with a note and a signal", async () => {
+    const call = (stackHeight: number) => ({ program: "system", programId: SYSTEM_PROGRAM_ID, parsed: { type: "transfer", info: { source: W, destination: A, lamports: 1 } }, stackHeight });
+    sim(effects(), { innerInstructions: [{ index: 0, instructions: [call(2), call(4)] }] });
+    const r = await analyzeTransaction(tiny().base64);
+    expect(r.effectsStatus).toBe("PARTIAL");
+    expect(r.effects?.notes.join(" ")).toMatch(/could not be placed in the call tree/);
+    expect(r.risk.status).toBe("PARTIAL");
+    expect(r.risk.signals.map((s) => s.code)).toContain("TX_CPI_DEPTH_UNVERIFIED");
+    expect(r.gate).not.toBe("no_known_risk");
+    expect(r.decoded.cpiTree).toEqual({ maxDepth: 3, unplaced: 1, heightsReported: true });
+
+    sim(effects(), { innerInstructions: [{ index: 0, instructions: [call(2), call(3)] }] });
+    const control = await analyzeTransaction(tiny().base64);
+    expect(control.effectsStatus).toBe("COMPLETE");
+    expect(control.risk.signals.map((s) => s.code)).not.toContain("TX_CPI_DEPTH_UNVERIFIED");
+  });
+
   it("a successful simulation alone never makes a transaction SAFE when it moves SOL out", async () => {
     sim(effects({ solChanges: [
       { address: W, preLamports: "2000000000", postLamports: "999995000", deltaLamports: "-1000005000" },

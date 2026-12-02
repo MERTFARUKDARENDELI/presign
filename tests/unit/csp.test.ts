@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { buildCsp, newNonce } from "@/lib/security/csp";
+import { PUBLIC_RPC } from "@/lib/solana/cluster";
 import { config, proxy } from "@/proxy";
 import nextConfig from "@/next.config";
 
@@ -21,7 +22,15 @@ describe("Content Security Policy", () => {
   });
 
   it("the page may talk only to itself and the public Solana RPC the wallet adapter uses", () => {
-    expect(directive(buildCsp("n", false), "connect-src")).toBe("connect-src 'self' https://api.mainnet-beta.solana.com https://api.devnet.solana.com wss://api.mainnet-beta.solana.com wss://api.devnet.solana.com ws://localhost:*");
+    expect(directive(buildCsp("n", false), "connect-src")).toBe("connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*");
+  });
+
+  it("allows exactly the endpoints the wallet context is given (plan A5-01: Solana 1.0 renamed the mainnet host)", () => {
+    const allowed = directive(buildCsp("n", false), "connect-src").split(" ");
+    for (const url of Object.values(PUBLIC_RPC)) {
+      expect(allowed).toContain(url);
+      expect(allowed).toContain(url.replace(/^https:/, "wss:"));
+    }
   });
 
   it("every page response gets a fresh nonce, also handed to Next.js on the request", async () => {

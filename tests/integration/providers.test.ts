@@ -130,7 +130,7 @@ describe(`at most ${RPC_CONCURRENCY} RPC requests in flight per provider (CLAUDE
     const results = await Promise.all(Array.from({ length: 20 }, () => rpcCall<number>("getSlot", [], { retries: 0 })));
     expect(results.every((r) => r.fallbackUsed)).toBe(true);
     expect(peak["mainnet.helius-rpc.com"]).toBeLessThanOrEqual(RPC_CONCURRENCY);
-    expect(peak["api.mainnet-beta.solana.com"]).toBeLessThanOrEqual(RPC_CONCURRENCY);
+    expect(peak["api.mainnet.solana.com"]).toBeLessThanOrEqual(RPC_CONCURRENCY);
     expect(rpcSlotUsage()).toMatchObject({ helius: { active: 0, waiting: 0 }, fallback: { active: 0, waiting: 0 } });
   });
 

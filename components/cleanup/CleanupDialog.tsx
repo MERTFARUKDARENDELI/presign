@@ -18,6 +18,7 @@ import { decodeTransaction } from "@/lib/transaction/decoder";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import { signExactly } from "@/lib/wallet/signing";
 import { Address, DemoBadge } from "@/components/security/badges";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 const ACTION_LABEL: Record<CleanupAction, string> = {
   BURN_AND_CLOSE: "Burn tokens & close account",
@@ -56,7 +57,7 @@ function IntentRows({ intent, symbol, reclaim, feeLamports }: { intent: CleanupI
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-1">
       <Row k="Operation" v={ACTION_LABEL[intent.action]} />
-      <Row k="Network" v={intent.cluster} />
+      <Row k="Network" v={clusterLabel(intent.cluster)} />
       <Row k="Token" v={<>{symbol ?? "Unknown"} <Address value={intent.mint} /></>} />
       <Row k="Token account" v={<Address value={intent.tokenAccount} n={6} />} />
       {intent.action === "BURN_AND_CLOSE" && <Row k="Burn amount" v={<span className="font-mono">{formatRawAmount(intent.amountRaw, intent.decimals)} (all)</span>} />}

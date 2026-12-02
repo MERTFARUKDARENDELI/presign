@@ -11,7 +11,7 @@ import { toVersionedTransaction } from "@/lib/squads/decode";
 import { ephemeralSignerPda } from "@/lib/squads/pda";
 import type { SquadsMessage } from "@/lib/squads/types";
 import { decodeTransaction } from "@/lib/transaction/decoder";
-import { applyInnerInstructions, noteMalformedInner } from "@/lib/transaction/inner";
+import { applyInnerInstructions, noteIncompleteInner } from "@/lib/transaction/inner";
 import { resolveLookupTables, simulateTransaction } from "@/lib/transaction/simulate";
 import type { DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
 import { findPrivilegedActions } from "./privileged";
@@ -147,7 +147,7 @@ export async function buildVaultPayload(
       effectsStatus = sim.effectsStatus;
       owners = sim.tokenAccountOwners;
       payload.simulatedFeePayer = sim.feePayer;
-      if (noteMalformedInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
+      if (noteIncompleteInner(applyInnerInstructions(decoded, sim.innerInstructions, "SIMULATION"), effects)) effectsStatus = "PARTIAL";
     } catch (error) {
       payload.simulationNote = "Not simulated: the simulation could not be performed.";
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") logger.warn("multisig.payload_simulation_error", { error: error instanceof Error ? error.name : "unknown" });

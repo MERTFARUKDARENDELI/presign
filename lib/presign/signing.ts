@@ -5,7 +5,8 @@ import { logger } from "@/lib/api/logger";
 import { CONTROL_TEXT } from "@/lib/multisig/brief";
 import { explainTransaction } from "@/lib/transaction/explain";
 import { analyzeTransaction } from "@/lib/transaction/analyze";
-import { bytesToBase64, MAX_TX_BYTES } from "@/lib/transaction/input";
+import { bytesToBase64 } from "@/lib/transaction/input";
+import { MAX_TX_BYTES } from "@/lib/transaction/limits";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { messageHashOfTx, verifyTransactionSignatures } from "@/lib/wallet/signing";
 import { cleanName, openConnection } from "./connection";
@@ -235,7 +236,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
   };
 
   if (!bytes) {
-    return unverifiable([{ code: "PAYLOAD_UNDECODABLE", kind: "INVALID", message: input.type === "TRANSACTION" ? "The payload is not a valid serialized Solana transaction (legacy or v0, base64 or base58)." : "The message payload could not be decoded with the stated encoding." }], "Unable to safely verify this signing request.", ["Presign cannot determine what this request will do."]);
+    return unverifiable([{ code: "PAYLOAD_UNDECODABLE", kind: "INVALID", message: input.type === "TRANSACTION" ? "The payload is not a valid serialized Solana transaction (legacy, v0 or v1, base64 or base58)." : "The message payload could not be decoded with the stated encoding." }], "Unable to safely verify this signing request.", ["Presign cannot determine what this request will do."]);
   }
 
   const payloadHash = await payloadHashOf(input.type, bytes);
@@ -244,6 +245,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
 
   let review: Omit<SigningReview, "analysisToken" | "findingsToken">;
   if (input.type === "TRANSACTION") {
+    // The largest format first (v1, 4,096 bytes); the parser then holds each format to its own limit and says why.
     if (bytes.length > MAX_TX_BYTES) return unverifiable([{ code: "PAYLOAD_TOO_LARGE", kind: "INVALID", message: "The transaction is larger than the network allows." }], "Unable to safely verify this signing request.", ["Presign cannot determine what this request will do."]);
     let analysis: TransactionAnalysis;
     try {

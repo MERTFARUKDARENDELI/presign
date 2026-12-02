@@ -5,6 +5,7 @@ import { CONTROL_TEXT } from "@/lib/multisig/brief";
 import type { InspectResult, MultisigOverview, ProposalInspection } from "@/lib/multisig/types";
 import type { RiskAssessment } from "@/lib/security/risk";
 import type { TokenSecurityReport } from "@/lib/token/report";
+import { MAX_TX_INPUT_LENGTH } from "@/lib/transaction/limits";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { isValidPublicKey } from "@/lib/validation/schemas";
 import type { WalletSecurityScan } from "@/lib/wallet/scan-core";
@@ -196,7 +197,7 @@ export function createSecurityTools(provider: SecurityDataProvider, traces: Tool
     analyze_transaction: {
       description: "Decode, simulate and risk-analyze a transaction (signature or base64/base58 serialized transaction). Squads approvals include the proposal they approve. Use input 'demo' in demo mode.",
       properties: { input: { type: "string", description: "Transaction signature or serialized transaction" } },
-      input: z.object({ input: z.string().max(2000) }).strict(),
+      input: z.object({ input: z.string().max(MAX_TX_INPUT_LENGTH) }).strict(),
       execute: async ({ input }) => record("analyze_transaction", transactionView(await provider.analyzeTransaction(input as string))),
     },
     get_wallet_security_overview: {

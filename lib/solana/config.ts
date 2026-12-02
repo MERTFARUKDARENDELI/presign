@@ -1,7 +1,8 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
+import { type Cluster, PUBLIC_RPC, parseClusterName } from "@/lib/solana/cluster";
 
-export type Cluster = "mainnet-beta" | "devnet";
+export type { Cluster } from "@/lib/solana/cluster";
 
 export interface RpcProvider {
   name: "helius" | "fallback";
@@ -12,27 +13,23 @@ export interface RpcProvider {
   supportsDas: boolean;
 }
 
-const PUBLIC_RPC: Record<Cluster, string> = {
-  "mainnet-beta": "https://api.mainnet-beta.solana.com",
-  devnet: "https://api.devnet.solana.com",
-};
-
 /**
- * Why SOLANA_CLUSTER is unusable, or null. Unset means mainnet-beta (the documented default); "devnet" and
- * "mainnet-beta" are the only values. Anything else ("testnet", a typo) used to mean mainnet-beta silently, so a
- * deployment meant for a test cluster analyzed and relayed against mainnet (audit 2026-10-18, CONFIG-001).
+ * Why SOLANA_CLUSTER is unusable, or null. Unset means mainnet (the documented default); "mainnet", "mainnet-beta"
+ * (Solana's name before 2026-11-16) and "devnet" are the only values. Anything else ("testnet", a typo) used to mean
+ * mainnet silently, so a deployment meant for a test cluster analyzed and relayed against mainnet (audit 2026-10-18,
+ * CONFIG-001).
  */
 export function clusterConfigError(raw: string | undefined = process.env.SOLANA_CLUSTER): string | null {
-  const v = raw?.trim().toLowerCase();
-  if (!v || v === "mainnet-beta" || v === "devnet") return null;
-  return `SOLANA_CLUSTER is set to an unsupported value; use "mainnet-beta" or "devnet".`;
+  if (parseClusterName(raw) !== null) return null;
+  return `SOLANA_CLUSTER is set to an unsupported value; use "mainnet" (or "mainnet-beta") or "devnet".`;
 }
 
+/** The configured cluster; "mainnet-beta" stands for mainnet under either name (see lib/solana/cluster.ts). */
 export function getCluster(): Cluster {
-  const problem = clusterConfigError();
+  const cluster = parseClusterName(process.env.SOLANA_CLUSTER);
   // Fail closed: no analysis or relay on a cluster that was not chosen.
-  if (problem) throw new AppError("NOT_CONFIGURED", `${problem} Nothing was analyzed or sent.`, { reason: "INVALID_CLUSTER" });
-  return process.env.SOLANA_CLUSTER?.trim().toLowerCase() === "devnet" ? "devnet" : "mainnet-beta";
+  if (cluster === null) throw new AppError("NOT_CONFIGURED", `${clusterConfigError()} Nothing was analyzed or sent.`, { reason: "INVALID_CLUSTER" });
+  return cluster;
 }
 
 export function getRpcProviders(): RpcProvider[] {

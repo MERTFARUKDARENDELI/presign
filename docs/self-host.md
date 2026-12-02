@@ -26,7 +26,7 @@ The full list with explanations is `.env.example`. A production deployment needs
 |---|---|
 | `PRESIGN_SESSION_SECRET` | ≥ 32 random characters. Without it, Secure Connect and the pre-sign review refuse to run |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, or `PRESIGN_SINGLE_INSTANCE=true` | Single use (nonces, approvals, relays) must hold across instances. One container may keep it in memory, if and only if exactly one runs. Without either, approvals are refused |
-| `SOLANA_CLUSTER` | `mainnet-beta` or `devnet`. Anything else is refused |
+| `SOLANA_CLUSTER` | `mainnet` (or its pre-2026-11-16 name `mainnet-beta`) or `devnet`. Anything else is refused |
 | `HELIUS_API_KEY` or `SOLANA_FALLBACK_RPC_URL` | An RPC. Without Helius, token metadata (DAS) is reported as unavailable |
 | `PRESIGN_TRUSTED_PROXY_HOPS` | How many proxies append to `X-Forwarded-For` (1–5). Without it, all clients share one rate-limit budget and forwarded hosts are ignored |
 | `PRESIGN_CANONICAL_ORIGIN` | Your public origin, e.g. `https://presign.example.internal` |
