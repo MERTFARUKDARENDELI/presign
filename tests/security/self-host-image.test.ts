@@ -25,10 +25,24 @@ describe("self-host image (plan A3-20)", () => {
     expect(web).not.toMatch(/COPY [^\n]*\.env/);
   });
 
-  it("environment files and local build output never enter the build context", () => {
-    const ignore = read(".dockerignore").split(/\r?\n/);
-    for (const entry of [".env", ".env.*", "node_modules", ".next", ".git", "docs/internal"]) expect(ignore).toContain(entry);
-    expect(ignore).toContain("!.env.example");
+  it("the build context is deny-by-default: only what the build needs, and secret-like files never, at any depth", () => {
+    const lines = read(".dockerignore").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    expect(lines[0]).toBe("*");
+    const included = lines.filter((l) => l.startsWith("!")).map((l) => l.slice(1));
+    // Each re-include is reviewed: build inputs only. No dotfile, no environment file, no key, no private note.
+    expect(included.sort()).toEqual(["app", "components", "docs/research/multisig-census.json", "extension/src", "lib", "next-env.d.ts", "next.config.ts", "package-lock.json", "package.json", "postcss.config.mjs", "proxy.ts", "public", "tsconfig.json"]);
+    // The secret-like patterns come after every re-include, so they win even inside an included directory.
+    const lastInclude = Math.max(...lines.map((l, i) => (l.startsWith("!") ? i : -1)));
+    for (const pattern of ["**/.env*", "**/*.pem", "**/*.key", "**/.vercel", "**/*.db"]) expect(lines.indexOf(pattern), pattern).toBeGreaterThan(lastInclude);
+  });
+
+  it("every secret-like pattern of .gitignore is also kept out of the image", () => {
+    const gitignore = read(".gitignore").split(/\r?\n/).map((l) => l.trim());
+    const docker = read(".dockerignore").split(/\r?\n/).map((l) => l.trim());
+    const secretLike = gitignore.filter((l) => !l.startsWith("#") && !l.startsWith("!") && /(^|\/)\.env|\.pem$|\.key$|secret|credential|(^|\/)\.vercel/i.test(l));
+    expect(secretLike.length).toBeGreaterThanOrEqual(3);
+    // Each must be excluded at any depth: "**/<pattern>" in .dockerignore.
+    for (const p of secretLike) expect(docker, `.gitignore ${p}`).toContain(`**/${p.replace(/^\/+|\/+$/g, "").replace(/^\*\*\//, "")}`);
   });
 
   it("CI builds the image and checks it starts and serves its pages", () => {

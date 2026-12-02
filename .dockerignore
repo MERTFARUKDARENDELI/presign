@@ -1,20 +1,25 @@
-# The self-host image (Dockerfile, plan A3-20) builds from the repository, never from local secrets or build output.
-# Environment files: settings are passed to the container at run time (docs/self-host.md), never baked into an image.
-.env
-.env.*
-!.env.example
-# Local build output and dependencies: the image installs and builds its own.
-node_modules
-.next
-coverage
-extension/dist
-extension/release
-guard/target
-# Version control, editor and agent state, private notes.
-.git
-.github
-.claude
-.vscode
-docs/internal
-/presign-*.md
-*.log
+# Deny by default (plan A3-20; push security review 2026-12-02): only what `next build` needs enters the build
+# context, so no environment file, key, local database or private note can be copied into the image by `COPY . .`.
+# Settings are passed to the container at run time (docs/self-host.md).
+*
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!next-env.d.ts
+!postcss.config.mjs
+!proxy.ts
+!app
+!components
+!lib
+!public
+!extension/src
+!docs/research/multisig-census.json
+# Secret-like files never, at any depth, even inside a directory listed above (later lines win).
+**/.env*
+**/*.pem
+**/*.key
+**/*.p12
+**/.vercel
+**/*.db
+**/*.sqlite
