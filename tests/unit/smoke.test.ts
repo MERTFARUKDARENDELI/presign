@@ -58,7 +58,8 @@ describe("post-deploy check (plan A3-14)", () => {
   });
 
   it("the workflow is read-only, uses pinned actions, and never interpolates event values into the script", () => {
-    const wf = readFileSync(path.join(import.meta.dirname, "../../.github/workflows/post-deploy.yml"), "utf8");
+    // Line endings normalized: a Windows checkout has CRLF (core.autocrlf), CI's Linux checkout LF.
+    const wf = readFileSync(path.join(import.meta.dirname, "../../.github/workflows/post-deploy.yml"), "utf8").replace(/\r\n/g, "\n");
     expect(wf).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(wf).not.toMatch(/secrets\./);
     for (const uses of wf.match(/uses: \S+/g) ?? []) expect(uses).toMatch(/@[0-9a-f]{40}$/);
