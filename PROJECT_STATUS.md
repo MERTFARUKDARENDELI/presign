@@ -1,12 +1,25 @@
 # Project Status — Presign
 
-Last updated: 2026-10-17. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
+Last updated: 2026-11-29. States: NOT_STARTED · IN_PROGRESS · IMPLEMENTED · TESTING · VERIFIED · PARTIAL · BLOCKED.
 
 "VERIFIED" = implemented, unit/integration tested, typecheck + lint + build passing, and (where noted) exercised against real mainnet data through the API. Nothing here means "production-ready".
 
 The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** and refocused on pre-sign verification for Solana multisigs. The history below the Presign section describes the original engine, which Presign builds on.
 
 ## Presign (2026-09-27 →)
+
+### Dependency gate remediation (2026-11-29)
+
+| Item | Status |
+|---|---|
+| Gate on `main` (`13c1fd5`) | FAILED: 11 blocking advisories and one allowlist problem. `next` 16.3.8: GHSA-2464-fhr4-w9xw and GHSA-673q-mjm6-r5xr (critical), GHSA-p3m5-59mp-jv5r (high). `zod` 4.6.5: GHSA-mrhx-c7xc-m3w5 (high). Development tree: `body-parser`, `systeminformation`, `undici` (4 advisories), `vite` (launch-editor). The `braces` advisory GHSA-vfj7-8cjw-p6xm was withdrawn on 2026-10-23, so its allowlist entry matched nothing |
+| `next` and `eslint-config-next` 16.3.8 → 16.4.5 | 16.4.1 fixes the critical and high advisories; 16.4.5 is the security release that also fixes the seven moderate Next.js advisories, among them GHSA-7qx7-33qx-rqx2 (an SVG reaches the image optimizer even with `dangerouslyAllowSVG: false`); 16.4.6 only backports bug fixes. There is no fixed 16.3.x |
+| Exposure before the upgrade | GHSA-2464 is a memory bug in the image library under `/_next/image` (`sharp` < 0.35.5 on glibc Linux); it does not depend on `dangerouslyAllowSVG`. The lockfile has `sharp` 0.35.5, the advisory's workaround, since F-06 (2026-10-10, before the advisory), and on Vercel `/_next/image` is answered by Vercel's image optimization rather than the deployment's `sharp` (Vercel's documented behaviour, not checked on the deployments). GHSA-673q needs a `'use cache'` function and GHSA-p3m5 a Server Action; Presign has neither (no `'use cache'` or `'use server'` in `app`, `components`, `lib`, `extension/src`, `proxy.ts`) |
+| `zod` ^4.6.5 → ^4.6.6 | 4.6.7 locked |
+| `shadcn` CLI ^4.21.2 → ^4.23.1 (dev) | The CLI and `@shadcn/registry` carried `zod` 3.25.76, which the zod advisory covers with no 3.x fix; 4.23.1 uses zod 4 and no longer depends on `@modelcontextprotocol/sdk`, so express, `body-parser`, hono and `@hono/node-server` left the tree (Presign's MCP server does not import the SDK). `shadcn/tailwind.css`, imported by `app/globals.css`, is byte-identical in both versions |
+| Development tree, lockfile only | `systeminformation` 5.33.13 → 5.33.28, `undici` 7.29.1 → 7.30.2, `vite` 8.3.0 → 8.3.8 (kept on 8.3; with it `rolldown` 1.2.9 → 1.2.19, `postcss` 8.5.28 → 8.5.34), each within its dependents' ranges; no `overrides` |
+| Allowlist | `braces` entry removed; `bigint-buffer` (GHSA-3gc7-fjrx-p6mg) kept, still needed |
+| Result | Gate passes. Whole tree 41 → 26 findings (critical 1 → 0, high 11 → 4, all of them the accepted `bigint-buffer` chain, moderate 29 → 22); production tree 17 → 15 (critical 1 → 0, high 4 → 3). `npm run typecheck`, `npm run lint`, `npm test` (840 in 63 files), `npm run build` (Next.js 16.4.5, Turbopack) and `npm run build:extension` pass locally. Not deployed |
 
 ### Durable-nonce replacements (2026-10-16)
 
@@ -27,7 +40,7 @@ The project was renamed from "AI Web3 Security Agent & Defender" to **Presign** 
 | Regression tests from the second verification round | `tests/extension/payload-integrity.test.ts`: an approval for other bytes is refused on the 9 remaining entry points and on a sign-in the wallet signed first; a call with other bytes while an approved one is in the wallet is reviewed; a replayed decision asks the wallet once (12 tests; the 10 refusal tests fail when the hash comparison is removed, the in-flight test when any request in flight lets calls through). `tests/unit/regressions.test.ts`: the remaining liquidity cases |
 | Extension in real Chrome, isolated | 62/62 checks, twice (`node scripts/e2e/local.mjs`): fake Wallet Standard and injected wallets with a test key, a deterministic local mock of the devnet RPC (`scripts/e2e/mock-rpc.mjs`), the local production server build with no keys, every outside request refused (none was attempted), the development extension build. New checks: injected provider approve and cancel; a site that changes its bytes after the call (both kinds of wallet); a genuine approval offered for other bytes (refused, and the same approval then accepted for its own bytes); a used approval replayed (refused); a call with other bytes while an approved one is in the wallet (reviewed, never sent). The production build's `inject.js` and `content.js` are byte-identical to the tested development build and its `background.js` differs only in also allowing localhost; the production build itself did not run end to end |
 | F-06: dependencies | `sharp` 0.35.5, `shell-quote` 1.12.0, `source-map-js` 1.2.2, `@modelcontextprotocol/sdk` 1.32.1, each within its dependents' ranges (lockfile only, `package.json` unchanged). Production tree: 29 → 26 findings (critical 1 → 0, high 18 → 16, moderate 10); whole tree: 39 → 35. The 16 high findings trace to two advisories with no fixed release (`braces`, `bigint-buffer`) |
-| F-07: blocking dependency gate | `scripts/audit-gate.mjs` (CI job `audit`; locally `npm run audit:gate`): a high or critical advisory anywhere in the tree fails unless `scripts/audit-allowlist.json` accepts that advisory with its path, impact, reason, removal condition and review date; stale, expired or incomplete entries fail too. Two entries (`braces`, `bigint-buffer`; review by 2027-01-10). An exception holds only for its advisory id, package and severity. The previous lockfile fails the gate with exactly the four advisories fixed above. `tests/unit/audit-gate.test.ts` |
+| F-07: blocking dependency gate | `scripts/audit-gate.mjs` (CI job `audit`; locally `npm run audit:gate`): a high or critical advisory anywhere in the tree fails unless `scripts/audit-allowlist.json` accepts that advisory with its path, impact, reason, removal condition and review date; stale, expired or incomplete entries fail too. Two entries at first (`braces`, `bigint-buffer`; review by 2027-01-10); one since 2026-11-29 (`bigint-buffer`), after the `braces` advisory was withdrawn (see the dependency gate remediation above). An exception holds only for its advisory id, package and severity. The previous lockfile fails the gate with exactly the four advisories fixed above. `tests/unit/audit-gate.test.ts` |
 | Tests | 810 Vitest tests in 61 files pass |
 
 ### Audit of 2026-10-09 and P0-1 (local `main`, not pushed)
