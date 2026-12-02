@@ -12,8 +12,9 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
 2. **Shared store behaviour change.** With `UPSTASH_REDIS_REST_URL` / `KV_REST_API_URL` configured, an unreachable store
    now makes approvals and relays fail (503) instead of falling back to one instance's memory. Check
    `/api/health` → `sharedStore` after deploying.
-3. **Cluster value.** `SOLANA_CLUSTER` and `NEXT_PUBLIC_SOLANA_CLUSTER` must each be `mainnet-beta`, `devnet` or unset
-   (= mainnet-beta). Any other value now stops analysis instead of silently meaning mainnet.
+3. **Cluster value.** `SOLANA_CLUSTER` and `NEXT_PUBLIC_SOLANA_CLUSTER` must each be `mainnet`, `mainnet-beta` (the
+   same cluster under its pre-2026-11-16 name), `devnet` or unset (= mainnet). Any other value now stops analysis
+   instead of silently meaning mainnet. Nothing to change on the live projects: `mainnet-beta` keeps working.
 4. **Extension and server together.** The extension now refuses testnet / localnet requests; the server now requires
    `application/json` and a same-host Origin on cookie-bound routes, a `cleanupToken` on `/api/cleanup/submit` and a
    signer-bound, single-use `preparedToken`. Deploy the server before (or with) a new extension build, and clients of

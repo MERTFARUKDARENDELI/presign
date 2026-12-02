@@ -54,7 +54,7 @@ export function openApiDocument() {
       description:
         "Know exactly what you sign. Deterministic, evidence-based analysis of Solana transactions and Squads proposals before they are signed. Presign never signs and never holds keys for you. Versioning and deprecation: docs/api/versioning.md.",
     },
-    servers: [{ url: "https://presign-app.vercel.app", description: "mainnet-beta" }, { url: "https://presign-devnet.vercel.app", description: "devnet" }],
+    servers: [{ url: "https://presign-app.vercel.app", description: "mainnet" }, { url: "https://presign-devnet.vercel.app", description: "devnet" }],
     paths: {
       "/api/v1/transaction/analyze": {
         post: {

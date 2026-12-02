@@ -6,7 +6,7 @@ operator alert names the environment it came from (`Presign ERROR (staging): …
 
 | Environment | Vercel project | Deploys from | Network | `environment` in `/api/health` |
 |---|---|---|---|---|
-| Production, mainnet | `presign-app` | `main` | mainnet-beta | `production` |
+| Production, mainnet | `presign-app` | `main` | mainnet (`cluster: mainnet-beta`) | `production` |
 | Production, devnet | `presign-devnet` | `main` | devnet | `production` (`cluster: devnet`) |
 | Staging | `presign-staging` (to be created) | `staging` | devnet | `staging` (`PRESIGN_ENVIRONMENT=staging`) |
 | Preview | each project's previews | any branch or pull request | that project's | `preview` |

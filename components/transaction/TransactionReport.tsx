@@ -11,6 +11,7 @@ import { RiskDetails } from "@/components/security/RiskDetails";
 import { SignerBrief } from "@/components/multisig/SignerBrief";
 import { PolicyReportCard } from "@/components/policy/PolicyReportCard";
 import { InnerInstructionList, InstructionList } from "./InstructionList";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 /** A titled report section. Kept under this name for the multisig and Guard reports that import it. */
 export function Card({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
@@ -168,7 +169,7 @@ function RiskSummary({ id, analysis, headline }: { id: string; analysis: Transac
         </div>
         <div>
           <dt className="text-zinc-500">Network</dt>
-          <dd className="text-zinc-200">{analysis.cluster}</dd>
+          <dd className="text-zinc-200">{clusterLabel(analysis.cluster)}</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-zinc-500">Seen from</dt>

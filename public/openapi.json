@@ -8,7 +8,7 @@
   "servers": [
     {
       "url": "https://presign-app.vercel.app",
-      "description": "mainnet-beta"
+      "description": "mainnet"
     },
     {
       "url": "https://presign-devnet.vercel.app",

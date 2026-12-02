@@ -11,6 +11,7 @@ import { Address, DemoBadge, RISK_STYLES } from "@/components/security/badges";
 import { RiskDetails } from "@/components/security/RiskDetails";
 import type { DemoCleanupPreview } from "@/lib/demo/scenario";
 import { cn } from "@/lib/utils";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 export type DashboardMode =
   | { kind: "live"; connectedWallet: string | null; onChanged: () => void }
@@ -56,7 +57,7 @@ export function WalletDashboard({ scan, mode, extra }: { scan: WalletSecuritySca
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold">Wallet security</h2>
           <Address value={address} n={6} className="text-zinc-400" />
-          <span className="text-xs text-zinc-500">{scan.snapshot.cluster}</span>
+          <span className="text-xs text-zinc-500">{clusterLabel(scan.snapshot.cluster)}</span>
           {scan.demo && <DemoBadge />}
         </div>
         {level === "CRITICAL" && <p className="mb-3 rounded-lg bg-red-500/15 px-3 py-2 text-sm font-semibold text-red-200">Critical risk detected — review the evidence below before interacting with any of these assets.</p>}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CLIENT_CLUSTER, CLIENT_CLUSTER_VALID } from "@/components/providers/WalletProviders";
 import { api, ApiClientError } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
+import { clusterLabel } from "@/lib/solana/cluster";
 
 interface Health {
   cluster: string;
@@ -62,13 +63,13 @@ export default function SystemStatus() {
   if (failed) return <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs text-red-300">API unreachable</span>;
   if (!health) return <span className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500">Checking…</span>;
   if (health.cluster === "INVALID" || !CLIENT_CLUSTER_VALID) {
-    return <span title="SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER must each be mainnet-beta or devnet." className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">Cluster misconfigured — analysis is off</span>;
+    return <span title="SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER must each be mainnet (or mainnet-beta) or devnet." className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">Cluster misconfigured — analysis is off</span>;
   }
   // Server analyzes/submits on SOLANA_CLUSTER; the wallet context uses NEXT_PUBLIC_SOLANA_CLUSTER.
   if (health.cluster !== CLIENT_CLUSTER) {
     return (
-      <span title={`Server cluster: ${health.cluster}\nBrowser wallet cluster: ${CLIENT_CLUSTER}\nSet SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER to the same value and restart.`} className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">
-        Cluster mismatch: server {health.cluster} · wallet {CLIENT_CLUSTER}
+      <span title={`Server cluster: ${clusterLabel(health.cluster)}\nBrowser wallet cluster: ${clusterLabel(CLIENT_CLUSTER)}\nSet SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER to the same cluster and restart.`} className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">
+        Cluster mismatch: server {clusterLabel(health.cluster)} · wallet {clusterLabel(CLIENT_CLUSTER)}
       </span>
     );
   }
@@ -91,7 +92,7 @@ export default function SystemStatus() {
   }
 
   const title = [
-    `Cluster: ${health.cluster}`,
+    `Cluster: ${clusterLabel(health.cluster)}`,
     `Helius: ${health.helius ? "configured" : "missing (enhanced data unavailable)"}`,
     `Public RPC fallback: ${health.publicRpcFallback ? "on" : "off"}`,
     `RugCheck: ${health.rugcheck ? "on" : "off"}`,
@@ -108,7 +109,7 @@ export default function SystemStatus() {
     <span className="relative inline-flex items-center gap-2">
       <span title={title} className={cn("rounded-full border px-3 py-1 text-xs", degraded ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300")}>
         <span className="mr-1.5">●</span>
-        {health.cluster}
+        {clusterLabel(health.cluster)}
         <span key={`ai-${health.ai}`}>{AI_SUFFIX[health.ai]}</span>
         {!health.helius && <span key="helius-missing"> · Helius missing</span>}
       </span>

@@ -27,6 +27,12 @@ The sections below are a dated log. Where an older entry disagrees with this tab
 
 ## Presign (2026-09-27 →)
 
+### Plan stage A5: Solana network compatibility and dependencies (2026-12-02, branch `plan/a5-network-compat`)
+
+| Item | Status |
+|---|---|
+| A5-01 Solana 1.0 naming | IMPLEMENTED · TESTING. Solana dropped the "mainnet beta" label on 2026-11-16. `SOLANA_CLUSTER` and `NEXT_PUBLIC_SOLANA_CLUSTER` now accept `mainnet` and `mainnet-beta` (same cluster), parsed by one function for server and browser (`lib/solana/cluster.ts`); anything else is still refused. The public fallback and the wallet context use `api.mainnet.solana.com` (checked live: same genesis hash `5eykt4Us…` and version as the old host), and the CSP allows that host instead of the old one. The UI says "mainnet"; API, MCP and stored data keep `cluster: "mainnet-beta"` (a public contract), so no caller breaks. The live projects need no change. `tests/security/cluster-config.test.ts` (+11), `tests/unit/csp.test.ts` (+1); negative controls (parser refusing `mainnet`, the old fallback host, the old CSP host, the old browser check) fail 6, 2, 2 and 1 tests |
+
 ### Plan stage A4: company, legal, compliance (2026-12-02, branch `plan/a4-legal-compliance`)
 
 | Item | Status |
