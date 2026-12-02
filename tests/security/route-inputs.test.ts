@@ -23,11 +23,30 @@ describe("API routes: input and output contracts (plan A3-09)", () => {
     expect(files.length).toBeGreaterThanOrEqual(25);
   });
 
+  // A versioned route (plan A3-22) is only an alias: it binds the handler of the unversioned route at the same path,
+  // which every other check here covers. It can never be a second implementation.
+  const isVersionAlias = (rel: string) => rel.startsWith("app/api/v1/");
+
   it("every exported handler is wrapped in withApi", () => {
     for (const { rel, src } of files) {
       const handlers = src.match(/^export (const|async function|function) (GET|POST|PUT|PATCH|DELETE)\b.*$/gm) ?? [];
       expect(handlers.length, rel).toBeGreaterThan(0);
+      if (isVersionAlias(rel)) continue;
       for (const h of handlers) expect(h, rel).toMatch(/^export const (GET|POST|PUT|PATCH|DELETE) = withApi\(/);
+    }
+  });
+
+  it("a /api/v1 route only re-exports the unversioned route at the same path (plan A3-22)", () => {
+    const aliases = files.filter((f) => isVersionAlias(f.rel));
+    expect(aliases.map((f) => f.rel).sort()).toEqual(["app/api/v1/health/route.ts", "app/api/v1/multisig/inspect/route.ts", "app/api/v1/token/route.ts", "app/api/v1/transaction/analyze/route.ts"]);
+    for (const { rel, src } of aliases) {
+      const target = rel.replace("app/api/v1/", "@/app/api/").replace(/\.ts$/, "");
+      const lines = code(src).split(/\r?\n/).filter((l) => l.trim() && !/^\s*(\/\/|\/\*\*|\*)/.test(l));
+      const method = src.match(/^import \{ (GET|POST) as handler \} from "([^"]+)";$/m);
+      expect(method?.[2], rel).toBe(target);
+      expect(files.some((f) => f.rel === `${target.replace("@/", "")}.ts`), `${rel}: the unversioned route exists`).toBe(true);
+      // Nothing else: the handler, and at most the same maxDuration as a literal.
+      for (const l of lines) expect(l, rel).toMatch(new RegExp(`^export const (${method?.[1]} = handler|maxDuration = \\d+);$`));
     }
   });
 
@@ -51,7 +70,7 @@ describe("API routes: input and output contracts (plan A3-09)", () => {
   it("every route answers through ok() / fail() or a thrown AppError, never a hand-made Response", () => {
     for (const { rel, src } of files) {
       expect(code(src), rel).not.toMatch(/new Response\(|NextResponse|Response\.json\(|Response\.redirect\(/);
-      expect(src, rel).toMatch(/\bok\(|\bfail\(|throw new AppError\(/);
+      if (!isVersionAlias(rel)) expect(src, rel).toMatch(/\bok\(|\bfail\(|throw new AppError\(/);
     }
   });
 
