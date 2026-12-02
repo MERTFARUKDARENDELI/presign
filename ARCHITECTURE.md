@@ -1,8 +1,9 @@
 # Presign — Architecture
 
 Snapshot of the code at `026703a` (branch `plan/a5-network-compat`, 2026-12-02). `origin/main` is `e5bed08`; the
-three A5 commits on top of it (A5-01 mainnet naming, A5-02 CPI call tree, A5-03 v1 limits) are **local, not pushed
-yet**. Where this document and the code disagree, the code wins; fix the document in the same PR.
+three A5 commits on top of it (A5-01 mainnet naming, A5-02 CPI call tree, A5-03 v1 limits) are **pushed on that
+branch, not merged into `main`**. Where this document and the code disagree, the code wins; fix the document in the
+same PR.
 
 Contents: 1 Tech stack · 2 System overview · 3 Deployments · 4 Frontend · 5 Backend and API · 6 Analysis pipeline ·
 7 Squads multisig inspection · 8 Secure Connect and the pre-sign review · 9 Browser extension · 10 AI layer ·

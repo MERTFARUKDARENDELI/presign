@@ -97,7 +97,7 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 | 2026-10-05 → 10-19 | Internal audits (10-05, 10-09, 10-18/19) and their remediation; release branch `release/2026-10-10`; Phantom devnet runs (10-10, 10-17); durable-nonce replacement programs supported (10-16) |
 | 2026-10-13 → 11 | Colosseum Crypto World's Fair 2026 submission (due 2026-10-13); result: **2nd place, University Track** (added to the README on 2026-11-10) |
 | 2026-11-29/30 | Next.js 16.4.5 security update; local branches integrated; master plan v1.0 (24 stages, 295 items) and productization report written |
-| 2026-11-30 → 12-02 | Plan stages A0–A4 executed and merged (PRs #5–#11 on 2026-12-02, deployed); A5-01..03 committed locally |
+| 2026-11-30 → 12-02 | Plan stages A0–A4 executed and merged (PRs #5–#11 on 2026-12-02, deployed); A5-01..03 committed on `plan/a5-network-compat` (pushed 2026-12-03) |
 | 2026-12-02 | Decision to develop in parallel with two developers and separate Claude sessions; these handoff documents |
 
 ## 4. Technical decisions (and why)
@@ -145,8 +145,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 done) | `plan/a5-network-compat` (local, not pushed) | Next: A5-04..A5-14 | Mert (Lane A) **[assignment unverified]** |
-| These handoff docs | `docs/project-handoff` (on top of A5) | Needs push + PR | — |
+| Stage A5 (A5-01..03 done) | `plan/a5-network-compat` (pushed, no PR of its own, not merged) | Next: A5-04..A5-14 | Mert (Lane A) **[assignment unverified]** |
+| These handoff docs | `docs/project-handoff` (on top of A5) | PR #20 open against `plan/a5-network-compat` | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
 | Presign Trade Guard (perps) | worktrees `hackathon/trade-guard`, `claude/nifty-lederberg-e483c8` | Idea only, no code | undecided |

@@ -22,7 +22,7 @@ founder's review).
 | A2 | Domain and trust anchor | A2-04 signed approvals and A2-06 hostile-origin e2e merged. A2-01/02/03/05 wait on the domain purchase |
 | A3 | Product foundation | Doable items merged (A3-01, 09–14, 17, 19, 20, 22). A3-02..08, 15, 16, 18, 21 wait on ADR-004 (database) or A4 |
 | A4 | Company, legal, compliance | Drafts and retention merged; lawyer / accountant decisions with the owner |
-| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 done locally on `plan/a5-network-compat` (not pushed); A5-04..A5-14 next |
+| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 done on `plan/a5-network-compat` (pushed, not merged); A5-04..A5-14 next |
 | A6–A23 | See §4–§6 | Not started (a few items exist partly in code; the plan marks them `DOĞRULA` / `TAMAMLA`) |
 
 ---
@@ -39,8 +39,9 @@ In order. P0 items block users or production safety.
 2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
-3. **Push A5-01..A5-03** (`git push -u origin plan/a5-network-compat`) and either open a PR now or after A5-04..14
-   (the plan rule: one stage per PR, stacked when needed; the other founder merges).
+3. **Bring A5 to `main`.** A5-01..A5-03 are pushed on `plan/a5-network-compat` without a PR of their own; these
+   handoff documents are stacked on that branch (PR #20) and reach `main` with it. Open the A5 PR now or after
+   A5-04..14 (the plan rule: one stage per PR, stacked when needed; the other founder merges).
 4. **Dependabot triage:** #19 TypeScript 7.0.2 (fails the web job — investigate or close), #13 / #14 Guard test
    crates (fail the Guard job — likely API changes in solana-message 6 / solana-keypair 4), #12 anchor-lang 1.2.2,
    #15 npm minor/patch group, #16 Anthropic SDK 1.x (major: check `lib/ai/client.ts`), #17 `@types/node` 26,
@@ -58,9 +59,9 @@ In order. P0 items block users or production safety.
 
 | ID | Item | Type | Main files | Notes |
 |---|---|---|---|---|
-| A5-01 | `mainnet` and `mainnet-beta` both accepted; `api.mainnet.solana.com` | GÜNCELLE | `lib/solana/cluster.ts` | **Done locally** (`fd88a3f`) |
-| A5-02 | CPI depth 4 → 8 (SIMD-0268), call tree, `TX_CPI_DEPTH_UNVERIFIED` | TAMAMLA | `lib/transaction/inner.ts` | **Done locally** (`3e143b5`) |
-| A5-03 | Transaction v1 (SIMD-0385) 4,096 bytes, account / signature / instruction limits | TAMAMLA | `lib/transaction/input.ts`, `limits.ts` | **Done locally** (`026703a`). The 64 → 96 account limit mentioned in research is unconfirmed; code uses 64 |
+| A5-01 | `mainnet` and `mainnet-beta` both accepted; `api.mainnet.solana.com` | GÜNCELLE | `lib/solana/cluster.ts` | **Done, not merged** (`fd88a3f`) |
+| A5-02 | CPI depth 4 → 8 (SIMD-0268), call tree, `TX_CPI_DEPTH_UNVERIFIED` | TAMAMLA | `lib/transaction/inner.ts` | **Done, not merged** (`3e143b5`) |
+| A5-03 | Transaction v1 (SIMD-0385) 4,096 bytes, account / signature / instruction limits | TAMAMLA | `lib/transaction/input.ts`, `limits.ts` | **Done, not merged** (`026703a`). The 64 → 96 account limit mentioned in research is unconfirmed; code uses 64 |
 | A5-04 | 200 ms slots / Alpenglow: blockhash lifetime on the review screen, approval TTL from measurement, review-latency metric | GÜNCELLE | `lib/presign/flow.ts`, `app/extension/review` | Touches UI (Lane B) and flow (Lane A) |
 | A5-05 | sBPFv3 (SIMD-0500) build chain for Guard | GÜNCELLE | `.github/workflows/ci.yml`, `guard/rust-toolchain.toml` | Required for new deploys once the gate is active |
 | A5-06 | Show the sBPF version on the program page | YENİ | `lib/verify/upgrade.ts` | |
