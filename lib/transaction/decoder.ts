@@ -16,6 +16,8 @@ import {
   BPF_LOADER_UPGRADEABLE_ID,
   BUBBLEGUM_PROGRAM_ID,
   COMPUTE_BUDGET_PROGRAM_ID,
+  ED25519_PROGRAM_ID,
+  JUPITER_DOVES_PROGRAM_ID,
   JUPITER_PERPS_PROGRAM_ID,
   JUPITER_PREDICTION_PROGRAM_ID,
   MEMO_PROGRAM_ID,
@@ -30,6 +32,7 @@ import { decodeGuardInstruction } from "@/lib/guard/codec";
 import { GUARD_IX_ACCOUNTS, guardProgramId } from "@/lib/guard/constants";
 import { SQUADS_IX_ACCOUNTS, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
+import { decodeJupiterDoves } from "@/lib/trade/jupiter-doves";
 import { decodeJupiterPerps, linkPreSwaps } from "@/lib/trade/jupiter-perps";
 import { decodeJupiterPrediction } from "@/lib/trade/jupiter-prediction";
 import type {
@@ -38,6 +41,7 @@ import type {
   DecodedTransaction,
   InstructionAccountRef,
 } from "./types";
+import { decodeEd25519 } from "./ed25519";
 import { detectOfflineSigner, envelopeLabel, isVectorProgram, PROGRAMMATIC_SIGNER_PROGRAM_ID } from "./offline-signers";
 import { authorityTypeName, decodeToken2022Extension, TOKEN_2022_FIRST_EXTENSION_IX } from "./token2022";
 
@@ -232,6 +236,11 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === guardProgramId()) decoded = decodeGuard(cix.data, base);
       else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(cix.data, accountKeys, index, out, base);
       else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(cix.data, accountKeys, index, out, base);
+      else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(cix.data, accountKeys, base);
+      else if (programId === ED25519_PROGRAM_ID) {
+        const e = decodeEd25519(cix.data, index, (i) => msg.compiledInstructions[i]?.data ?? null, (bytes) => new PublicKey(bytes).toBase58());
+        decoded = base(e.type, e.parsed, [], e.info);
+      }
       else if (programId === PROGRAMMATIC_SIGNER_PROGRAM_ID || isVectorProgram(programId)) decoded = decodeOfflineSigner(programId, cix.data, accountKeys, base);
       else if (programId === MEMO_PROGRAM_ID || programId === MEMO_V1_PROGRAM_ID) {
         // The whole memo (a transaction bounds it): links after the first 200 characters must be scanned too.
@@ -327,6 +336,7 @@ export function decodeInnerRaw(
     else if (programId === guardProgramId()) decoded = decodeGuard(data, base);
     else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(data, accounts, parentIndex, scratch, base);
     else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(data, accounts, parentIndex, scratch, base);
+    else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(data, accounts, base);
   } catch {
     decoded = null;
   }
@@ -708,6 +718,12 @@ function decodePerps(data: Uint8Array, accounts: Array<string | null>, index: nu
   if (!d) return null;
   if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index });
   return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+/** Jupiter's Doves oracle: the price updates Perps orders carry. */
+function decodeDoves(data: Uint8Array, accounts: Array<string | null>, base: BaseFn): DecodedInstruction | null {
+  const d = decodeJupiterDoves(data, accounts);
+  return d ? base(d.type, d.parsed, d.accountNames, d.info) : null;
 }
 
 function decodeGuard(data: Uint8Array, base: BaseFn): DecodedInstruction | null {

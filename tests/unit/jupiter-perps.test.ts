@@ -112,12 +112,24 @@ describe("orders Jupiter's Perps API builds", () => {
     expect(only(decodeApi("limit-eth"))).toMatchObject({ action: "LIMIT_ORDER", market: "ETH", side: "LONG", triggerPriceMicroUsd: "1600000000", triggerAboveThreshold: false, input: { mint: USDC, amountRaw: "12000000" }, leverageAtLeast: "2.9" });
   });
 
-  it("every program in an API-built order is identified (the oracle and Ed25519 programs included)", () => {
+  it("every program in an API-built order is identified and every instruction decoded (oracle and Ed25519 included)", () => {
     for (const k of Object.keys(fixture.api) as ApiKey[]) {
       const d = decodeApi(k);
       expect(d.programs.filter((p) => p.trust === "unknown"), k).toEqual([]);
-      expect(d.undecodedInstructions.filter((i) => d.instructions[i]?.programId === JUPITER_PERPS_PROGRAM_ID), k).toEqual([]);
+      expect(d.undecodedInstructions.map((i) => d.instructions[i]?.type), k).toEqual([]);
     }
+  });
+
+  it("the price refresh: a Pyth Lazer update signed by Jupiter's keeper, verified by the Ed25519 instruction before it", () => {
+    const d = decodeApi("short5-btc");
+    const ed = d.instructions.find((i) => i.type === "ed25519:verify");
+    const lazer = d.instructions.find((i) => i.type === "jupiterDoves:updateManyWithPythLazer");
+    const ag = d.instructions.find((i) => i.type === "jupiterDoves:updateAgPrice2");
+    expect(ed?.info).toMatchObject({ signatures: "1", signature1: expect.stringMatching(new RegExp(`over 50 bytes of instruction #${lazer?.index}$`)) });
+    expect(lazer?.info).toMatchObject({ messageBytes: "152", ed25519Instruction: String(ed?.index), feeds: "1" });
+    expect(lazer?.info.signer).not.toBe(WALLET);
+    expect(ag?.info.signer).toBe(lazer?.info.signer);
+    expect(ag?.accounts.find((a) => a.name === "agPriceFeed")?.writable).toBe(true);
   });
 
   it("arrives co-signed by two Jupiter keepers and still needs the wallet's signature", () => {
