@@ -145,8 +145,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 done) | `plan/a5-network-compat` (pushed, no PR of its own, not merged) | Next: A5-04..A5-14 | Mert (Lane A) **[assignment unverified]** |
-| These handoff docs | `docs/project-handoff` (on top of A5) | PR #20 open against `plan/a5-network-compat` | — |
+| Stage A5 (A5-01..03 done) | `plan/a5-network-compat`, open as [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) (base `main`), not merged | Merge #21 before #20; next: A5-04..A5-14 | Mert (Lane A) **[assignment unverified]** |
+| These handoff docs | `docs/project-handoff` (on top of A5) | PR #20 open against `plan/a5-network-compat`; merge it after #21 | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
 | Presign Trade Guard (perps) | worktrees `hackathon/trade-guard`, `claude/nifty-lederberg-e483c8` | Idea only, no code | undecided |
