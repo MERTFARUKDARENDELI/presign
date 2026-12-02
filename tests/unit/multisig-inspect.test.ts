@@ -35,6 +35,8 @@ function serve(accounts: Map<string, ChainAccount>) {
     const ok = (result: unknown) => ({ result, source: "HELIUS_RPC", fallbackUsed: false });
     if (method === "getAccountInfo") return ok({ context: { slot: 1 }, value: accountInfoValue(accounts.get(params[0] as string)) });
     if (method === "getMultipleAccounts") return ok({ context: { slot: 1 }, value: (params[0] as string[]).map((a) => accountInfoValue(accounts.get(a))) });
+    // Proposal history (durable-nonce votes): none on chain yet. An unreadable history keeps the inspection PARTIAL.
+    if (method === "getSignaturesForAddress") return ok([]);
     throw new Error(`unexpected rpc ${method}`);
   }) as unknown as typeof rpcCall);
 }
@@ -52,6 +54,7 @@ function chain(opts: { threshold?: number; timeLock?: number; status?: number; a
 function simulatedDrain(): SimulationOutput {
   return {
     effects: { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 150, slot: 10, preStateSlot: 10, stale: false, blockhashValid: null, feeLamports: "5000", solChanges: [{ address: VAULT, preLamports: String(100_500_000_000n), postLamports: String(500_000_000n), deltaLamports: String(-100n * SOL) }], tokenChanges: [], accountChanges: [], notes: [] },
+    effectsStatus: "COMPLETE",
     tokenAccountOwners: {},
     tokenAccountMints: {},
     innerInstructions: null,
@@ -135,6 +138,24 @@ describe("proposal inspection", () => {
     expect(r.inspection.risk.signals.map((s) => s.code)).toContain(`MS_VAULT_OUTFLOW:${transactionPda(MS, 3n)}`);
     expect(r.inspection.risk.status).not.toBe("COMPLETE");
     expect(r.inspection.analysis.payloads[0].simulationNote).toMatch(/Not simulated/);
+  });
+
+  // Audit 2026-10-18: a vault simulation that could not show every change still rated the proposal from complete data.
+  it.each([
+    ["the simulation could not show every vault account change", { effectsStatus: "PARTIAL" as const }],
+    ["the simulation's CPI records cannot be decoded", { innerInstructions: [{ index: 0, instructions: [{ programIdIndex: 99, accounts: [0], data: "1" }] }] }],
+  ])("when %s, the proposal is rated from incomplete data", async (_, over) => {
+    serve(chain());
+    simulate.mockResolvedValue(simulatedDrain());
+    const complete = await inspect(`${MS} #3`);
+    if (complete.kind !== "proposal") throw new Error("expected proposal");
+    expect([complete.inspection.analysis.payloads[0].effectsStatus, complete.inspection.risk.status]).toEqual(["COMPLETE", "COMPLETE"]);
+
+    simulate.mockResolvedValue({ ...simulatedDrain(), ...over });
+    const r = await inspect(`${MS} #3`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    expect([r.inspection.analysis.payloads[0].effectsStatus, r.inspection.risk.status]).toEqual(["PARTIAL", "PARTIAL"]);
+    expect(r.inspection.risk.evidence.map((e) => e.label)).toContain("Proposal #3 simulation");
   });
 
   it("a proposal whose program id comes from a lookup table is simulated with that id listed directly", async () => {
@@ -259,6 +280,22 @@ describe("program upgrade proposals", () => {
     expect(s.severity).toBe("MEDIUM");
     expect(s.description).toContain(expectedHash.slice(0, 16));
     expect(r.inspection.brief!.payloads[0].upgrades[0]).toContain(expectedHash);
+  });
+
+  // Audit 2026-10-18 (SOL-020): a registry entry with is_verified: false whose executable hash equals the buffer's was
+  // reported as a verified build (LOW), and passed a "verified builds only" policy.
+  it("a registry hash the registry does not mark verified is not a verified build", async () => {
+    const program = key(67).toBase58();
+    serve(upgradeChain(program, key(68).toBase58()));
+    registry({ is_verified: false, on_chain_hash: "old", executable_hash: expectedHash, repo_url: "https://github.com/acme/protocol" });
+    const r = await inspect(`${MS} #3`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    expect(r.inspection.analysis.payloads[0].upgrades![0]).toMatchObject({ bufferHash: expectedHash, matchesVerifiedBuild: false });
+    const codes = r.inspection.risk.signals.map((s) => s.code);
+    expect(codes).not.toContain(`UPGRADE_MATCHES_VERIFIED_BUILD:${program}:0`);
+    const s = r.inspection.risk.signals.find((x) => x.code === `UPGRADE_UNVERIFIED_CODE:${program}:0`)!;
+    expect(s.severity).toBe("MEDIUM");
+    expect(s.description).toContain("does not mark that build as verified");
   });
 
   it("an unreadable buffer is HIGH, not silently skipped", async () => {

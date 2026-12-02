@@ -47,6 +47,19 @@ export function wrapUntrusted(s: string): UntrustedText {
     : { untrusted: safe };
 }
 
+/**
+ * Every string under `value` wrapped as untrusted: for whole structures built from third-party text (a signer brief
+ * quoting memos and program-supplied names, a Guard schedule). Provenance, not the key name, decides (audit
+ * 2026-10-18, AI-004: only name/symbol/description/memo/uri keys were wrapped).
+ */
+export function untrustedDeep(value: unknown, depth = 0): unknown {
+  if (depth > 10) return "[truncated]";
+  if (typeof value === "string") return wrapUntrusted(value);
+  if (Array.isArray(value)) return value.map((v) => untrustedDeep(v, depth + 1));
+  if (value === null || typeof value !== "object" || value instanceof Uint8Array) return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, untrustedDeep(v, depth + 1)]));
+}
+
 export interface SanitizeOptions {
   maskWallet?: string;
 }

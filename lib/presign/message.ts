@@ -32,7 +32,7 @@ export interface MessageAnalysis {
   explanation: PlainExplanation;
 }
 
-const HIDDEN = /[­​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
+const HIDDEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
 const SECRET_WORDS = /\b(seed phrase|secret phrase|recovery phrase|mnemonic|private key|secret key|12[- ]word|24[- ]word)\b/i;
 const AUTH_WORDS = /\b(transfer|withdraw|approve|approval|authori[sz]e|delegate|spend|unlimited|all (of )?(your )?(assets|funds|tokens)|permission to move|grant access)\b/i;
 const NONCE = /\b(nonce|request id|challenge)\s*[:=]/i;

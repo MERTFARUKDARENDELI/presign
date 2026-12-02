@@ -16,11 +16,14 @@ export type DashboardMode =
   | { kind: "live"; connectedWallet: string | null; onChanged: () => void }
   | { kind: "demo"; onDemoCleanup: (preview: DemoCleanupPreview) => void };
 
-function Section({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
+function Section({ title, description, children, right }: { title: string; description?: string; children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-400">{title}</h3>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-lg font-semibold text-zinc-100">{title}</h3>
+          {description && <p className="mt-0.5 text-sm text-zinc-400">{description}</p>}
+        </div>
         {right}
       </div>
       {children}
@@ -64,13 +67,14 @@ export function WalletDashboard({ scan, mode, extra }: { scan: WalletSecuritySca
 
       <div className="grid gap-8 xl:grid-cols-[1fr_380px]">
         <div className="min-w-0 space-y-8">
-          <Section title="Portfolio risk">
+          <Section title="Portfolio risk" description="How many of this wallet's tokens fall in each risk level.">
             <PortfolioBar portfolio={scan.portfolio} />
           </Section>
-          <Section title="Scam & junk token center">
+          <Section title="Scam & junk token center" description="Riskiest first. Open a token for its evidence and cleanup actions: burn & close, close, revoke.">
+            <p className="text-xs text-zinc-500 sm:hidden">Swipe the table sideways to see every column.</p>
             <TokenTable tokens={scan.tokens} onCleanup={openCleanup} cleanupDisabledReason={cleanupDisabledReason} />
           </Section>
-          <Section title="NFTs & compressed NFTs">
+          <Section title="NFTs & compressed NFTs" description="Names are set by whoever minted the asset: untrusted text.">
             <AssetList assets={scan.assets} dasAvailable={dasAvailable} />
           </Section>
           {extra}

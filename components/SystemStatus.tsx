@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
+import { CLIENT_CLUSTER, CLIENT_CLUSTER_VALID } from "@/components/providers/WalletProviders";
 import { api, ApiClientError } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +24,7 @@ const AI_LABEL: Record<Health["ai"], string> = {
 /** Badge suffix: anything but a verified key is spelled out, never shown as "ready". */
 const AI_SUFFIX: Record<Health["ai"], string> = {
   READY: "",
-  CONFIGURED: " · AI unverified",
+  CONFIGURED: " · AI not used yet",
   NOT_CONFIGURED: " · AI off",
   INVALID_KEY: " · AI key invalid",
   UNAVAILABLE: " · AI unavailable",
@@ -41,6 +41,13 @@ const AI_CHECK_RESULT: Record<Health["ai"], { tone: "ok" | "warn" | "bad"; text:
 
 type AiCheck = { kind: "result"; status: Health["ai"]; cached: boolean } | { kind: "error"; message: string };
 
+/**
+ * The "Verify AI" key check is an operator tool: on a cold server instance every public visitor saw "AI unverified ·
+ * Verify AI" and could trigger /api/ai/diagnose (audit 2026-10-18, OPS-007). It is shown in development, or when the
+ * operator sets NEXT_PUBLIC_PRESIGN_OPERATOR_TOOLS=true. The status itself stays visible (and honest) for everyone.
+ */
+export const OPERATOR_TOOLS = process.env.NEXT_PUBLIC_PRESIGN_OPERATOR_TOOLS === "true" || process.env.NODE_ENV !== "production";
+
 /** Real capability status (never a hard-coded "online" claim). */
 export default function SystemStatus() {
   const [health, setHealth] = useState<Health | null>(null);
@@ -54,6 +61,9 @@ export default function SystemStatus() {
 
   if (failed) return <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs text-red-300">API unreachable</span>;
   if (!health) return <span className="rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-500">Checking…</span>;
+  if (health.cluster === "INVALID" || !CLIENT_CLUSTER_VALID) {
+    return <span title="SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER must each be mainnet-beta or devnet." className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">Cluster misconfigured — analysis is off</span>;
+  }
   // Server analyzes/submits on SOLANA_CLUSTER; the wallet context uses NEXT_PUBLIC_SOLANA_CLUSTER.
   if (health.cluster !== CLIENT_CLUSTER) {
     return (
@@ -102,7 +112,7 @@ export default function SystemStatus() {
         <span key={`ai-${health.ai}`}>{AI_SUFFIX[health.ai]}</span>
         {!health.helius && <span key="helius-missing"> · Helius missing</span>}
       </span>
-      {(health.ai === "CONFIGURED" || health.ai === "UNAVAILABLE") && (
+      {OPERATOR_TOOLS && (health.ai === "CONFIGURED" || health.ai === "UNAVAILABLE") && (
         <button type="button" onClick={() => void verifyAi()} disabled={verifying} title="One lightweight check of the server's AI key (no tokens generated; cached for 10 minutes)." className="rounded-full border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 disabled:opacity-50">
           <span key={verifying ? "verifying" : "idle"}>{verifying ? "Verifying…" : "Verify AI"}</span>
         </button>

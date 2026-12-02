@@ -2,5 +2,5 @@
 export const BRAND = {
   name: "Presign",
   tagline: "Know exactly what you sign.",
-  description: "Pre-sign verification for Solana multisigs: Squads v4 proposals decoded, simulated and checked for who controls what afterwards — with evidence, before you approve.",
+  description: "Pre-sign security for Solana: see what a transaction, message or Squads multisig proposal will do before you sign it — decoded, simulated and checked by deterministic rules, with evidence.",
 } as const;

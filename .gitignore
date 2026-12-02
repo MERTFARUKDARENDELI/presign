@@ -50,3 +50,13 @@ next-env.d.ts
 scripts/research/output/
 .watchtower.db
 .watchtower.db-*
+
+# local Claude Code artifacts: personal settings, run configs, screenshots and agent worktrees (never commit)
+/.claude/settings.local.json
+/.claude/launch.json
+/.claude/worktrees/
+/.claude/*.png
+/.claude/*.jpg
+
+# packaged extension builds (npm run package:extension)
+/extension/release/

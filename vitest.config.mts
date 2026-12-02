@@ -11,7 +11,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
+    // Component tests (.test.tsx) opt in to a DOM with `// @vitest-environment jsdom`; everything else runs in node.
+    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    setupFiles: ["tests/setup.ts"],
     // Route tests stand in for one trusted proxy: each request's X-Forwarded-For is its client address.
     env: { PRESIGN_TRUSTED_PROXY_HOPS: "1" },
   },

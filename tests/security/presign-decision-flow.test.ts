@@ -1,7 +1,7 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { SystemProgram } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { gateFor } from "@/lib/agent/gate";
+import { GATE_MEANING, gateFor } from "@/lib/agent/gate";
 import { executeDecision, type DecisionDeps } from "@/lib/presign/controller";
 import { deriveDecision, expectedChoiceFor } from "@/lib/presign/decision";
 import { canTransition, transition, walletSigningAllowedFrom } from "@/lib/presign/flow";
@@ -106,6 +106,16 @@ describe("human decision layer vs machine gate", () => {
     // A completed analysis keeps the plain "Sign".
     expect(deriveDecision({ level: "LOW", score: 5, status: "COMPLETE" }, "no_known_risk", []).expectedChoice).toBe("SIGN");
     expect(expectedChoiceFor("LOW", "COMPLETE")).toBe("SIGN");
+  });
+
+  // Audit 2026-10-18: /docs and the AI tools described no_known_risk as "No risk signal found", but LOW + COMPLETE maps to it too.
+  it("each gate's meaning holds for every verdict that maps to it", () => {
+    const levels: RiskVerdict[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "SAFE", "UNKNOWN"];
+    const to = (gate: string) => levels.flatMap((level) => (["COMPLETE", "PARTIAL"] as const).filter((s) => gateFor(level, s) === gate).map((s) => `${level}/${s}`));
+    expect(to("no_known_risk")).toEqual(["LOW/COMPLETE", "SAFE/COMPLETE"]);
+    expect(GATE_MEANING.no_known_risk).toMatch(/^Only informational low-severity signals or none, with every check complete\./);
+    expect(GATE_MEANING.no_known_risk).not.toMatch(/no risk signal/i);
+    expect(GATE_MEANING.no_known_risk).toMatch(/not a guarantee of safety/);
   });
 });
 

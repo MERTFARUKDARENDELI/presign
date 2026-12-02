@@ -8,16 +8,15 @@ import { analyzeTransaction } from "@/lib/transaction/analyze";
 import { bytesToBase64, MAX_TX_BYTES } from "@/lib/transaction/input";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { messageHashOfTx, verifyTransactionSignatures } from "@/lib/wallet/signing";
-import { openConnection } from "./connection";
+import { cleanName, openConnection } from "./connection";
 import { analyzeDomain } from "./domain";
 import { ANALYSIS_VERSION, deriveDecision, expectedChoiceFor, machineGate, simulationSummary, transactionIssues } from "./decision";
 import { domainSignals, expectedEffectSignals, mergeRisk } from "./context-rules";
-import { receivedTokenSignals } from "./received-tokens";
-import { recipientHistorySignals } from "./recipient-history";
 import { analyzeMessage } from "./message";
 import { decodePayload, payloadHashOf } from "./payload";
+import { approvalSigner } from "./approval-signer";
 import { consumeOnce } from "./replay";
-import { canonicalJson, openToken, randomId, sealToken, sha256Hex } from "./tokens";
+import { boundToSession, canonicalJson, openToken, randomId, sealToken, sessionBinding, sha256Hex } from "./tokens";
 import type {
   ExpectedEffects,
   MultisigSummary,
@@ -64,10 +63,11 @@ export interface AnalyzeSigningInput {
   expectedEffects?: ExpectedEffects;
 }
 
+// Every token below is returned to the page; `sb` is its session as sessionBinding(sid), never the id.
 interface SealedAnalysis {
   rid: string;
   w: string;
-  sid: string;
+  sb: string;
   ph: string;
   t: SigningRequestType;
   av: string;
@@ -82,15 +82,15 @@ interface SealedAnalysis {
   to: string | null;
 }
 
-interface SealedFindings {
+export interface SealedFindings {
   fh: string;
-  sid: string;
+  sb: string;
 }
 
 interface SealedApproval {
   rid: string;
   w: string;
-  sid: string;
+  sb: string;
   ph: string;
   t: SigningRequestType;
   choice: UserChoice;
@@ -113,6 +113,16 @@ function transactionFindings(a: TransactionAnalysis): Pick<SigningFindings, "aut
   return { authorityChanges, multisig };
 }
 
+/** `x` when it is exactly an http(s) origin ("https://app.example"), else null. */
+export function exactOrigin(x: string): string | null {
+  try {
+    const u = new URL(x);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.origin === x ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function multisigSummaryOf(a: TransactionAnalysis): MultisigSummary | null {
   if (!a.multisig && !a.brief) return null;
   const account = a.multisig?.account ?? null;
@@ -130,7 +140,10 @@ function multisigSummaryOf(a: TransactionAnalysis): MultisigSummary | null {
     const p = privileged[0].privileged;
     control = { text: `${label(p.kind)}: ${p.control ? CONTROL_TEXT[p.control] : "holder could not be classified"}`, leavesMultisig: false };
   }
+  const all = a.multisig ? [a.multisig, ...(a.multisig.others ?? [])] : [];
+  const contentsVerified = all.length > 0 && all.every((m) => m.accountStatus === "OK" && m.malformed.length === 0 && m.payloads.every((p) => p.status === "DECODED"));
   return {
+    contentsVerified,
     multisig: a.multisig?.multisig ?? a.brief?.multisig ?? null,
     action: a.brief?.headline ?? "Squads multisig instruction",
     afterExecution: privileged.map((x) => x.text),
@@ -164,12 +177,15 @@ function fromTxExplanation(a: TransactionAnalysis): PlainExplanation {
 
 export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, now: number = Date.now()): Promise<SigningReview> {
   const requestId = randomId(16);
+  const sb = sessionBinding(sid);
   const createdAt = new Date(now).toISOString();
   const expiresAt = new Date(now + ANALYSIS_TTL_MS).toISOString();
 
   // Connection context: only an origin Presign itself validated counts as verified.
   let origin: string | null = null;
-  let name: string | null = input.application?.slice(0, 64) ?? null;
+  // A declared name is cleaned like a connection's (control and bidi characters such as U+202E removed), and a declared
+  // domain is kept only when it is exactly an origin: anything else is not shown as the request's site (UI-002).
+  let name: string | null = cleanName(input.application) ?? null;
   let verifiedByPresign = false;
   if (input.connectionToken) {
     const conn = openConnection(input.connectionToken, sid, now);
@@ -177,7 +193,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
     name = conn.targetName ?? name;
     verifiedByPresign = Boolean(conn.targetOrigin);
   } else if (input.domain) {
-    origin = input.domain.slice(0, 2_048);
+    origin = exactOrigin(input.domain);
   }
   const domain = origin ? analyzeDomain(origin, new Date(now), { name: name ?? undefined }) : null;
 
@@ -211,7 +227,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
       multisigSummary: null,
       txFacts: null,
       analysisToken: null,
-      findingsToken: sealToken<SealedFindings>("findings", { fh: sha256Hex(canonicalJson(findings)), sid }, ANALYSIS_TTL_MS, now),
+      findingsToken: sealToken<SealedFindings>("findings", { fh: sha256Hex(canonicalJson(findings)), sb }, ANALYSIS_TTL_MS, now),
       transaction: null,
       message: null,
       analysisVersion: ANALYSIS_VERSION,
@@ -240,8 +256,9 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
     }
     if (analysis.messageHash !== payloadHash) throw new AppError("SECURITY_BLOCK", "Internal integrity check failed: the analyzed bytes differ from the request.");
     const issues = transactionIssues(analysis, input.walletAddress);
-    // The request's risk = the transaction rules + its context (application address, declared effects, tokens received, recipient history).
-    const risk = mergeRisk(analysis.risk, [domainSignals(domain), expectedEffectSignals(analysis, input.walletAddress, input.expectedEffects), ...(await Promise.all([receivedTokenSignals(analysis, input.walletAddress), recipientHistorySignals(analysis, input.walletAddress)]))]);
+    // The request's risk = the transaction analysis (rules + the context it shares with every path: tokens received,
+    // recipient history) + what only a signing request has: the application's address and the effects it declared.
+    const risk = mergeRisk(analysis.risk, [domainSignals(domain), expectedEffectSignals(analysis, input.walletAddress, input.expectedEffects)]);
     const gate = machineGate(risk);
     const decision = deriveDecision(risk, gate, issues);
     const explanation = fromTxExplanation(analysis);
@@ -291,10 +308,10 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
   const d = review.decision;
   const analysisToken =
     d.technicalValidation === "VALID" && d.expectedChoice
-      ? sealToken<SealedAnalysis>("analysis", { rid: requestId, w: input.walletAddress, sid, ph: payloadHash, t: input.type, av: ANALYSIS_VERSION, lvl: d.risk.level, st: d.risk.status, gate: d.gate, tv: "VALID", uco: d.userCanOverride, choice: d.expectedChoice, fh, to: origin }, ANALYSIS_TTL_MS, now)
+      ? sealToken<SealedAnalysis>("analysis", { rid: requestId, w: input.walletAddress, sb, ph: payloadHash, t: input.type, av: ANALYSIS_VERSION, lvl: d.risk.level, st: d.risk.status, gate: d.gate, tv: "VALID", uco: d.userCanOverride, choice: d.expectedChoice, fh, to: origin }, ANALYSIS_TTL_MS, now)
       : null;
   logger.info("presign.signing_analyzed", { type: input.type, risk: d.risk.level, validation: d.technicalValidation, gate: d.gate });
-  return { ...review, analysisToken, findingsToken: sealToken<SealedFindings>("findings", { fh, sid }, ANALYSIS_TTL_MS, now) };
+  return { ...review, analysisToken, findingsToken: sealToken<SealedFindings>("findings", { fh, sb }, ANALYSIS_TTL_MS, now) };
 }
 
 // ---------- approve ----------
@@ -322,7 +339,7 @@ export async function approveSigning(input: ApproveSigningInput, sid: string | n
   const opened = openToken<SealedAnalysis>("analysis", input.analysisToken, now);
   if (!opened.ok) throw block(opened.reason === "EXPIRED" ? "REQUEST_EXPIRED" : "REQUEST_INVALID", opened.reason === "EXPIRED" ? "This security review expired. Analyze the request again." : "The security review is invalid or was modified.");
   const a = opened.data;
-  if (!sid || a.sid !== sid) throw block("SESSION_MISMATCH", "This security review belongs to another browser session.");
+  if (!sid || !boundToSession(a.sb, sid)) throw block("SESSION_MISMATCH", "This security review belongs to another browser session.");
   if (a.w !== input.walletAddress) throw block("WALLET_MISMATCH", "The wallet changed after the security review. Analyze the request again.");
   if (verifiedWallet !== a.w) throw block("WALLET_NOT_VERIFIED", "Verify ownership of this wallet before signing.");
   if (a.tv !== "VALID") throw block("TECHNICAL_VALIDATION_FAILED", "Unable to safely verify this signing request.");
@@ -338,14 +355,14 @@ export async function approveSigning(input: ApproveSigningInput, sid: string | n
   if (expected === "OVERRIDE" && input.overrideConfirmed !== true) throw block("CONFIRMATION_REQUIRED", "Confirm explicitly that you want to continue despite Presign's warning.");
 
   if (!(await consumeOnce("approve", a.rid, opened.exp, now))) throw block("REQUEST_REPLAYED", "This request was already approved once. Analyze it again to sign again.");
-  const approval: SealedApproval = { rid: a.rid, w: a.w, sid, ph: a.ph, t: a.t, choice: input.choice, lvl: a.lvl, to: a.to };
+  const approval: SealedApproval = { rid: a.rid, w: a.w, sb: sessionBinding(sid), ph: a.ph, t: a.t, choice: input.choice, lvl: a.lvl, to: a.to };
   logger.info("presign.signing_approved", { type: a.t, risk: a.lvl, choice: input.choice });
   return { approvalToken: sealToken("approval", approval, APPROVAL_TTL_MS, now), requestId: a.rid, userDecision: input.choice, payloadHash: a.ph, expiresAt: new Date(now + APPROVAL_TTL_MS).toISOString() };
 }
 
 export type ApprovalConfirmation =
-  | { valid: true; requestId: string; type: SigningRequestType; payloadHash: string; walletAddress: string; targetOrigin: string | null; choice: UserChoice; riskLevel: RiskVerdict; expiresAt: string }
-  | { valid: false; reason: "INVALID" | "EXPIRED" | "PAYLOAD_MISMATCH" | "ALREADY_USED" };
+  | { valid: true; requestId: string; type: SigningRequestType; payloadHash: string; walletAddress: string; targetOrigin: string | null; choice: UserChoice; riskLevel: RiskVerdict; expiresAt: string; keyId: string; signature: string }
+  | { valid: false; reason: "INVALID" | "EXPIRED" | "PAYLOAD_MISMATCH" | "ALREADY_USED" | "SIGNING_NOT_CONFIGURED" };
 
 /**
  * For the browser extension, before it hands a request to the wallet: is this
@@ -353,15 +370,29 @@ export type ApprovalConfirmation =
  * (which the extension computes itself from the bytes it captured)? An approval
  * is confirmed once. No session is needed: the token is sealed, short-lived
  * and was issued only through approveSigning's checks.
+ *
+ * A "valid" answer is signed (plan A2-04): the extension checks the signature over
+ * its own challenge, the payload hash, type, wallet, site, request id and expiry
+ * with a public key pinned in its build. Without a signing key nothing is
+ * confirmed, and the approval is not spent.
  */
-export async function confirmApprovalForExtension(approvalToken: string, payloadHash: string, now: number = Date.now()): Promise<ApprovalConfirmation> {
+export async function confirmApprovalForExtension(approvalToken: string, payloadHash: string, challenge: string, now: number = Date.now()): Promise<ApprovalConfirmation> {
   const opened = openToken<SealedApproval>("approval", approvalToken, now);
   if (!opened.ok) return { valid: false, reason: opened.reason === "EXPIRED" ? "EXPIRED" : "INVALID" };
   const a = opened.data;
   if (a.ph !== payloadHash) return { valid: false, reason: "PAYLOAD_MISMATCH" };
+  const signer = approvalSigner();
+  if (!signer) {
+    logger.warn("presign.approval_signing_not_configured", {});
+    return { valid: false, reason: "SIGNING_NOT_CONFIGURED" };
+  }
+  const expiresAt = new Date(opened.exp).toISOString();
+  // Signed before it is spent (a refusal below discards the signature), so a malformed challenge spends nothing.
+  const signature = signer.signStatement({ challenge, payloadHash: a.ph, type: a.t, walletAddress: a.w, targetOrigin: a.to, requestId: a.rid, expiresAt });
+  if (!signature) return { valid: false, reason: "INVALID" };
   if (!(await consumeOnce("extension-approval", a.rid, opened.exp, now))) return { valid: false, reason: "ALREADY_USED" };
-  logger.info("presign.extension_approval_confirmed", { type: a.t, risk: a.lvl, choice: a.choice });
-  return { valid: true, requestId: a.rid, type: a.t, payloadHash: a.ph, walletAddress: a.w, targetOrigin: a.to, choice: a.choice, riskLevel: a.lvl, expiresAt: new Date(opened.exp).toISOString() };
+  logger.info("presign.extension_approval_confirmed", { type: a.t, risk: a.lvl, choice: a.choice, keyId: signer.keyId });
+  return { valid: true, requestId: a.rid, type: a.t, payloadHash: a.ph, walletAddress: a.w, targetOrigin: a.to, choice: a.choice, riskLevel: a.lvl, expiresAt, keyId: signer.keyId, signature };
 }
 
 /**
@@ -374,7 +405,7 @@ export async function verifyApprovalForSubmit(approvalToken: string, sid: string
   if (!opened.ok) throw block(opened.reason === "EXPIRED" ? "REQUEST_EXPIRED" : "REQUEST_INVALID", opened.reason === "EXPIRED" ? "The signing approval expired. It was not submitted." : "The signing approval is invalid. It was not submitted.");
   const a = opened.data;
   if (a.t !== "TRANSACTION") throw block("REQUEST_INVALID", "This approval is not for a transaction.");
-  if (!sid || a.sid !== sid) throw block("SESSION_MISMATCH", "The approval belongs to another browser session. It was not submitted.");
+  if (!boundToSession(a.sb, sid)) throw block("SESSION_MISMATCH", "The approval belongs to another browser session. It was not submitted.");
   if (a.ph !== expectedMessageHash) throw block("PAYLOAD_MISMATCH", PAYLOAD_CHANGED_MESSAGE);
   let bytes: Uint8Array;
   try {

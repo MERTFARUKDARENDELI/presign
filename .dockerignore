@@ -1,0 +1,25 @@
+# Deny by default (plan A3-20; push security review 2026-12-02): only what `next build` needs enters the build
+# context, so no environment file, key, local database or private note can be copied into the image by `COPY . .`.
+# Settings are passed to the container at run time (docs/self-host.md).
+*
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!next-env.d.ts
+!postcss.config.mjs
+!proxy.ts
+!app
+!components
+!lib
+!public
+!extension/src
+!docs/research/multisig-census.json
+# Secret-like files never, at any depth, even inside a directory listed above (later lines win).
+**/.env*
+**/*.pem
+**/*.key
+**/*.p12
+**/.vercel
+**/*.db
+**/*.sqlite

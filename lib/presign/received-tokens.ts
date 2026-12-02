@@ -30,7 +30,7 @@ function big(v: string | null | undefined): bigint {
   }
 }
 
-export async function receivedTokenSignals(a: TransactionAnalysis, wallet: string): Promise<ContextFindings> {
+export async function receivedTokenSignals(a: Pick<TransactionAnalysis, "effects">, wallet: string): Promise<ContextFindings> {
   const out: ContextFindings = { signals: [], evidence: [], sources: [] };
   const e = a.effects;
   if (!e || e.source !== "SIMULATION" || !e.success) return out;

@@ -37,7 +37,7 @@ function Votes({ inspection }: { inspection: ProposalInspection }) {
                 <Icon className={cn("size-3.5", vote === "approved" ? "text-emerald-300" : vote === "rejected" ? "text-red-300" : "text-zinc-500")} aria-label={vote} />
                 <Address value={m.key} n={6} />
               </span>
-              <span className="text-[11px] text-zinc-500">{m.permissions.join(" · ") || "no permissions"}</span>
+              <span className="text-xs text-zinc-500">{m.permissions.join(" · ") || "no permissions"}</span>
             </li>
           );
         })}
@@ -60,7 +60,7 @@ export function ProposalReport({ inspection }: { inspection: ProposalInspection 
           <span className="text-xs text-zinc-500">
             proposal #{inspection.transactionIndex} · {inspection.transactionKind === "config" ? "configuration change" : inspection.transactionKind === "vault" ? "vault transaction" : inspection.transactionKind === "batch" ? "batch of vault transactions" : "transaction account missing"} · {inspection.cluster}
           </span>
-          {inspection.stale && <span className="rounded border border-amber-500/40 px-1.5 text-[11px] text-amber-200" title="Created before the last configuration change; it can no longer be executed.">stale</span>}
+          {inspection.stale && <span className="rounded border border-amber-500/40 px-1.5 text-xs text-amber-200" title="Created before the last configuration change; it can no longer be executed.">stale</span>}
         </div>
         {risk.level === "CRITICAL" && <p className="mb-3 rounded-lg bg-red-500/15 px-3 py-2 text-sm font-semibold text-red-200">Critical signals detected. Do not approve until every one of them is explained.</p>}
         <RiskDetails risk={risk} compact />

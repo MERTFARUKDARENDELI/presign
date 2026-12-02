@@ -11,7 +11,10 @@ if (typeof window !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffe
 }
 
 /** Cluster the browser-side wallet context uses; must equal the server's SOLANA_CLUSTER. */
-export const CLIENT_CLUSTER = process.env.NEXT_PUBLIC_SOLANA_CLUSTER === "devnet" ? "devnet" : "mainnet-beta";
+const RAW_CLIENT_CLUSTER = process.env.NEXT_PUBLIC_SOLANA_CLUSTER?.trim().toLowerCase() ?? "";
+/** False when NEXT_PUBLIC_SOLANA_CLUSTER is set to anything but "mainnet-beta" or "devnet": the header then says so (CONFIG-001). */
+export const CLIENT_CLUSTER_VALID = RAW_CLIENT_CLUSTER === "" || RAW_CLIENT_CLUSTER === "mainnet-beta" || RAW_CLIENT_CLUSTER === "devnet";
+export const CLIENT_CLUSTER = RAW_CLIENT_CLUSTER === "devnet" ? "devnet" : "mainnet-beta";
 
 const PUBLIC_ENDPOINT = CLIENT_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com";
 

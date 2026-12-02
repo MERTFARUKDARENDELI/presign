@@ -224,7 +224,7 @@ export default function ConnectClient() {
           <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3 text-sm text-zinc-300">
             <p className="flex items-center gap-2 font-medium"><KeyRound className="size-4 text-violet-300" aria-hidden /> Verify wallet ownership</p>
             <p className="mt-1 text-xs text-zinc-400">Your wallet will ask you to sign a short text message with a one-time code. It proves you control this address. It is not a transaction and does not authorize any transfer.</p>
-            {challenge && state === "OWNERSHIP_VERIFICATION" && <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded-md border border-zinc-800 bg-black/40 p-2 font-mono text-[11px] text-zinc-300">{challenge.message}</pre>}
+            {challenge && state === "OWNERSHIP_VERIFICATION" && <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded-md border border-zinc-800 bg-black/40 p-2 font-mono text-xs text-zinc-300">{challenge.message}</pre>}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={cancel} disabled={state === "OWNERSHIP_VERIFICATION"}><X /> Cancel</Button>

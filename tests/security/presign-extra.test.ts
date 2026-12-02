@@ -102,7 +102,7 @@ describe("received-token (honeypot) check", () => {
   });
 
   it("end to end: a swap into a honeypot requires the user's review, and the finding is shown", async () => {
-    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ tokenChanges: [credit(MINT.toBase58())] }), tokenAccountOwners: { [WALLET_ATA.toBase58()]: W }, tokenAccountMints: {}, innerInstructions: null });
+    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ tokenChanges: [credit(MINT.toBase58())] }), tokenAccountOwners: { [WALLET_ATA.toBase58()]: W }, tokenAccountMints: {}, effectsStatus: "COMPLETE", innerInstructions: null });
     vi.mocked(analyzeTokensBatch).mockResolvedValue(new Map([[MINT.toBase58(), tokenReport(MINT.toBase58(), [{ code: "TOKEN_FREEZE_AUTHORITY_ACTIVE", severity: "HIGH", title: "Freeze Authority active" }])]]));
     const r = await analyzeSigning({ type: "TRANSACTION", payload: buildTx([memo()]).base64, payloadEncoding: "base64", walletAddress: W, domain: "https://some-new-dapp.io" }, SID);
     expect(r.findings.signals.map((s) => s.code)).toContain(`PRESIGN_RECEIVED_RISKY_TOKEN:${MINT.toBase58()}`);
@@ -111,7 +111,7 @@ describe("received-token (honeypot) check", () => {
   });
 
   it("end to end: a clean received token keeps the request SAFE", async () => {
-    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ tokenChanges: [credit(MINT.toBase58())] }), tokenAccountOwners: { [WALLET_ATA.toBase58()]: W }, tokenAccountMints: {}, innerInstructions: null });
+    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ tokenChanges: [credit(MINT.toBase58())] }), tokenAccountOwners: { [WALLET_ATA.toBase58()]: W }, tokenAccountMints: {}, effectsStatus: "COMPLETE", innerInstructions: null });
     vi.mocked(analyzeTokensBatch).mockResolvedValue(new Map([[MINT.toBase58(), tokenReport(MINT.toBase58(), [{ code: "TOKEN_TRANSFER_HOOK", severity: "MEDIUM", title: "Transfer hook" }])]]));
     const r = await analyzeSigning({ type: "TRANSACTION", payload: buildTx([memo()]).base64, payloadEncoding: "base64", walletAddress: W, domain: "https://some-new-dapp.io" }, SID);
     expect(r.findings.signals.filter((s) => s.code.startsWith("PRESIGN_RECEIVED"))).toEqual([]);
@@ -228,7 +228,7 @@ describe("address poisoning (recipient whose only contact was dust)", () => {
 
   it("end to end: paying a poisoned address is not cleared for signing", async () => {
     chain({ [W]: [sig(1)], [A]: [sig(1)] }, { [sig(1)]: parsedTransfer(A, W, 1) });
-    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ solChanges: [{ address: W, preLamports: "9000000000", postLamports: "3999995000", deltaLamports: "-5000005000" }] }), tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions: null });
+    vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ solChanges: [{ address: W, preLamports: "9000000000", postLamports: "3999995000", deltaLamports: "-5000005000" }] }), tokenAccountOwners: {}, tokenAccountMints: {}, effectsStatus: "COMPLETE", innerInstructions: null });
     const r = await analyzeSigning({ type: "TRANSACTION", payload: buildTx([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 5_000_000_000 })]).base64, payloadEncoding: "base64", walletAddress: W, domain: "https://some-new-dapp.io" }, SID);
     expect(r.findings.signals.map((s) => s.code)).toContain(`PRESIGN_POISONED_RECIPIENT:${A}`);
     expect(r.decision.gate).not.toBe("no_known_risk");

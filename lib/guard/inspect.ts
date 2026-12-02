@@ -59,7 +59,7 @@ export async function inspectGuardAction(address: string, data?: Uint8Array): Pr
   const scheduled = await analyzeScheduledInstructions(action.guard, action.instructions, action.memo, `action #${action.index}`, controlled, new Set());
   const now = BigInt(Math.floor(Date.now() / 1000));
   const risk = evaluateGuardAction(scheduled, action, now);
-  return { programId, guard: action.guard, guardSigner, guardAccount: loaded.account, address, action, scheduled, risk, gate: gateFor(risk.level, risk.status), now: now.toString(), cluster: getCluster(), inspectedAt: new Date().toISOString() };
+  return { programId, guard: action.guard, guardSigner, guardAccount: loaded.account, address, action, scheduled, risk, gate: gateFor(risk.level, risk.status, risk.signals), now: now.toString(), cluster: getCluster(), inspectedAt: new Date().toISOString() };
 }
 
 /** Recognizes a Guard or Action account by discriminator; null when it is neither. */

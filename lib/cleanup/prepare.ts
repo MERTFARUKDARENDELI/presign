@@ -15,6 +15,7 @@ import type { TransactionEffects } from "@/lib/transaction/types";
 import { evaluateTokenAccountCleanup, type CleanupAction, type CleanupEligibility } from "./capabilities";
 import { buildCleanupInstructions, sha256Hex, verifyCleanupTransaction, type CleanupIntent } from "./intent";
 import { checkFeeBalance, DEFAULT_WALLET_RENT_EXEMPT_MINIMUM, estimateReclaim, type FeeCheck, type ReclaimEstimate } from "./reclaim";
+import { sealCleanupToken } from "./token";
 
 /** Seed-derived public key of the synthetic demo wallet — demo data must never reach the chain. */
 const DEMO_WALLET = DEMO.wallet.toBase58();
@@ -46,6 +47,8 @@ export interface PreparedCleanup {
   reclaim: ReclaimEstimate | null;
   /** True only if eligibility, simulation, expected effects and fee checks all pass. */
   canSign: boolean;
+  /** Server-sealed binding of this exact message and intent, issued only when `canSign`; required by /api/cleanup/submit. */
+  cleanupToken: string | null;
   blockers: string[];
   preparedAt: string;
 }
@@ -149,16 +152,19 @@ export async function prepareCleanup(owner: string, tokenAccount: string, action
 
   logger.info("cleanup.prepared", { action, wallet: maskAddress(owner), canSign: blockers.length === 0, simSuccess: simulation.success });
 
+  const messageHash = await sha256Hex(vtx.message.serialize());
+  const canSign = blockers.length === 0;
   return {
     intent,
     transaction: bytesToBase64(bytes),
-    messageHash: await sha256Hex(vtx.message.serialize()),
+    messageHash,
     lastValidBlockHeight: bh.result.value.lastValidBlockHeight,
     eligibility,
     simulation,
     feeCheck,
     reclaim,
-    canSign: blockers.length === 0,
+    canSign,
+    cleanupToken: canSign ? sealCleanupToken(messageHash, intent) : null,
     blockers,
     preparedAt: new Date().toISOString(),
   };

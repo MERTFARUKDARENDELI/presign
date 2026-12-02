@@ -25,6 +25,13 @@ const NOT_TRUE: Array<[RegExp, string]> = [
   [/\b(you are|you're|keeps you|stay) (safe|protected)\b/i, "Presign shows evidence; it does not make a signature safe"],
   [/\bwhat presign guarantees\b/i, "the hook's checks cover only the requests that pass through it"],
   [/\bbefore the signature (went|goes|was|is) (back|returned) to the (application|site)\b/i, "the after-signing check runs after the wallet's own page code; withholding is best effort"],
+  // Audit of 2026-10-18/19 (DOC-001, G-06 – G-30):
+  [/\bexplained before anyone signs\b|\bbefore (anyone|any signer|every signer) signs\b/i, "Watchtower polls: a proposal with no time lock can be approved and executed before its alert"],
+  [/\b(even )?a compromised multisig cannot remove (the )?guardians\b/i, "the devnet Guard program still lets a compromised proposer replace a sole guardian"],
+  [/\bevery (analysis|result|response) carries a .?gate\b/i, "overviews of a multisig's or a guard's setup carry no gate"],
+  [/\bno risk signal found by complete checks\b/i, "no_known_risk also covers informational LOW signals; it is not 'no signal'"],
+  [/\bpresign (signs nothing|never signs(?! for)|never holds keys|holds no keys)\b/i, "Presign's own key signs the extension's approval confirmations (plan A2-04); it holds no wallet key and never signs for a wallet"],
+  [/\beverything is read-only\b|\bpresign is read-only\b/i, "Presign relays signed transactions, asks for ownership signatures, holds extension requests and can send findings to an AI provider"],
 ];
 
 const SURFACES = /^(README\.md|extension\/README\.md|extension\/popup\.html|extension\/manifest\.json|app\/.*\.tsx|components\/.*\.tsx|lib\/brand\.ts|docs\/.*\.md)$/;
@@ -69,10 +76,17 @@ describe("Presign's own words make none of the claims the audit ruled out", () =
       "With Presign you are safe.",
       "What Presign guarantees is the order and the input.",
       "Presign checked that your wallet signed exactly the reviewed bytes before the signature went back to the application.",
+      "Every new multisig proposal, explained before anyone signs.",
+      "Even a compromised multisig cannot remove the guardians.",
+      "Every analysis carries a gate for automated signers.",
+      "No risk signal found by complete checks.",
+      "Everything is read-only: Presign never takes keys.",
+      "Presign signs nothing and holds no keys.",
+      "Presign never signs, never holds keys and never sees your seed phrase.",
     ];
     for (const c of claims) expect(NOT_TRUE.some(([p]) => p.test(c)), c).toBe(true);
     // …and leave the true, careful wording alone.
-    for (const ok of ["Results are evidence-based signals, not guarantees.", "Not yet tried with a real wallet extension.", "Presign Guard is unaudited.", "AI explains, never decides.", "No risk signal was raised by the completed checks. This is not a guarantee of safety.", "It does not guarantee that anything is safe."]) {
+    for (const ok of ["Results are evidence-based signals, not guarantees.", "Not yet tried with a real wallet extension.", "Presign Guard is unaudited.", "AI explains, never decides.", "No risk signal was raised by the completed checks. This is not a guarantee of safety.", "It does not guarantee that anything is safe.", "Presign never signs for your wallet, never holds your keys and never sees your seed phrase."]) {
       expect(NOT_TRUE.some(([p]) => p.test(ok)), ok).toBe(false);
     }
   });

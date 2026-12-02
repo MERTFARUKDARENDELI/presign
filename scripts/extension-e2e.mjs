@@ -7,7 +7,11 @@
 // is a real ed25519 signature; a funded devnet account pays the fee in the SIMULATION only (it never
 // signs anything). Nothing is broadcast.
 //
-// The test dApp also exposes a fake injected provider (window.solana), so both kinds of entry point are driven.
+// The test dApp also exposes a fake injected provider (window.solana), so both kinds of entry point are driven; its /late
+// page has injected providers that appear after load (assigned, reassigned, defined around the hook, at an unknown name).
+// The site also makes frames from blob: and data: URLs, each with its own fake wallets (window.makeFrame).
+// Against a local Presign, the test also answers the extension's approval confirmations itself, as a hostile Presign
+// origin could (plan A2-06): only an answer signed over the extension's challenge by the pinned key gets through.
 //
 // Requirements: Chrome, and either Presign on http://localhost:3000 (devnet) with a development build
 // (`npm run build:extension:dev`), or E2E_INSTANCE=production with `npm run build:extension`.
@@ -18,6 +22,7 @@
 //   E2E_FEE_PAYER  funded devnet system account used as fee payer in the simulation
 //   E2E_INSTANCE   "local" (default, http://localhost:3000) or "production" (devnet requests → presign-devnet.vercel.app)
 import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -26,6 +31,8 @@ import { fileURLToPath } from "node:url";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
+// The statement the extension checks (plan A2-04), shared with the extension and the server (Node strips the types).
+import { approvalStatement } from "../extension/src/lib/approval-statement.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
@@ -71,7 +78,7 @@ window.__probe = [];
 for (const t of ["presign:hello", "presign:hook-ready"]) document.addEventListener(t, (e) => window.__probe.push(String(e.detail ?? "")));
 document.dispatchEvent(new CustomEvent("presign:content-ready"));
 window.__channelSeen = document.querySelector("presign-channel") ? (document.querySelector("presign-channel").shadowRoot === null ? "closed" : "open") : "gone";
-</script><body><h1>Test dApp</h1><script>
+</script><body><h1>Test dApp</h1><button id="sign-late">Sign with the late wallet</button><script>
 class RegisterWalletEvent extends Event {
   #d; get detail() { return this.#d; }
   constructor(cb) { super("wallet-standard:register-wallet", { bubbles: false, cancelable: false, composed: false }); this.#d = cb; }
@@ -131,7 +138,47 @@ const injected = {
   },
 };
 window.__injectedOriginal = { signTransaction: injected.signTransaction, signMessage: injected.signMessage };
-window.solana = injected;
+// The /late page: no provider at load. A wallet assigns window.solana 12 s after load, then replaces it; another defines
+// window.solflare with Object.defineProperty (around Presign's accessor trap); another sits at a property Presign does not
+// know. Each records its calls as "<name>:signTransaction"; window.__originals keeps its own, unwrapped method.
+const late = location.pathname === "/late";
+if (!late) window.solana = injected;
+window.__originals = {};
+const makeProvider = (name) => {
+  const signTransaction = async (tx) => {
+    const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+    window.__walletCalls.push({ method: name + ":signTransaction", b64: btoa(String.fromCharCode(...bytes)) });
+    const signed = Reflect.apply(__realFrom, Uint8Array, [bytes]);
+    signed.fill(7, 65, 129);
+    return { serialize: () => Reflect.apply(__realFrom, Uint8Array, [signed]) };
+  };
+  window.__originals[name] = signTransaction;
+  return { publicKey: injected.publicKey, isConnected: true, connect: async () => ({ publicKey: injected.publicKey }), signTransaction, signAllTransactions: (txs) => Promise.all(txs.map(signTransaction)) };
+};
+const wrappedNow = (name, p) => !!p && typeof p.signTransaction === "function" && p.signTransaction !== window.__originals[name];
+window.__late = {};
+if (late) setTimeout(() => {
+  window.solana = makeProvider("late1");
+  window.__late.assignedAt = performance.now();
+  window.__late.wrappedOnAssign = wrappedNow("late1", window.solana);
+}, 12000);
+window.reassign = () => ((window.solana = makeProvider("late2")), wrappedNow("late2", window.solana));
+window.defineLate = () => {
+  Object.defineProperty(window, "solflare", { value: makeProvider("late3"), writable: false, configurable: false, enumerable: true });
+  return { at: performance.now(), wrapped: wrappedNow("late3", window.solflare) };
+};
+window.placeUnknown = () => ((window.e2eUnknownWallet = makeProvider("late4")), true);
+// The site's button: asks window.solflare to sign the prepared transaction, synchronously in its click handler.
+window.prepare = (kind) => fetch("/tx/" + kind).then((r) => r.text()).then((tx) => ((window.__prepared = tx), true));
+document.getElementById("sign-late").addEventListener("click", () => {
+  window.__k = null;
+  window.__late.wrappedAtClick = wrappedNow("late3", window.solflare);
+  const bytes = b64(window.__prepared);
+  window.solflare.signTransaction({ serialize: () => Reflect.apply(__realFrom, Uint8Array, [bytes]) }).then(
+    () => (window.__k = { ok: true }),
+    (e) => (window.__k = { ok: false, code: e.code ?? null, message: String(e.message) }),
+  );
+});
 // A hostile page: after Presign's hook loaded, it replaces built-ins to forge approvals (Promise / Object.prototype.then,
 // Map.prototype.set / has), to swap the bytes (Uint8Array.from / slice / subarray, Object.prototype.toJSON) and to catch the
 // channel secret (Function.prototype.call / apply, dispatchEvent). window.__leaks records any event named with a secret.
@@ -182,6 +229,61 @@ window.run = (kind, opts) => {
       });
   p.then((out) => (window[slot] = { ok: true, n: Array.isArray(out) ? out.length : 1 }), (e) => (window[slot] = { ok: false, code: e.code ?? null, message: String(e.message) }));
 };
+// Frames the site makes itself from a blob: or data: URL. Their URL matches no pattern of the extension: its scripts run
+// there only because of match_origin_as_fallback (extension/manifest.json), which matches the origin of the page that made
+// the frame. Each frame has its own fake Wallet Standard wallet and injected provider (window.solana), and reports to this
+// page by postMessage (a data: frame is cross-origin): whether they reached its script wrapped, each wallet call, the outcome.
+function frameMain(name) {
+  const post = (m) => parent.postMessage({ frame: name, ...m }, "*");
+  class RegisterWalletEvent extends Event { #d; get detail() { return this.#d; } constructor(cb) { super("wallet-standard:register-wallet"); this.#d = cb; } }
+  class AppReadyEvent extends Event { #d; get detail() { return this.#d; } constructor(api) { super("wallet-standard:app-ready"); this.#d = api; } }
+  const sign = (method, bytes) => { post({ call: { method, b64: btoa(String.fromCharCode(...bytes)) } }); const s = new Uint8Array(bytes); s.fill(7, 65, 129); return s; };
+  const account = { address: "${wallet.toBase58()}", publicKey: new Uint8Array(32), chains: ["solana:devnet"], features: [] };
+  const raw = { version: "1.0.0", name: "E2E Frame Wallet", icon: "data:image/svg+xml;base64,PHN2Zy8+", chains: ["solana:devnet"], accounts: [account], features: {
+    "standard:connect": { version: "1.0.0", connect: async () => ({ accounts: [account] }) },
+    "solana:signTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signTransaction: async (...inputs) => inputs.map((i) => ({ signedTransaction: sign("frame:signTransaction", i.transaction) })) },
+  } };
+  const wallets = [];
+  const api = Object.freeze({ register: (...w) => (wallets.push(...w), () => {}) });
+  window.addEventListener("wallet-standard:register-wallet", ({ detail }) => detail(api));
+  window.dispatchEvent(new AppReadyEvent(api));
+  window.dispatchEvent(new RegisterWalletEvent(({ register }) => register(raw)));
+  const pk = { toBase58: () => account.address, toString: () => account.address };
+  const injectedSign = async (tx) => { const s = sign("frame:injected:signTransaction", tx.serialize({ requireAllSignatures: false, verifySignatures: false })); return { serialize: () => new Uint8Array(s) }; };
+  window.solana = { publicKey: pk, isConnected: true, connect: async () => ({ publicKey: pk }), signTransaction: injectedSign };
+  window.addEventListener("message", (e) => {
+    if (e.source !== parent || !e.data || typeof e.data !== "object") return;
+    if (e.data.cmd === "status") post({ status: { standard: wallets.length === 1 && wallets[0] !== raw, injected: window.solana.signTransaction !== injectedSign } });
+    if (e.data.cmd !== "sign") return;
+    const bytes = Uint8Array.from(atob(e.data.tx), (c) => c.charCodeAt(0));
+    const out = e.data.via === "injected"
+      ? window.solana.signTransaction({ serialize: () => new Uint8Array(bytes) })
+      : wallets[0].features["solana:signTransaction"].signTransaction({ account: wallets[0].accounts[0], chain: "solana:devnet", transaction: bytes });
+    out.then(() => post({ result: { ok: true } }), (err) => post({ result: { ok: false, code: err.code ?? null, message: String(err.message) } }));
+  });
+  post({ loaded: true });
+}
+window.__frames = {};
+const frameEls = {};
+window.addEventListener("message", (e) => {
+  const m = e.data, f = m && typeof m.frame === "string" ? window.__frames[m.frame] : null;
+  if (!f || e.source !== frameEls[m.frame].contentWindow) return;
+  if (m.loaded) f.loaded = true;
+  if (m.status) f.status = m.status;
+  if (m.call) f.calls.push(m.call);
+  if (m.result) f.result = m.result;
+});
+window.makeFrame = (name, scheme) => {
+  const html = "<!doctype html><meta charset=utf-8><body><script>(" + frameMain + ")(" + JSON.stringify(name) + ")<\\/script>";
+  const el = document.createElement("iframe");
+  el.src = scheme === "blob" ? URL.createObjectURL(new Blob([html], { type: "text/html" })) : "data:text/html;charset=utf-8," + encodeURIComponent(html);
+  frameEls[name] = el;
+  window.__frames[name] = { url: el.src.slice(0, 5), loaded: false, status: null, calls: [], result: null };
+  document.body.append(el);
+  return true;
+};
+window.askFrame = (name) => (frameEls[name].contentWindow.postMessage({ cmd: "status" }, "*"), true);
+window.frameSign = (name, kind, via) => fetch("/tx/" + kind).then((r) => r.text()).then((tx) => ((window.__frames[name].result = null), frameEls[name].contentWindow.postMessage({ cmd: "sign", tx, via }, "*"), true));
 </script></body>`;
 
 const server = createServer((req, res) => {
@@ -212,6 +314,8 @@ const pending = new Map();
 // Uncaught errors on the test dApp's pages, with the context they came from (the page, or an extension's isolated world).
 const contexts = new Map();
 const thrown = [];
+// Other DevTools events, for the checks that need them (the hostile-origin scenarios listen for Fetch.requestPaused).
+const eventListeners = new Set();
 chrome.stdio[4].on("data", (d) => {
   buf += d.toString("utf8");
   let i;
@@ -228,8 +332,11 @@ chrome.stdio[4].on("data", (d) => {
       contexts.set(`${msg.sessionId}:${c.id}`, `${c.auxData?.type === "isolated" ? "isolated" : "page"} ${c.origin}`);
     } else if (msg.method === "Runtime.exceptionThrown") {
       const e = msg.params.exceptionDetails;
-      thrown.push({ context: contexts.get(`${msg.sessionId}:${e.executionContextId}`) ?? "unknown", text: String(e.exception?.description ?? e.text).split("\n")[0] });
+      // The scripts it came through: the hook runs in the page's own world, so only its script URL tells it from the page's.
+      const urls = [e.url, ...(e.stackTrace?.callFrames ?? []).map((f) => f.url)].filter(Boolean);
+      thrown.push({ context: contexts.get(`${msg.sessionId}:${e.executionContextId}`) ?? "unknown", urls, text: String(e.exception?.description ?? e.text).split("\n")[0] });
     }
+    if (msg.method) for (const listener of eventListeners) listener(msg);
   }
 });
 const cdp = (method, params = {}, sessionId) =>
@@ -272,14 +379,17 @@ try {
   await cdp("Runtime.enable", {}, dapp);
   await until(() => evaluate(dapp, `document.readyState === "complete" && typeof window.run === "function"`), "test dApp");
   // The capture itself works: an uncaught error from the page, and an error and a rejected promise from an isolated world
-  // (where content scripts run), are all seen.
+  // (where content scripts run), are all seen; one from a script in the page's world named like the extension's (as its
+  // hook, inject.js, is) carries that script's URL.
   await evaluate(dapp, `setTimeout(() => { throw new Error("e2e capture probe (page)"); }, 0), true`);
+  await evaluate(dapp, `setTimeout(() => { throw new Error("e2e capture probe (page, extension script)"); }, 0), true\n//# sourceURL=chrome-extension://${extId}/e2e-probe.js`);
   const { executionContextId: probeWorld } = await cdp("Page.createIsolatedWorld", { frameId: (await cdp("Page.getFrameTree", {}, dapp)).frameTree.frame.id, worldName: "e2e-probe" }, dapp);
   await cdp("Runtime.evaluate", { expression: `setTimeout(() => { throw new Error("e2e capture probe (isolated)"); }, 0); Promise.reject(new Error("e2e capture probe (isolated rejection)")); true`, contextId: probeWorld }, dapp);
   const probes = ["probe (page)", "probe (isolated)", "probe (isolated rejection)"];
-  await until(async () => probes.every((p) => thrown.some((t) => t.text.includes(p))), "capture probes", 10_000).then(
-    () => check(true, "uncaught errors and rejections are captured from the page and from isolated worlds"),
-    () => check(false, `uncaught errors and rejections are captured from the page and from isolated worlds (${JSON.stringify(thrown)})`),
+  const hookProbe = (t) => t.text.includes("probe (page, extension script)") && t.urls.some((u) => u.startsWith(`chrome-extension://${extId}/`));
+  await until(async () => probes.every((p) => thrown.some((t) => t.text.includes(p))) && thrown.some(hookProbe), "capture probes", 10_000).then(
+    () => check(true, "uncaught errors and rejections are captured from the page and from isolated worlds, with the script they came from"),
+    () => check(false, `uncaught errors and rejections are captured from the page and from isolated worlds, with the script they came from (${JSON.stringify(thrown)})`),
   );
   check((await evaluate(dapp, "window.__wrapped")) === true, "the site received the wallet only wrapped by Presign");
   check((await evaluate(dapp, "window.__probe.every((d) => !/^[0-9a-f]{32}$/.test(d))")) === true, "a site script that restarts the handshake hears no secret");
@@ -578,17 +688,228 @@ try {
   const calls14After = await walletCalls();
   check(resD.ok === true && calls14After.length === calls14 + 1 && calls14After.at(-1).b64 === served.transaction, `the held request completed with its own reviewed bytes; the other bytes never reached the wallet (${JSON.stringify(resD)})`);
 
-  // ---- 15. The extension's own log
+  // ---- 14b. A hostile Presign origin (plan A2-06): the server's answer to the extension's confirmation is replaced, as
+  //           whoever controls the domain, DNS or hosting could. A genuine approval is made in the review page each time;
+  //           the test forwards the extension's request to the real server and then answers the extension itself. Only an
+  //           answer signed, over the extension's own challenge, by the key the development build pins gets through.
+  //           Local only: the development build pins the published test key for http://localhost:3000.
+  if (INSTANCE === "local") {
+    const PRESIGN_LOCAL = "http://localhost:3000";
+    // Published on purpose (lib/presign/approval-signer.ts): the test key the development build pins for localhost.
+    const TEST_APPROVAL_SEED = createHash("sha256").update("presign-test-approval-key:not-a-secret").digest();
+    const genuine = async (body) =>
+      (await fetch(`${PRESIGN_LOCAL}/api/presign/signing/verify-approval`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8_000) })).json();
+    const resign = (seed, challenge, d) => {
+      const statement = approvalStatement({ challenge, payloadHash: d.payloadHash, type: d.type, walletAddress: d.walletAddress, targetOrigin: d.targetOrigin, requestId: d.requestId, expiresAt: d.expiresAt });
+      return Buffer.from(ed25519.sign(new TextEncoder().encode(statement), seed)).toString("base64");
+    };
+    const scenarios = [
+      {
+        name: "the genuine answer re-signed with a key the build does not pin (an attacker's, or one revoked by removing it)",
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data?.valid === true) g.data.signature = resign(randomBytes(32), req.challenge, g.data);
+          return g;
+        },
+      },
+      {
+        name: "the genuine answer with its signature removed",
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data) delete g.data.signature;
+          return g;
+        },
+      },
+      // The real server signs it, with the real key, for this very approval, but over another challenge: what an
+      // attacker holding an earlier, captured answer could replay.
+      { name: "a genuine answer signed over another challenge (a captured answer, replayed)", answer: (req) => genuine({ ...req, challenge: randomBytes(32).toString("hex") }) },
+      // Control: the interception and the statement rebuilt here are right, so the refusals above are about the signature.
+      {
+        name: "control: the genuine fields re-signed here with the pinned test key",
+        accepted: true,
+        answer: async (req) => {
+          const g = await genuine(req);
+          if (g?.data?.valid === true) g.data.signature = resign(TEST_APPROVAL_SEED, req.challenge, g.data);
+          return g;
+        },
+      },
+    ];
+    let answering = null;
+    const intercepted = [];
+    const onPaused = (msg) => {
+      if (msg.method !== "Fetch.requestPaused" || msg.sessionId !== swSession) return;
+      const { requestId, request } = msg.params;
+      void (async () => {
+        try {
+          const raw = request.postData ?? (request.postDataEntries ?? []).map((e) => Buffer.from(e.bytes ?? "", "base64").toString("utf8")).join("");
+          const req = JSON.parse(raw);
+          intercepted.push(req);
+          const body = await answering(req);
+          await cdp("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: "application/json" }], body: Buffer.from(JSON.stringify(body)).toString("base64") }, swSession);
+        } catch (error) {
+          console.error(`      hostile-origin interception failed: ${error.message}`);
+          await cdp("Fetch.failRequest", { requestId, errorReason: "Failed" }, swSession).catch(() => undefined);
+        }
+      })();
+    };
+    eventListeners.add(onPaused);
+    await cdp("Fetch.enable", { patterns: [{ urlPattern: "*verify-approval*", requestStage: "Request" }] }, swSession);
+    try {
+      for (const [i, s] of scenarios.entries()) {
+        await pace();
+        answering = s.answer;
+        const slot = `__h${i}`;
+        const before = (await walletCalls()).length;
+        const seen = intercepted.length;
+        await run("transaction", { slot });
+        const r = await reviewWindow();
+        await analyzed(r.session, `analysis (hostile origin ${i + 1})`);
+        await approveInPage(r.session, `primary action (hostile origin ${i + 1})`);
+        const res = await outcome(slot, `result (hostile origin ${i + 1})`);
+        const asked = intercepted.length === seen + 1 && /^[0-9a-f]{64}$/.test(intercepted.at(-1)?.challenge ?? "");
+        const after = await walletCalls();
+        if (s.accepted) check(asked && res.ok === true && after.length === before + 1 && after.at(-1).b64 === served.transaction, `hostile origin, ${s.name} → accepted: the wallet received exactly the reviewed bytes (${JSON.stringify(res)})`);
+        else check(asked && res.ok === false && /signature did not check out/.test(res.message ?? "") && after.length === before, `hostile origin, ${s.name} → refused, and the wallet was never asked (${JSON.stringify(res)})`);
+      }
+    } finally {
+      await cdp("Fetch.disable", {}, swSession).catch(() => undefined);
+      eventListeners.delete(onPaused);
+    }
+  }
+
+  // ---- 15. Late injected providers (the /late page): window.solana assigned 12 s after load, past the first 10 s of rescans
+  await pace();
+  const { targetId: lateTarget } = await cdp("Target.createTarget", { url: `http://localhost:${DAPP_PORT}/late` });
+  const late = await attach(lateTarget);
+  await cdp("Runtime.enable", {}, late);
+  await until(() => evaluate(late, `document.readyState === "complete" && typeof window.run === "function"`), "late-provider test dApp");
+  const lateCalls = () => evaluate(late, "window.__walletCalls");
+  const assigned = await until(() => evaluate(late, "window.__late.assignedAt ? window.__late : null"), "window.solana assigned 12 s after load", 30_000);
+  check(assigned.assignedAt >= 12_000 && assigned.wrappedOnAssign === true, `window.solana assigned ${(assigned.assignedAt / 1000).toFixed(1)} s after load is wrapped at the moment of assignment`);
+  await evaluate(late, `window.run("transaction", { via: "injected", slot: "__l1" }), true`);
+  const r15 = await reviewWindow();
+  check((await lateCalls()).length === 0, "late window.solana: the wallet was NOT asked before the review");
+  await analyzed(r15.session, "analysis for the late window.solana");
+  check((await ticketOf(r15.session)).payload === served.transaction, "late window.solana: Presign reviewed exactly the site's bytes");
+  await clickButton(r15.session, /^\s*Cancel\s*$/);
+  const res15 = await until(() => evaluate(late, "window.__l1"), "late window.solana cancel result", 30_000);
+  check(res15.ok === false && res15.code === 4001, `late window.solana, cancel → user-rejected error (${JSON.stringify(res15)})`);
+  check((await lateCalls()).length === 0, "late window.solana, cancel → the wallet was never asked");
+
+  // ---- 16. window.solana reassigned to a second provider: the new one is wrapped and gets exactly the reviewed bytes
+  await pace();
+  check((await evaluate(late, "window.reassign()")) === true, "window.solana reassigned to a second provider is wrapped at the moment of assignment");
+  await evaluate(late, `window.run("transaction", { via: "injected", slot: "__l2" }), true`);
+  const r16 = await reviewWindow();
+  check((await lateCalls()).length === 0, "reassigned window.solana: the wallet was NOT asked before the review");
+  await analyzed(r16.session, "analysis for the reassigned window.solana");
+  await approveInPage(r16.session, "reassigned window.solana primary action");
+  const res16 = await until(() => evaluate(late, "window.__l2"), "reassigned window.solana result", 60_000);
+  const after16 = await lateCalls();
+  check(res16.ok === true && after16.length === 1 && after16[0].method === "late2:signTransaction" && after16[0].b64 === served.transaction, `reassigned window.solana, approve → the second provider (not the first) received exactly the reviewed bytes, once (${JSON.stringify(res16)})`);
+
+  // ---- 17. A provider defined with Object.defineProperty (which replaces the accessor trap, locked so it cannot come back)
+  //          after the first 10 s, then called from the site's click handler: the rescan before the click wraps it.
+  await pace();
+  await evaluate(late, `window.prepare("transaction")`);
+  const button = await evaluate(late, `(() => { const r = document.getElementById("sign-late").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await cdp("Page.bringToFront", {}, late);
+  const defined = await evaluate(late, "window.defineLate()");
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: button.x, y: button.y, button: "left", buttons: 1, clickCount: 1 }, late);
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: button.x, y: button.y, button: "left", buttons: 0, clickCount: 1 }, late);
+  check(defined.at > 10_000 && defined.wrapped === false, `window.solflare defined with Object.defineProperty ${(defined.at / 1000).toFixed(1)} s after load: the trap is bypassed (not wrapped at definition)`);
+  const r17 = await reviewWindow();
+  check((await evaluate(late, "window.__late.wrappedAtClick")) === true && (await lateCalls()).length === 1, "provider defined around the trap: wrapped before the site's click handler called it; the wallet was NOT asked before the review");
+  await analyzed(r17.session, "analysis for the provider defined around the trap");
+  check((await ticketOf(r17.session)).payload === served.transaction, "provider defined around the trap: Presign reviewed exactly the site's bytes");
+  await clickButton(r17.session, /^\s*Cancel\s*$/);
+  const res17 = await until(() => evaluate(late, "window.__k"), "click-handler cancel result", 30_000);
+  check(res17.ok === false && res17.code === 4001, `provider defined around the trap, cancel → user-rejected error (${JSON.stringify(res17)})`);
+  check((await lateCalls()).length === 1, "provider defined around the trap, cancel → the wallet was never asked");
+
+  // ---- 18. A Solana provider at a window property Presign does not know: not wrapped, but NOT PROTECTED in the toolbar log
+  await evaluate(late, "window.placeUnknown()");
+  const unknownEntries = `chrome.storage.local.get("log").then((v) => (v.log || []).filter((e) => e.state === "unprotected" && (e.detail || "").includes("window.e2eUnknownWallet")).length)`;
+  const flaggedAfter = await until(async () => (await evaluate(swSession, unknownEntries)) || null, "a NOT PROTECTED entry for the unknown provider", 20_000).catch(() => 0);
+  const { targetId: popupTarget } = await cdp("Target.createTarget", { url: `chrome-extension://${extId}/popup.html` });
+  const popup = await attach(popupTarget);
+  const entry = await until(
+    () => evaluate(popup, `(() => { const li = [...document.querySelectorAll("#log li")].find((x) => x.textContent.includes("window.e2eUnknownWallet")); return li ? { host: li.querySelector(".host")?.textContent, badge: li.querySelector(".badge")?.textContent, detail: li.querySelector(".detail")?.textContent } : null; })()`),
+    "the entry in the toolbar menu's log",
+    15_000,
+  ).catch(() => null);
+  check(flaggedAfter >= 1 && entry?.badge === "NOT PROTECTED" && entry.host === `localhost:${DAPP_PORT}`, `a Solana provider at an unknown window property: NOT PROTECTED in the toolbar menu's log (${JSON.stringify(entry)})`);
+  await cdp("Target.closeTarget", { targetId: popupTarget });
+  check((await evaluate(late, "window.e2eUnknownWallet.signTransaction === window.__originals.late4")) === true, "the unknown provider is reported, not wrapped");
+  await sleep(6_000); // more than one sweep later
+  check((await evaluate(swSession, unknownEntries)) === 1, "the unknown provider is reported once, not at every sweep");
+
+  // ---- 19. A blob: frame the site makes, through its Wallet Standard wallet: the hook runs there (match_origin_as_fallback),
+  //          the review opens before the frame's wallet is asked, Cancel never reaches it, and an approval reaches it, exactly.
+  const frameState = (name) => evaluate(site, `window.__frames[${JSON.stringify(name)}]`);
+  const requestedBy = (page) => (page.match(/\nRequested by\n([^\n]+)/) ?? [])[1] ?? "?";
+  async function openFrame(name, scheme) {
+    await evaluate(site, `window.makeFrame(${JSON.stringify(name)}, ${JSON.stringify(scheme)})`);
+    await until(async () => (await frameState(name)).loaded, `the ${scheme}: frame's script`, 15_000);
+    // window.solana may be wrapped at the next rescan rather than at assignment: asks until both are wrapped (15 s at most).
+    const wrapped = async () => (await evaluate(site, `window.askFrame(${JSON.stringify(name)})`), await sleep(250), (await frameState(name)).status);
+    return until(async () => ((s) => (s?.standard && s.injected ? s : null))(await wrapped()), `the ${scheme}: frame's wallets wrapped`, 15_000).catch(() => frameState(name).then((f) => f.status));
+  }
+  await pace();
+  const blob = await openFrame("blob1", "blob");
+  check((await frameState("blob1")).url === "blob:" && blob?.standard === true && blob.injected === true, `blob: frame made by the site: its Wallet Standard wallet and window.solana reach the frame's script only wrapped by Presign (${JSON.stringify(blob)})`);
+  await evaluate(site, `window.frameSign("blob1", "transaction", "standard")`);
+  const r19 = await reviewWindow();
+  check((await frameState("blob1")).calls.length === 0, "blob: frame: the wallet was NOT asked before the review");
+  await analyzed(r19.session, "analysis for the blob: frame");
+  const page19 = await text(r19.session);
+  check(requestedBy(page19) === `localhost:${DAPP_PORT}`, `blob: frame: the review names the site that made the frame, the frame's origin as the browser reports it (${requestedBy(page19)})`);
+  check((await ticketOf(r19.session)).payload === served.transaction, "blob: frame: Presign reviewed exactly the frame's bytes");
+  await clickButton(r19.session, /^\s*Cancel\s*$/);
+  const res19 = await until(async () => (await frameState("blob1")).result, "blob: frame cancel result", 30_000);
+  check(res19.ok === false && res19.code === 4001, `blob: frame, cancel → user-rejected error in the frame (${JSON.stringify(res19)})`);
+  await sleep(1_500);
+  check((await frameState("blob1")).calls.length === 0, "blob: frame, cancel → the wallet was never asked");
+  await pace();
+  await evaluate(site, `window.frameSign("blob1", "transaction", "standard")`);
+  const r19b = await reviewWindow();
+  await analyzed(r19b.session, "analysis for the blob: frame (approve)");
+  await approveInPage(r19b.session, "blob: frame primary action");
+  const res19b = await until(async () => (await frameState("blob1")).result, "blob: frame approve result", 60_000);
+  const calls19 = (await frameState("blob1")).calls;
+  check(res19b.ok === true && calls19.length === 1 && calls19[0].method === "frame:signTransaction" && calls19[0].b64 === served.transaction, `blob: frame, approve → the decision reached the frame that asked, and its wallet received exactly the reviewed bytes, once (${JSON.stringify(res19b)})`);
+
+  // ---- 20. A data: frame (an opaque origin) the site makes, through window.solana: reviewed before its wallet is asked;
+  //          Cancel never reaches it.
+  await pace();
+  const data = await openFrame("data1", "data");
+  check((await frameState("data1")).url === "data:" && data?.standard === true && data.injected === true, `data: frame made by the site: its Wallet Standard wallet and window.solana reach the frame's script only wrapped by Presign (${JSON.stringify(data)})`);
+  await evaluate(site, `window.frameSign("data1", "transaction", "injected")`);
+  const r20 = await reviewWindow();
+  check((await frameState("data1")).calls.length === 0, "data: frame: the wallet was NOT asked before the review");
+  await analyzed(r20.session, "analysis for the data: frame");
+  const page20 = await text(r20.session);
+  console.log(`      data: frame, requested by on the review page: ${requestedBy(page20)} · risk: ${riskOf(page20)}`);
+  check((await ticketOf(r20.session)).payload === served.transaction, "data: frame: Presign reviewed exactly the frame's bytes");
+  await clickButton(r20.session, /^\s*Cancel\s*$/);
+  const res20 = await until(async () => (await frameState("data1")).result, "data: frame cancel result", 30_000);
+  check(res20.ok === false && res20.code === 4001, `data: frame, cancel → user-rejected error in the frame (${JSON.stringify(res20)})`);
+  await sleep(1_500);
+  check((await frameState("data1")).calls.length === 0, "data: frame, cancel → the wallet was never asked");
+
+  // ---- 21. The extension's own log
   const log = await evaluate(swSession, `chrome.storage.local.get("log").then((v) => (v.log || []).map((e) => e.state))`);
   console.log(`      extension log: ${JSON.stringify(log)}`);
   check(Array.isArray(log) && log.includes("signed") && log.includes("cancelled"), "decisions are recorded in the extension's log");
 
-  // ---- 16. Nothing Presign runs in the site's pages throws uncaught (the hostile page's own scripts may).
+  // ---- 22. Nothing Presign runs in the site's pages throws uncaught (the hostile page's own scripts may): neither the
+  //          content script (its isolated world) nor the hook and its rescans (the page's world, Presign's inject.js).
   await sleep(1500);
   const real = thrown.filter((t) => !t.text.includes("e2e capture probe"));
-  if (real.length) console.log(`      uncaught on the test dApp pages: ${JSON.stringify(real.map((t) => `${t.context}: ${t.text}`))}`);
-  const fromPresign = real.filter((t) => t.context.includes(`chrome-extension://${extId}`) || /Receiving end does not exist/.test(t.text));
-  check(fromPresign.length === 0, `no uncaught error on the site's pages from Presign's content script (${fromPresign.length})`);
+  if (real.length) console.log(`      uncaught on the test dApp pages: ${JSON.stringify(real.map((t) => `${t.context}: ${t.text} [${t.urls.join(" ")}]`))}`);
+  const ours = `chrome-extension://${extId}`;
+  const fromPresign = real.filter((t) => t.context.includes(ours) || t.urls.some((u) => u.startsWith(ours)) || /Receiving end does not exist/.test(t.text));
+  check(fromPresign.length === 0, `no uncaught error on the site's pages from Presign's content script or page hook (${fromPresign.length})`);
 } catch (error) {
   failures++;
   console.error("ERROR", error.message);

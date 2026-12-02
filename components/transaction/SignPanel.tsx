@@ -69,9 +69,9 @@ export function SignPanel({ analysis, input }: { analysis: TransactionAnalysis; 
   }
 
   return (
-    <section className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-900/60 p-4" aria-labelledby="sign-panel-title">
-      <h3 id="sign-panel-title" className="text-sm font-semibold uppercase tracking-wide text-zinc-300">Sign (optional)</h3>
-      <p className="text-xs text-zinc-500">
+    <section className="space-y-3 rounded-2xl border border-zinc-700 bg-zinc-900/60 p-4 sm:p-5" aria-labelledby="sign-panel-title">
+      <h3 id="sign-panel-title" className="text-base font-semibold text-zinc-100">Review &amp; sign <span className="text-sm font-normal text-zinc-500">(optional)</span></h3>
+      <p className="text-sm text-zinc-400">
         Signing happens only in your wallet. Presign first reviews these exact bytes for your wallet, you decide, and the wallet receives only the reviewed transaction. Submission is a separate step. You can also stop here and not sign.
       </p>
 

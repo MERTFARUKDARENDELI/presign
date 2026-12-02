@@ -45,7 +45,7 @@ export function MultisigOverview({ overview, onInspect }: { overview: Overview; 
                   >
                     <span className="w-10 font-mono text-zinc-400">#{p.transactionIndex}</span>
                     <span className="min-w-24 font-medium">{p.status === "NOT_FOUND" ? "closed / none" : p.status === "NO_PROPOSAL" ? "no proposal" : p.status}</span>
-                    {p.stale && <span className="rounded border border-zinc-700 px-1 text-[11px] text-zinc-400">stale</span>}
+                    {p.stale && <span className="rounded border border-zinc-700 px-1 text-xs text-zinc-400">stale</span>}
                     {acc && p.status !== "NOT_FOUND" && <span className="text-xs text-zinc-500">{p.approvals}/{acc.threshold} approvals</span>}
                     {formatUnixSeconds(p.statusTimestamp) && <span className="text-xs text-zinc-600">{formatUnixSeconds(p.statusTimestamp)}</span>}
                     <span className="ml-auto flex items-center gap-2">

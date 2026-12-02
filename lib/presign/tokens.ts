@@ -9,10 +9,12 @@ import { canonicalOrigin, forwardedHeadersTrusted } from "@/lib/api/trusted-prox
  * A token is `base64url(JSON payload).base64url(HMAC-SHA256)`; the MAC covers
  * the token kind, so a token of one kind can never be replayed as another.
  * Tokens are tamper-evident, not secret: they carry no keys and no PII beyond
- * a public wallet address. Single use is enforced separately (replay.ts).
+ * a public wallet address, and never the session id — a token is bound to its
+ * session by a keyed hash of the id (sessionBinding). Single use is enforced
+ * separately (replay.ts).
  */
 
-export type TokenKind = "connect" | "own" | "wallet" | "analysis" | "findings" | "approval" | "prepared";
+export type TokenKind = "connect" | "own" | "wallet" | "analysis" | "findings" | "approval" | "prepared" | "cleanup";
 
 export type OpenFailure = "MALFORMED" | "BAD_SEAL" | "WRONG_KIND" | "EXPIRED";
 
@@ -126,13 +128,17 @@ export function readCookie(request: Request, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
     const i = part.indexOf("=");
-    if (i < 0) continue;
-    if (part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim()) || null;
+    if (i < 0 || part.slice(0, i).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(i + 1).trim()) || null;
+    } catch {
+      // Malformed percent-encoding (URIError): not a value this server set. No cookie, not a server error.
+    }
   }
   return null;
 }
 
-const SESSION_ID = /^([A-Za-z0-9_-]{32}).([A-Za-z0-9_-]{22})$/;
+const SESSION_ID = /^([A-Za-z0-9_-]{32})\.([A-Za-z0-9_-]{22})$/;
 
 function sessionMac(random: string, key: Buffer): Buffer {
   return createHmac("sha256", key).update(`presign:v1:sid:${random}`).digest().subarray(0, 16);
@@ -165,6 +171,32 @@ export function sessionIdFrom(request: Request): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * What a token stores to bind it to a browser session: a keyed hash of the
+ * session id, never the id itself. Tokens are signed, not encrypted, and most
+ * reach page JavaScript (API responses, sessionStorage), so a raw id in them
+ * would give any script on the page the value of the HttpOnly session cookie.
+ * The hash lets the server match the token to the cookie and tells a reader
+ * nothing about the id.
+ */
+export function sessionBinding(sid: string): string {
+  return b64url(bindingMac(sid, sessionKey().key));
+}
+
+function bindingMac(sid: string, key: Buffer): Buffer {
+  return createHmac("sha256", key).update(`presign:v1:session-binding:${sid}`).digest();
+}
+
+/** Whether a token's session binding is the one for this session (current key, or the previous one during a rotation). */
+export function boundToSession(binding: unknown, sid: string | null): boolean {
+  if (!sid || typeof binding !== "string") return false;
+  const given = Buffer.from(binding, "base64url");
+  return openingKeys().some((key) => {
+    const expected = bindingMac(sid, key);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
 }
 
 export function isSecureRequest(request: Request): boolean {

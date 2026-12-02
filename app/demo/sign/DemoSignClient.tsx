@@ -6,10 +6,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SigningReview } from "@/components/presign/SigningReview";
+import { Breadcrumb } from "@/components/layout/PageIntro";
 import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
 import { api, ApiClientError } from "@/lib/client/api";
 import { fetchSession, loadConnection, recordEvent, storeConnection } from "@/lib/presign/client";
-import { DEMO_SCENARIO_INFO, DEMO_SCENARIOS, type DemoScenario } from "@/lib/presign/demo-scenarios";
+import { DEMO_MAINNET_STOP, DEMO_SCENARIO_INFO, DEMO_SCENARIOS, demoWalletSignatureAllowed, type DemoScenario } from "@/lib/presign/demo-scenarios";
 import { canTransition, type FlowState } from "@/lib/presign/flow";
 import { WebAppSigningInterceptor } from "@/lib/presign/interceptor";
 import type { ConnectionContext, ExpectedEffects, PresignSession, SigningReview as Review } from "@/lib/presign/types";
@@ -112,13 +113,14 @@ export default function DemoSignClient() {
   return (
     <div className="space-y-6">
       <div className="space-y-2">
+        <Breadcrumb group="sign" />
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Demo dApp · real signing requests</p>
         <h2 className="text-2xl font-bold">Before you sign, Presign shows you what it does.</h2>
         <p className="max-w-3xl text-sm text-zinc-400">
           Each button below makes this demo dApp ask your wallet to sign a real, unsigned request on {CLIENT_CLUSTER}. Presign analyzes the exact bytes with the same pipeline used everywhere else, then <strong className="text-zinc-200">you</strong> decide. Presign warns; the user decides — except when a request cannot be verified.
         </p>
         <p className="max-w-3xl text-xs text-zinc-500">
-          Safety of the samples: risky transactions act on a brand-new, empty token account (never one holding funds), the &quot;delegate&quot; is an address nobody holds a key for, and only the safe memo can be submitted from this page. Simulation needs a little SOL in the wallet for fees and rent; nothing is spent unless you submit.
+          Safety of the samples: risky transactions act on a brand-new, empty token account (never one holding funds), the &quot;delegate&quot; is an address nobody holds a key for, and only the safe memo can be submitted from this page. {CLIENT_CLUSTER === "mainnet-beta" ? "On mainnet your wallet is asked to sign the safe samples only; the risky ones stop at the review. " : ""}Simulation needs a little SOL in the wallet for fees and rent; nothing is spent unless you submit.
         </p>
       </div>
 
@@ -168,7 +170,15 @@ export default function DemoSignClient() {
       {active?.request && (
         <div className="space-y-2">
           <p className="text-sm text-zinc-400"><span className="font-semibold text-zinc-200">{active.request.title}.</span> {active.request.description}</p>
-          {active.review && <SigningReview key={active.review.request.requestId} review={active.review} allowSubmit={active.request.scenario === "safe-transaction"} onClose={() => setActive(null)} />}
+          {active.review && (
+            <SigningReview
+              key={active.review.request.requestId}
+              review={active.review}
+              allowSubmit={active.request.scenario === "safe-transaction"}
+              walletBlockedReason={demoWalletSignatureAllowed(active.request.scenario, CLIENT_CLUSTER) ? null : DEMO_MAINNET_STOP}
+              onClose={() => setActive(null)}
+            />
+          )}
         </div>
       )}
     </div>

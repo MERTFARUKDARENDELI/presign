@@ -20,6 +20,7 @@ import type { DecodedTransaction } from "@/lib/transaction/types";
 import { fetchSquadsAccount, fetchSquadsAccounts, type SquadsFetch } from "./chain";
 import { buildVaultPayload, type PayloadContext } from "./payload";
 import { markGuardHolders } from "@/lib/guard/holders";
+import { combineHistories, loadProposalHistory } from "./history";
 import { findPrivilegedActions } from "./privileged";
 import type { MultisigAnalysis, ProposalRef, VaultPayload } from "./types";
 
@@ -127,7 +128,7 @@ export async function payloadsFromTransactionAccount(
   return [{ ...empty, status: "MALFORMED", detail: "The proposal's transaction account could not be decoded." }];
 }
 
-export async function analyzeMultisig(tx: VersionedTransaction, decoded: DecodedTransaction, signer: string | null = null): Promise<MultisigAnalysis | null> {
+export async function analyzeMultisig(tx: VersionedTransaction, decoded: DecodedTransaction, signer: string | null = null, opts: { history?: boolean } = {}): Promise<MultisigAnalysis | null> {
   const keys = decoded.accounts.map((a) => a.address);
   const squads: Array<{ index: number; ix: SquadsInstruction }> = [];
   const malformed: number[] = [];
@@ -155,7 +156,41 @@ export async function analyzeMultisig(tx: VersionedTransaction, decoded: Decoded
   }
   if (squads.length === 0 && malformed.length === 0) return null;
 
-  const multisig = squads.find((s) => s.ix.accounts.multisig)?.ix.accounts.multisig ?? null;
+  // One analysis per multisig, each with its own members, vaults and fee payers. Analyzing everything against the
+  // first multisig let a harmless instruction on another multisig, placed first, turn a vault drain (CRITICAL) into
+  // "will fail at execution" (MEDIUM) (audit 2026-10-18, SOL-006). Instructions that name no multisig go with the first.
+  const order: Array<string | null> = [];
+  const groups = new Map<string | null, Array<{ index: number; ix: SquadsInstruction }>>();
+  for (const s of squads) {
+    const ms = s.ix.accounts.multisig ?? null;
+    if (!groups.has(ms)) {
+      groups.set(ms, []);
+      order.push(ms);
+    }
+    groups.get(ms)!.push(s);
+  }
+  const primary = order.find((m) => m !== null) ?? null;
+  if (groups.has(null) && primary !== null) {
+    groups.get(primary)!.push(...groups.get(null)!);
+    groups.get(primary)!.sort((a, b) => a.index - b.index);
+    groups.delete(null);
+  }
+  const multisigs = [...groups.keys()];
+  if (multisigs.length === 0) multisigs.push(null);
+  const analyses: MultisigAnalysis[] = [];
+  for (const [i, ms] of multisigs.entries()) analyses.push(await analyzeOne(ms, groups.get(ms) ?? [], i === 0 ? malformed : [], decoded, signer, opts));
+  const [first, ...others] = analyses;
+  return others.length ? { ...first, others } : first;
+}
+
+async function analyzeOne(
+  multisig: string | null,
+  squads: Array<{ index: number; ix: SquadsInstruction }>,
+  malformed: number[],
+  decoded: DecodedTransaction,
+  signer: string | null,
+  opts: { history?: boolean },
+): Promise<MultisigAnalysis> {
   const controlled = multisig ? controlledAddresses(multisig) : [];
   const loaded = multisig ? await loadMultisigAccount(multisig) : { account: null, status: "NOT_FOUND" as const };
   const out: MultisigAnalysis = {
@@ -171,6 +206,9 @@ export async function analyzeMultisig(tx: VersionedTransaction, decoded: Decoded
       proposal: ix.accounts.proposal ?? null,
       transactionIndex: ix.transactionIndex,
       member: ix.accounts.member ?? ix.accounts.creator ?? ix.accounts.configAuthority ?? null,
+      ...(ix.name === "spendingLimitUse"
+        ? { spend: { vault: ix.accounts.vault ?? null, destination: ix.accounts.destination ?? null, mint: ix.accounts.mint ?? null, spendingLimit: ix.accounts.spendingLimit ?? null, amount: ix.extra.amount ?? "0", decimals: Number(ix.extra.decimals ?? 0) } }
+        : {}),
     })),
     proposals: [],
     payloads: [],
@@ -228,6 +266,15 @@ export async function analyzeMultisig(tx: VersionedTransaction, decoded: Decoded
   }
   for (const [txAddr, meta] of toLoad) {
     out.payloads.push(...(await payloadsFromTransactionAccount(txAddr, meta.transactionIndex, await fetchSquadsAccount(txAddr), ctx, out.configActions, meta.batch)));
+  }
+
+  // Approving or executing a proposal already on chain: its earlier votes may have been signed in advance with a
+  // durable nonce (the Drift takeover). The signing path needs that history as much as a proposal inspection
+  // (audit 2026-10-18, SOL-005).
+  if (opts.history) {
+    const voted = [...new Set(squads.filter(({ ix }) => (ix.kind === "vote" && ix.vote === "approve") || ix.kind === "execute").map(({ ix }) => ix.accounts.proposal).filter((p): p is string => Boolean(p)))];
+    const onChain = voted.filter((p) => out.proposals.some((r) => r.address === p && r.status === "OK"));
+    if (onChain.length) out.history = combineHistories(await Promise.all(onChain.map((p) => loadProposalHistory(p))));
   }
 
   // Already-executed or simulated execution: the vault's calls appear as CPIs of the execute instruction.

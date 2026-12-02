@@ -1,7 +1,7 @@
 import { createReviewer, pageTransport } from "./lib/channel";
 import { ed25519Verifier } from "./lib/ed25519";
 import { installInterceptor, type HookWindow } from "./lib/intercept";
-import { randomHex, ReflectApply } from "./lib/primordials";
+import { push, randomHex, ReflectApply } from "./lib/primordials";
 
 /**
  * Runs in the page's own JavaScript world (MAIN) at document_start, before any
@@ -43,7 +43,6 @@ import { randomHex, ReflectApply } from "./lib/primordials";
   const setText = Object.getOwnPropertyDescriptor(Node.prototype, "textContent")!.set!;
   const startTimer = setTimeout;
   const stopTimer = clearTimeout;
-  const stopInterval = clearInterval;
   // Web Crypto exists only on secure pages; elsewhere message signatures cannot be checked.
   const subtle = globalThis.crypto?.subtle;
   const verifySignature = subtle ? ed25519Verifier(subtle) : undefined;
@@ -52,6 +51,9 @@ import { randomHex, ReflectApply } from "./lib/primordials";
   const secret = randomHex(16);
   let ready = false;
   let seq = 0;
+  // Reports made before the content script answered (a provider found at document_start): sent once it has.
+  const early: unknown[] = [];
+  const EARLY_MAX = 20;
 
   // The secret's hiding place: a closed shadow root page scripts cannot open.
   const channel = ReflectApply(createElement, doc, ["presign-channel"]) as HTMLElement;
@@ -67,8 +69,12 @@ import { randomHex, ReflectApply } from "./lib/primordials";
   ReflectApply(listen, doc, [
     `presign:${secret}:ack`,
     () => {
+      if (ready) return;
       ready = true;
+      ReflectApply(unlisten, doc, ["presign:content-ready", onContentReady]);
       dropChannel();
+      for (let i = 0; i < early.length; i++) transport.send(early[i]);
+      early.length = 0;
     },
   ]);
   const transport = pageTransport({ doc, secret, dispatch, listen, CustomEvent: NativeCustomEvent, detailOf });
@@ -96,27 +102,28 @@ import { randomHex, ReflectApply } from "./lib/primordials";
   }
   ReflectApply(listen, doc, ["presign:content-ready", onContentReady]);
   announce();
-  // Only during start-up: afterwards nobody may (re)start the handshake, and the element goes.
+  // Start-up only, but not a single task: Chrome does not order the two document_start scripts, and a content script
+  // that started after the hook's first task found no channel — every request was then refused (audit 2026-10-18,
+  // EXT-006). The element stays until the content script answers, at most HANDSHAKE_MS; then nobody may (re)start
+  // the handshake. The secret is in a closed shadow root throughout, so a page can see the element, never the secret.
+  const HANDSHAKE_MS = 3_000;
   startTimer(() => {
     ReflectApply(unlisten, doc, ["presign:content-ready", onContentReady]);
     dropChannel();
-  }, 0);
+  }, HANDSHAKE_MS);
 
   const hook = installInterceptor(w, {
     review: reviewer.review,
     report: (rid, outcome) => {
-      if (ready) transport.send({ kind: "outcome", rid: rid ?? null, outcome });
+      const message = { kind: "outcome", rid: rid ?? null, outcome };
+      if (ready) transport.send(message);
+      else if (early.length < EARLY_MAX) push(early, message);
     },
     host: () => window.location.host,
     verifySignature,
   });
 
-  // Injected providers can appear after this script: wrap them as they show up.
-  hook.scanProviders();
-  let scans = 0;
-  const timer = setInterval(() => {
-    hook.scanProviders();
-    if (++scans >= 40) stopInterval(timer);
-  }, 250);
-  ReflectApply(listen, w, ["load", () => hook.scanProviders(), { once: true }]);
+  // Injected providers can appear at any time after this script: wrapped as they are assigned, or at
+  // the next rescan, for the page's lifetime (lib/intercept.ts watchProviders).
+  hook.watchProviders((fn, ms) => startTimer(fn, ms));
 })();

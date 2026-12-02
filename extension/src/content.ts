@@ -45,8 +45,8 @@ import { answerFor } from "./lib/protocol";
   document.addEventListener("presign:hook-ready", tryHandshake);
   tryHandshake(); // the hook may have started first
   if (!secret) document.dispatchEvent(new CustomEvent("presign:content-ready"));
-  // Only during start-up, like the hook.
-  setTimeout(() => document.removeEventListener("presign:hook-ready", tryHandshake), 0);
+  // Only during start-up, like the hook (and as long as it keeps its channel: EXT-006).
+  setTimeout(() => document.removeEventListener("presign:hook-ready", tryHandshake), 3_000);
 
   /**
    * A decision for the page hook. An approval from a review carries the payload hash Presign's server

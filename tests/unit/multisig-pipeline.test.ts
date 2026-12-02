@@ -11,7 +11,9 @@ import { BPF_LOADER_UPGRADEABLE_ID } from "@/lib/solana/constants";
 import { SQUADS_ACCOUNT_DISCRIMINATOR, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
 import { proposalPda, transactionPda } from "@/lib/squads/pda";
-import type { SquadsMessage } from "@/lib/squads/types";
+import type { MultisigAccount, SquadsMember, SquadsMessage, SquadsPermission } from "@/lib/squads/types";
+import { RULE_CATALOG } from "@/lib/security/catalog";
+import { evaluateMultisigPosture } from "@/lib/security/rules/multisig";
 import { evaluateTransactionRisk, rentExemptMinimum } from "@/lib/security/rules/transaction";
 import { analyzeTransaction } from "@/lib/transaction/analyze";
 import { decodeTransaction } from "@/lib/transaction/decoder";
@@ -248,6 +250,50 @@ describe("BPF upgradeable loader", () => {
     const decoded = decodeTransaction(VersionedTransaction.deserialize(buildTx([ix]).bytes));
     const risk = evaluateTransactionRisk({ decoded, effects: null, wallet: WALLET.toBase58(), effectsStatus: "COMPLETE" });
     expect(risk.signals.find((s) => s.code === "TX_UPGRADE_AUTHORITY_CHANGE")).toMatchObject({ severity: "HIGH", title: "Program made immutable" });
+  });
+
+  // Audit 2026-10-18: one signal per code kept the first one, so an immutable program listed first hid a
+  // second program's upgrade authority being handed to another key (rated HIGH instead of CRITICAL).
+  it("one program made immutable and another handed to a new key: CRITICAL, citing both instructions", () => {
+    const otherProgramData = key(83);
+    const setAuthority = (data: PublicKey, to: PublicKey | null) => new TransactionInstruction({
+      programId: new PublicKey(BPF_LOADER_UPGRADEABLE_ID),
+      keys: [{ pubkey: data, isSigner: false, isWritable: true }, { pubkey: WALLET, isSigner: true, isWritable: false }, ...(to ? [{ pubkey: to, isSigner: false, isWritable: false }] : [])],
+      data: Buffer.from([4, 0, 0, 0]),
+    });
+    const decoded = decodeTransaction(VersionedTransaction.deserialize(buildTx([setAuthority(programData, null), setAuthority(otherProgramData, newAuthority)]).bytes));
+    const risk = evaluateTransactionRisk({ decoded, effects: null, wallet: WALLET.toBase58(), effectsStatus: "COMPLETE" });
+    const signal = risk.signals.find((s) => s.code === "TX_UPGRADE_AUTHORITY_CHANGE");
+    expect(signal).toMatchObject({ severity: "CRITICAL", title: "Program upgrade authority transfer" });
+    expect(risk.level).toBe("CRITICAL");
+    expect(signal!.evidenceIds.map((id) => risk.evidence.find((e) => e.id === id)?.label)).toEqual(["Instruction #0 BPF loader SetAuthority", "Instruction #1 BPF loader SetAuthority"]);
+  });
+});
+
+describe("multisig setup (posture)", () => {
+  const member = (seed: number, ...permissions: SquadsPermission[]): SquadsMember => ({ key: key(seed).toBase58(), permissions });
+  const account = (threshold: number, members: SquadsMember[], configAuthority: string | null = null): MultisigAccount =>
+    ({ createKey: key(60).toBase58(), configAuthority, threshold, timeLock: 86_400, transactionIndex: "0", staleTransactionIndex: "0", rentCollector: null, members });
+  const posture = (a: MultisigAccount) => evaluateMultisigPosture(key(61).toBase58(), a, new Date(0));
+  const voters = [62, 63, 64].map((s) => member(s, "Initiate", "Vote", "Execute"));
+
+  // Audit 2026-10-18: neither the single-signature nor the minority check fired for a lone voter among several members.
+  it("threshold 1 with a single voting member among several members is one signature (HIGH)", () => {
+    const r = posture(account(1, [member(62, "Initiate", "Vote", "Execute"), member(63, "Initiate", "Execute"), member(64, "Initiate")]));
+    expect(r.signals.find((s) => s.code === "POSTURE_SINGLE_SIGNATURE")).toMatchObject({ severity: "HIGH", description: expect.stringMatching(/^Only one of the 3 members can vote/) });
+    expect(r.level).toBe("HIGH");
+  });
+
+  it("threshold 1 with several voters is still one signature; 2 of 3 voters is not", () => {
+    expect(posture(account(1, voters)).signals.find((s) => s.code === "POSTURE_SINGLE_SIGNATURE")?.description).toBe("Any one of 3 voting members can pass a proposal alone.");
+    expect(posture(account(2, voters)).signals).toEqual([]);
+  });
+
+  it("a config authority is a HIGH setup risk and MEDIUM proposal context, and the catalog says why", () => {
+    expect(posture(account(2, voters, key(65).toBase58())).signals.find((s) => s.code === "POSTURE_CONTROLLED")?.severity).toBe("HIGH");
+    const entry = (code: string) => RULE_CATALOG.find((r) => r.code === code);
+    expect([entry("POSTURE_CONTROLLED")?.severity, entry("MS_CONTROLLED_MULTISIG")?.severity]).toEqual(["HIGH", "MEDIUM"]);
+    expect(entry("MS_CONTROLLED_MULTISIG")?.when).toMatch(/rated HIGH \(POSTURE_CONTROLLED\)/);
   });
 });
 

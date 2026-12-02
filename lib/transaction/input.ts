@@ -23,6 +23,13 @@ function tryDeserialize(bytes: Uint8Array): VersionedTransaction | null {
     if (tx.message.staticAccountKeys.length === 0) return null;
     if (tx.message.header.numRequiredSignatures < 1) return null;
     if (tx.signatures.length !== tx.message.header.numRequiredSignatures) return null;
+    // Every account index must point into the account list (static keys + lookup-table entries): an index past
+    // it is a malformed transaction, rejected here instead of failing later in the decoder.
+    const lookups = "addressTableLookups" in tx.message ? tx.message.addressTableLookups : [];
+    const total = tx.message.staticAccountKeys.length + lookups.reduce((n, l) => n + l.writableIndexes.length + l.readonlyIndexes.length, 0);
+    for (const ix of tx.message.compiledInstructions) {
+      if (ix.programIdIndex >= total || ix.accountKeyIndexes.some((k) => k >= total)) return null;
+    }
     return tx;
   } catch {
     return null;

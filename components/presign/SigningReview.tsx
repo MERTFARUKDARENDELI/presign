@@ -66,7 +66,7 @@ function toB64(bytes: Uint8Array): string {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2 border-t border-zinc-800 pt-4">
-      <h4 className="text-xs font-semibold uppercase tracking-[0.15em] text-zinc-500">{title}</h4>
+      <h4 className="text-sm font-semibold text-zinc-200">{title}</h4>
       {children}
     </section>
   );
@@ -90,7 +90,9 @@ function MultisigBlock({ m, simulation, risk }: { m: NonNullable<Review["multisi
       <dl className="space-y-1.5">
         <Row label="Action" ok={null}>{m.action}</Row>
         {m.afterExecution.length > 0 && <Row label="After execution" ok={null}>{m.afterExecution.join(" · ")}</Row>}
-        <Row label="Multisig control" ok={m.control ? !m.control.leavesMultisig : true}>{m.control ? m.control.text : "No authority change"}</Row>
+        <Row label="Multisig control" ok={m.control?.leavesMultisig ? false : m.contentsVerified ? true : null}>
+          {m.control ? m.control.text : m.contentsVerified ? "No authority change" : "No authority change in the decoded part — the proposal could not be decoded in full"}
+        </Row>
         {m.threshold && <Row label="Threshold" ok={null}>{m.threshold}</Row>}
         <Row label="Time lock" ok={tl === null ? null : tl > 0}>{tl === null ? "Unknown (multisig account not loaded)" : tl > 0 ? `${tl} s` : "None"}</Row>
         <Row label="Durable nonce" ok={!m.durableNonce}>{m.durableNonce ? "Present — this signature never expires" : "No"}</Row>
@@ -113,7 +115,8 @@ function Lines({ items, empty }: { items: string[]; empty: string }) {
  * Presign cannot verify offers Cancel only. The wallet's own confirmation
  * is still the final authorization.
  */
-export function SigningReview({ review, allowSubmit = false, onClose, external }: { review: Review; allowSubmit?: boolean; onClose?: () => void; external?: ExternalSigning }) {
+/** `walletBlockedReason`: the review is shown in full, but the wallet is not asked to sign (the mainnet demo's risky samples). */
+export function SigningReview({ review, allowSubmit = false, onClose, external, walletBlockedReason = null }: { review: Review; allowSubmit?: boolean; onClose?: () => void; external?: ExternalSigning; walletBlockedReason?: string | null }) {
   const { publicKey, signTransaction, signMessage, wallet } = useWallet();
   const connected = external ? external.walletAddress : (publicKey?.toBase58() ?? null);
   const d = review.decision;
@@ -126,20 +129,29 @@ export function SigningReview({ review, allowSubmit = false, onClose, external }
   const [result, setResult] = useState<DecisionResult | null>(null);
   const [submitted, setSubmitted] = useState<SendResult | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [ai, setAi] = useState<Explanation | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const go = (to: FlowState) => setState((s) => (canTransition(s, to) ? to : s));
   if (state === "SECURITY_REVIEW") setState("USER_APPROVAL");
 
+  // The AI explanation runs only when the person asks for it: it sends the findings to a third-party model (audit
+  // 2026-10-18, AI-001: every review, extension requests included, was sent automatically). Both the request and the
+  // answer belong to one review (its request id), so a new review never shows the previous one's.
+  const rid = review.request.requestId;
+  const [aiRequestedFor, setAiRequestedFor] = useState<string | null>(null);
+  const [aiResult, setAiResult] = useState<{ rid: string; value: Explanation } | null>(null);
+  const aiRequested = aiRequestedFor === rid;
+  const ai = aiResult?.rid === rid ? aiResult.value : null;
+  const explainable = review.findings.technicalValidation === "VALID";
   useEffect(() => {
+    if (!aiRequested || !explainable) return;
     let cancelled = false;
     api<Explanation>("/api/presign/signing/explain", { json: { findings: review.findings, findingsToken: review.findingsToken } })
-      .then((x) => !cancelled && setAi(x))
-      .catch(() => !cancelled && setAi({ available: false, text: null, unavailableReason: "PROVIDER_ERROR" }));
+      .then((x) => !cancelled && setAiResult({ rid, value: x }))
+      .catch(() => !cancelled && setAiResult({ rid, value: { available: false, text: null, unavailableReason: "PROVIDER_ERROR" } }));
     return () => {
       cancelled = true;
     };
-  }, [review]);
+  }, [review, rid, aiRequested, explainable]);
 
   useEffect(() => {
     if (state === "OPTIONAL_RISK_OVERRIDE") cancelRef.current?.focus();
@@ -211,7 +223,7 @@ export function SigningReview({ review, allowSubmit = false, onClose, external }
       <header className="space-y-3">
         <p id="presign-review-title" className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Presign pre-sign security check</p>
         <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div><dt className="text-xs text-zinc-500">Application</dt><dd className="text-zinc-100">{review.connection.name ?? "Not provided"}</dd></div>
+          <div><dt className="text-xs text-zinc-500">Application</dt><dd className="text-zinc-100">{review.connection.name ?? "Not provided"}{review.connection.name && !review.connection.verifiedByPresign && <span className="ml-1 font-sans text-[11px] text-amber-200">(declared, not verified)</span>}</dd></div>
           <div>
             <dt className="text-xs text-zinc-500">Domain</dt>
             <dd className="flex flex-wrap items-center gap-2 font-mono text-zinc-100">
@@ -315,9 +327,16 @@ export function SigningReview({ review, allowSubmit = false, onClose, external }
         <p className={cn("text-base font-bold uppercase tracking-wide", rec.tone)}>{rec.label}</p>
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 text-sm">
           <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-violet-300"><Sparkles className="size-3.5" aria-hidden /> AI explanation <span className="font-normal normal-case text-zinc-500">(explains the findings; cannot change them){ai?.available && ai.provider === "gemini" ? " · backup model (Gemini)" : ""}</span></p>
-          {ai === null ? <p className="flex items-center gap-2 text-zinc-500"><Loader2 className="size-3.5 animate-spin" aria-hidden /> Preparing explanation…</p>
+          {!explainable ? <p className="text-zinc-500">Presign could not verify this request, so there is nothing for an AI model to explain; nothing was sent to one.</p>
+          : !aiRequested ? (
+            <div className="space-y-2">
+              <p className="text-xs text-zinc-500">Optional. Sends these findings (application name and domain as declared, signals, asset movements, authority changes, programs) to Anthropic&apos;s Claude, or — only if Claude cannot answer and the server has a backup configured — to Google&apos;s Gemini. Nothing is sent unless you ask.</p>
+              <button type="button" onClick={() => setAiRequestedFor(rid)} className="rounded-md border border-violet-500/40 px-2.5 py-1 text-xs text-violet-200 hover:bg-violet-500/10">Explain with AI</button>
+            </div>
+          )
+          : ai === null ? <p className="flex items-center gap-2 text-zinc-500"><Loader2 className="size-3.5 animate-spin" aria-hidden /> Preparing explanation…</p>
           : ai.available && ai.text ? <p className="whitespace-pre-wrap text-zinc-300">{ai.text}</p>
-          : <p className="text-zinc-500">AI explanation unavailable{ai.unavailableReason === "NOT_CONFIGURED" ? " (not configured)" : ""}. The deterministic findings above are complete and are what Presign&apos;s verdict is based on.</p>}
+          : <p className="text-zinc-500">AI explanation unavailable{ai.unavailableReason === "NOT_CONFIGURED" ? " (not configured)" : ai.unavailableReason === "CONTRADICTED_VERDICT" ? " (the model's text contradicted the verdict and was withheld)" : ""}. Presign&apos;s verdict is based on the deterministic findings above.</p>}
         </div>
       </Section>
 
@@ -331,7 +350,7 @@ export function SigningReview({ review, allowSubmit = false, onClose, external }
             {valid && d.primaryActionLabel && (
               <Button
                 variant={needsOverride ? "destructive" : "default"}
-                disabled={walletChanged || !connected || !!external?.blockedReason}
+                disabled={walletChanged || !connected || !!external?.blockedReason || !!walletBlockedReason}
                 onClick={() => (needsOverride ? go("OPTIONAL_RISK_OVERRIDE") : void decide(false))}
               >
                 <PenLine /> {d.primaryActionLabel}
@@ -341,6 +360,7 @@ export function SigningReview({ review, allowSubmit = false, onClose, external }
         )}
         {state === "USER_APPROVAL" && !valid && <p className="text-xs text-zinc-500">Presign does not offer &quot;sign anyway&quot; for a request it cannot verify.</p>}
         {state === "USER_APPROVAL" && valid && external?.blockedReason && <p className="text-xs text-amber-200">{external.blockedReason}</p>}
+        {state === "USER_APPROVAL" && valid && walletBlockedReason && <p className="text-xs text-amber-200">{walletBlockedReason}</p>}
         {state === "USER_APPROVAL" && valid && !connected && !external && <p className="text-xs text-amber-200">Connect the wallet {req.walletAddress.slice(0, 4)}… to sign.</p>}
 
         {state === "OPTIONAL_RISK_OVERRIDE" && (

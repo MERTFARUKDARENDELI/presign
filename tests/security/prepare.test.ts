@@ -52,7 +52,7 @@ function effects(overrides: Partial<TransactionEffects> = {}): TransactionEffect
 }
 
 function simReturns(e: TransactionEffects, innerInstructions: unknown = []) {
-  simulate.mockResolvedValue({ effects: e, tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions } satisfies SimulationOutput);
+  simulate.mockResolvedValue({ effects: e, effectsStatus: e.stale ? "PARTIAL" : "COMPLETE", tokenAccountOwners: {}, tokenAccountMints: {}, innerInstructions } satisfies SimulationOutput);
 }
 
 beforeEach(() => {
@@ -77,6 +77,8 @@ describe("prepareCleanup — builds exactly the displayed intent, never signs", 
 
     expect(p.canSign).toBe(true);
     expect(p.blockers).toEqual([]);
+    // API-002: a signable cleanup carries the sealed binding /api/cleanup/submit requires.
+    expect(p.cleanupToken).toMatch(/^[\w-]+\.[\w-]+$/);
     expect(p.intent).toMatchObject({ action: "BURN_AND_CLOSE", owner: W, tokenAccount: ATA, mint: MINT.toBase58(), tokenProgram: TOKEN_PROGRAM_ID, amountRaw: "5000000", destination: W });
 
     const bytes = base64ToBytes(p.transaction);
@@ -193,6 +195,8 @@ describe("prepareCleanup — blockers disable signing", () => {
   it("failed simulation", async () => {
     const p = await prep(effects({ success: false, error: '{"InstructionError":[0,"InvalidAccountData"]}', solChanges: [], accountChanges: [] }));
     expect(p.canSign).toBe(false);
+    // API-002: no relay token for a cleanup that is not signable.
+    expect(p.cleanupToken).toBeNull();
     expect(p.blockers.join()).toMatch(/Simulation failed/);
   });
 

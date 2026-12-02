@@ -1,15 +1,16 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
 import { logger } from "@/lib/api/logger";
-import { claimOnce, sharedStoreConfig } from "@/lib/api/shared-store";
+import { claimOnce, singleUseMode } from "@/lib/api/shared-store";
 
 /**
  * Single-use registry for nonces, approvals and submissions.
  *
  * With a shared store configured (lib/api/shared-store.ts) a key is claimed
- * there, so single use holds across every server instance. Otherwise — or if
- * the store does not answer — it is held in this instance's memory. Every
- * token is also bound to the session, the wallet and a short expiry.
+ * there, so single use holds across every server instance. Without one it is
+ * held in this instance's memory only in development or on a deployment that
+ * declares a single instance; production otherwise refuses (`singleUseMode`).
+ * Every token is also bound to the session, the wallet and a short expiry.
  *
  * Under pressure nothing live is ever dropped: expired entries are swept, and
  * if the registry is still full new work is refused (spent tokens stay spent).
@@ -32,15 +33,29 @@ function consumeLocally(key: string, expiresAt: number, now: number): boolean {
   return true;
 }
 
-/** Marks `id` as used until `expiresAt`. Resolves false when it was already used (replay). */
+/**
+ * Marks `id` as used until `expiresAt`. Resolves false when it was already used (replay).
+ *
+ * With a shared store configured but not answering, the claim is refused (503), not taken in this instance's memory:
+ * another instance would accept the same approval or submission again (audit 2026-10-18, OPS-001). The cost is
+ * availability (approvals and relays stop until the store answers), which a security review must prefer. Production
+ * without a store is refused for the same reason (plan A1-10), unless the deployment declares a single instance;
+ * /api/health reports the mode as `singleUse`.
+ */
 export async function consumeOnce(scope: string, id: string, expiresAt: number, now: number = Date.now()): Promise<boolean> {
   const key = `${scope}:${id}`;
-  if (sharedStoreConfig()) {
+  const mode = singleUseMode();
+  if (mode === "shared") {
     try {
       return await claimOnce(`presign:once:${key}`, Math.max(expiresAt, now + 1_000) - now);
     } catch {
       logger.warn("shared_store.unavailable", { use: "single-use" });
+      throw new AppError("NOT_CONFIGURED", "Presign cannot confirm single use right now (shared store unavailable). Nothing was approved or sent; retry in a minute.", { reason: "SHARED_STORE_UNAVAILABLE" });
     }
+  }
+  if (mode === "refused") {
+    logger.warn("shared_store.not_configured", { use: "single-use" });
+    throw new AppError("NOT_CONFIGURED", "Presign cannot guarantee single use on this deployment (no shared store configured). Nothing was approved or sent.", { reason: "SHARED_STORE_NOT_CONFIGURED" });
   }
   return consumeLocally(key, expiresAt, now);
 }

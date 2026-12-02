@@ -1,0 +1,59 @@
+# Dependabot: weekly update pull requests for the web app (npm), the Guard program (cargo) and the CI actions.
+#
+# - cooldown: a release must be this many days old before Dependabot proposes it, so a hijacked or
+#   withdrawn version is usually caught by the registry before it reaches a pull request.
+#   Security updates are not delayed by cooldown.
+# - Minor and patch updates are grouped into one pull request per ecosystem; majors come alone,
+#   because @solana/web3.js 3.x, Anchor and Next.js majors change APIs and need their own review.
+# - Every pull request still has to pass the CI jobs, including the blocking audit gate
+#   (scripts/audit-gate.mjs). Merging is manual: a push to main deploys both Vercel projects.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The app is built on web3.js 1.x and wallet-adapter (CLAUDE.md: keep the current architecture).
+      # A move to 3.x or @solana/kit is a planned migration, not a dependency bump.
+      - dependency-name: "@solana/web3.js"
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: cargo
+    directory: "/guard"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps(guard)"
+
+  # CI actions are pinned to full commit SHAs; Dependabot updates the SHA and the version comment together.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"

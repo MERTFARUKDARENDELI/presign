@@ -45,6 +45,31 @@ describe("RPC resilience & capability-aware fallback", () => {
     expect(calls.some((c) => c.url.includes("helius"))).toBe(true);
   });
 
+  // Audit 2026-10-18: an invalid, expired or revoked Helius key (HTTP 401/403) was treated like bad params and
+  // thrown at once, so the public fallback was never tried and every analysis failed.
+  it.each([401, 403, 402, 404])("a provider rejecting the call with HTTP %i moves on to the fallback, without retrying the rejected key", async (status) => {
+    const calls = mockFetch((url) => (url.includes("helius") ? new Response("invalid api key", { status }) : { value: 42 }));
+    const res = await rpcCall<{ value: number }>("getBalance", ["x"]);
+    expect(res).toMatchObject({ result: { value: 42 }, source: "PUBLIC_RPC", fallbackUsed: true });
+    expect(calls.filter((c) => c.url.includes("helius"))).toHaveLength(1);
+  });
+
+  // Audit 2026-10-18 (SOL-014): JSON-RPC -32601 (method not found: the provider or its plan lacks the method) was thrown
+  // as a bad request; another provider may serve it.
+  it("a provider answering -32601 (method not found) moves on to the fallback once", async () => {
+    const calls = mockFetch((url, body) => (url.includes("helius") ? new Response(JSON.stringify({ jsonrpc: "2.0", id: (body as { id?: number }).id ?? 1, error: { code: -32601, message: "Method not found" } }), { status: 200 }) : { value: 7 }));
+    const res = await rpcCall<{ value: number }>("getBalance", ["x"]);
+    expect(res).toMatchObject({ result: { value: 7 }, source: "PUBLIC_RPC", fallbackUsed: true });
+    expect(calls.filter((c) => c.url.includes("helius"))).toHaveLength(1);
+  });
+
+  it("when every provider rejects the call it is reported as unavailable, not as a bad request", async () => {
+    mockFetch(() => new Response("forbidden", { status: 403 }));
+    await expect(rpcCall("getBalance", ["x"])).rejects.toMatchObject({ code: "RPC_ERROR", message: "Solana RPC providers are currently unavailable." });
+    // DAS has no fallback provider: a rejected key is still unavailable data, never an answer.
+    await expect(rpcCall("getAssetsByOwner", {})).rejects.toMatchObject({ code: "RPC_ERROR", message: "Solana RPC providers are currently unavailable." });
+  });
+
   it("never falls back for Helius-only DAS methods", async () => {
     const calls = mockFetch((url) => (url.includes("helius") ? new Response("down", { status: 503 }) : { items: [] }));
     await expect(rpcCall("getAssetsByOwner", {}, { retries: 0 })).rejects.toBeInstanceOf(AppError);

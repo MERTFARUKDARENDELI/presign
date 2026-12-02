@@ -42,6 +42,12 @@ export const publicKeySchema = z
   .refine(isValidPublicKey, { message: "Invalid Solana address." });
 
 export const walletAddressSchema = publicKeySchema;
+
+/** `limit` for /api/wallet/history: an integer clamped to 1–50; missing or unreadable means the default, 20. */
+export const historyLimitSchema = z
+  .string()
+  .nullable()
+  .transform((v) => Math.min(Math.max(Number.parseInt(v ?? "20", 10) || 20, 1), 50));
 export const mintAddressSchema = publicKeySchema;
 
 export const signatureSchema = z
@@ -104,6 +110,8 @@ export const submitSignedSchema = z.object({
   /** sha256 hex of the message bytes the user confirmed. */
   expectedMessageHash: z.string().regex(/^[0-9a-f]{64}$/),
   intent: cleanupIntentSchema,
+  /** Sealed by /api/cleanup/prepare when the cleanup is signable; the route refuses to relay without it. */
+  cleanupToken: z.string().min(20).max(8_000).optional(),
 });
 
 export const signedTransactionSchema = z.object({
@@ -136,7 +144,8 @@ export const urlSchema = z
 
 export const chatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
-  content: z.string().max(4_000),
+  // An empty message is refused here: the provider answers it with a 400 (audit 2026-10-18, AI-005).
+  content: z.string().trim().min(1).max(4_000),
 });
 
 export const chatRequestSchema = z.object({

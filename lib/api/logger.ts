@@ -7,11 +7,18 @@ import { queueAlert } from "./alerts";
 
 type Level = "debug" | "info" | "warn" | "error";
 
-const SENSITIVE_KEY = /(api[-_]?key|secret|private[-_]?key|seed|mnemonic|password|authorization|access[-_]?token|bearer)/i;
+const SENSITIVE_KEY = /(api[-_]?key|secret|private[-_]?key|seed|mnemonic|password|authorization|access[-_]?token|bearer|cookie)/i;
+// Sealed tokens (findingsToken, preparedToken, cleanupToken, sessionToken…) open a review or a session: a field named
+// `token` or ending in `Token` is redacted too (plan A1-16). Case-sensitive, so `tokenMint` or `tokens` stay.
+const TOKEN_FIELD = /^token$|[a-z0-9]Token$/;
 const SECRET_IN_STRING = /(api[-_]?key=)[^&\s"']+/gi;
 const BEARER_IN_STRING = /(bearer\s+)[a-z0-9._-]+/gi;
 // Provider-style secret keys, including partially masked echoes in upstream error messages.
 const KEY_LIKE = /(?<![A-Za-z0-9])(sk|pk|rk)-[A-Za-z0-9_*-]{4,}/g;
+// Google API keys (the Gemini backup), and Telegram bot tokens or Bot API paths that carry one (plan A1-16).
+const GOOGLE_KEY = /AIza[0-9A-Za-z_-]{30,}/g;
+const TELEGRAM_BOT_TOKEN = /(?<![0-9])[0-9]{6,12}:AA[0-9A-Za-z_-]{30,}/g;
+const TELEGRAM_BOT_PATH = /(\/bot)[^/\s"']+/gi;
 
 export function maskAddress(address: string | null | undefined): string {
   if (!address) return "";
@@ -19,7 +26,13 @@ export function maskAddress(address: string | null | undefined): string {
 }
 
 export function redactString(value: string): string {
-  return value.replace(SECRET_IN_STRING, "$1[REDACTED]").replace(BEARER_IN_STRING, "$1[REDACTED]").replace(KEY_LIKE, "$1-[REDACTED]");
+  return value
+    .replace(SECRET_IN_STRING, "$1[REDACTED]")
+    .replace(BEARER_IN_STRING, "$1[REDACTED]")
+    .replace(KEY_LIKE, "$1-[REDACTED]")
+    .replace(GOOGLE_KEY, "[REDACTED]")
+    .replace(TELEGRAM_BOT_TOKEN, "[REDACTED]")
+    .replace(TELEGRAM_BOT_PATH, "$1[REDACTED]");
 }
 
 export function redact(value: unknown, depth = 0): unknown {
@@ -31,7 +44,7 @@ export function redact(value: unknown, depth = 0): unknown {
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = SENSITIVE_KEY.test(k) ? "[REDACTED]" : redact(v, depth + 1);
+      out[k] = SENSITIVE_KEY.test(k) || TOKEN_FIELD.test(k) ? "[REDACTED]" : redact(v, depth + 1);
     }
     return out;
   }

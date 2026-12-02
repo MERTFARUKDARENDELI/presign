@@ -199,6 +199,11 @@ export interface SigningFindings {
 
 /** The multisig view of a Squads request, in the order a council member checks it. */
 export interface MultisigSummary {
+  /**
+   * Every proposal payload (and every other multisig acted on) was decoded in full. When false, "no authority change"
+   * only describes the decoded part and the UI shows no green check (audit 2026-10-18, UI-001).
+   */
+  contentsVerified: boolean;
   multisig: string | null;
   action: string;
   afterExecution: string[];

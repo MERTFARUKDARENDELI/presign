@@ -2,12 +2,14 @@ import { SystemProgram, Transaction, TransactionMessage, VersionedTransaction } 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as confirmRoute } from "@/app/api/presign/signing/verify-approval/route";
 import { CONFIRM_PATH, confirmApproval, payloadHashOfRequest, type ConfirmDeps } from "@/extension/src/lib/approval";
+import { TEST_APPROVAL_PUBLIC_KEY } from "@/extension/src/lib/approval-keys";
+import { ed25519Verifier } from "@/extension/src/lib/ed25519";
 import { bytesToBase64 } from "@/extension/src/lib/bytes";
 import { PRESIGN_ORIGINS, type ReviewRequest } from "@/extension/src/lib/protocol";
 import { resetRateLimits } from "@/lib/api/rate-limit";
 import { payloadHashOf } from "@/lib/presign/payload";
 import { resetReplayRegistry } from "@/lib/presign/replay";
-import { sealToken } from "@/lib/presign/tokens";
+import { sealToken, sessionBinding } from "@/lib/presign/tokens";
 import { ATTACKER, BLOCKHASH, buildTx, keypair, WALLET } from "../helpers/fixtures";
 
 const digest: ConfirmDeps["digest"] = (bytes) => crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -22,12 +24,27 @@ const reviewRequest = (type: "TRANSACTION" | "MESSAGE", bytes: Uint8Array, walle
 
 /** An approval exactly as approveSigning seals it. */
 const approvalFor = (ph: string, t: "TRANSACTION" | "MESSAGE", o: { rid?: string; ttl?: number; now?: number; wallet?: string; to?: string | null } = {}) =>
-  sealToken("approval", { rid: o.rid ?? "rid-1", w: o.wallet ?? W, sid: "s".repeat(32), ph, t, choice: "OVERRIDE", lvl: "CRITICAL", to: o.to === undefined ? SITE : o.to }, o.ttl ?? 120_000, o.now ?? Date.now());
+  sealToken("approval", { rid: o.rid ?? "rid-1", w: o.wallet ?? W, sb: sessionBinding("s".repeat(32)), ph, t, choice: "OVERRIDE", lvl: "CRITICAL", to: o.to === undefined ? SITE : o.to }, o.ttl ?? 120_000, o.now ?? Date.now());
+
+/**
+ * What the background passes besides fetch (plan A2-04): the browser's own Ed25519 check, a fresh challenge per
+ * confirmation, the clock, and the pinned key. The server signs with the published test key outside production, so
+ * these tests pin that key for every origin they use.
+ */
+const testKey = Uint8Array.from(Buffer.from(TEST_APPROVAL_PUBLIC_KEY, "base64"));
+let challenges = 0;
+const signing = {
+  verify: ed25519Verifier(crypto.subtle),
+  challenge: () => (++challenges).toString(16).padStart(64, "0"),
+  now: () => Date.now(),
+  keysFor: () => [testKey],
+};
 
 /** The extension's request, answered by the real route handler in-process; every call is recorded. */
 let calls: Array<{ url: string; init: RequestInit }>;
 const viaRoute: ConfirmDeps = {
   digest,
+  ...signing,
   fetch: async (url, init) => {
     calls.push({ url, init });
     return confirmRoute(new Request(url, { ...init, headers: { ...(init.headers as Record<string, string>), "x-forwarded-for": "10.7.7.7" } }));
@@ -77,7 +94,7 @@ describe("confirming an approval with the Presign server before the wallet is as
     expect(again).toMatchObject({ ok: false, reason: expect.stringMatching(/already used/) });
   });
 
-  it("the one request: POST, no cookies or credentials, no redirects followed, only the token and the hash", async () => {
+  it("the one request: POST, no cookies or credentials, no redirects followed, only the token, the hash and a challenge", async () => {
     const bytes = message();
     const ph = (await payloadHashOf("MESSAGE", bytes))!;
     await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, reviewRequest("MESSAGE", bytes), approvalFor(ph, "MESSAGE"), viaRoute);
@@ -85,7 +102,7 @@ describe("confirming an approval with the Presign server before the wallet is as
     const { url, init } = calls[0];
     expect(url).toBe("https://presign-devnet.vercel.app/api/presign/signing/verify-approval");
     expect(init).toMatchObject({ method: "POST", credentials: "omit", redirect: "error", cache: "no-store" });
-    expect(Object.keys(JSON.parse(String(init.body))).sort()).toEqual(["approvalToken", "payloadHash"]);
+    expect(Object.keys(JSON.parse(String(init.body))).sort()).toEqual(["approvalToken", "challenge", "payloadHash"]);
     expect(init.headers).toEqual({ "content-type": "application/json" });
   });
 
@@ -100,7 +117,7 @@ describe("confirming an approval with the Presign server before the wallet is as
     expect(await confirmApproval(PRESIGN_ORIGINS.mainnet, SITE, req, forgedSeal, viaRoute)).toMatchObject({ ok: false, reason: expect.stringMatching(/did not issue it/) });
     expect(await confirmApproval(PRESIGN_ORIGINS.mainnet, SITE, req, approvalFor(ph, "TRANSACTION", { rid: "rid-c", ttl: 60_000, now: Date.now() - 120_000 }), viaRoute)).toMatchObject({ ok: false, reason: expect.stringMatching(/expired/) });
     // The server's answer must name this request's type too.
-    const lying: ConfirmDeps = { digest, fetch: async () => new Response(JSON.stringify({ success: true, data: { valid: true, payloadHash: ph, type: "MESSAGE", walletAddress: W, targetOrigin: SITE } })) };
+    const lying: ConfirmDeps = { digest, ...signing, fetch: async () => new Response(JSON.stringify({ success: true, data: { valid: true, payloadHash: ph, type: "MESSAGE", walletAddress: W, targetOrigin: SITE } })) };
     expect(await confirmApproval(PRESIGN_ORIGINS.mainnet, SITE, req, approvalFor(ph, "TRANSACTION", { rid: "rid-d" }), lying)).toMatchObject({ ok: false, reason: expect.stringMatching(/different request/) });
     // A refused attempt does not burn the genuine approval.
     expect(await confirmApproval(PRESIGN_ORIGINS.mainnet, SITE, req, approvalFor(ph, "TRANSACTION", { rid: "rid-a" }), viaRoute)).toEqual({ ok: true, payloadHash: ph });
@@ -122,13 +139,13 @@ describe("confirming an approval with the Presign server before the wallet is as
       expect(await confirmApproval(origin, SITE, req, token, viaRoute)).toMatchObject({ ok: false, reason: expect.stringMatching(/not Presign/) });
     }
     expect(calls).toEqual([]);
-    const down: ConfirmDeps = { digest, fetch: async () => { throw new TypeError("network down"); } };
+    const down: ConfirmDeps = { digest, ...signing, fetch: async () => { throw new TypeError("network down"); } };
     expect(await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, req, token, down)).toMatchObject({ ok: false, reason: expect.stringMatching(/could not confirm/) });
-    const redirected: ConfirmDeps = { digest, fetch: async () => { throw new TypeError("Failed to fetch: redirect mode is set to error"); } };
+    const redirected: ConfirmDeps = { digest, ...signing, fetch: async () => { throw new TypeError("Failed to fetch: redirect mode is set to error"); } };
     expect(await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, req, token, redirected)).toMatchObject({ ok: false });
-    const serverError: ConfirmDeps = { digest, fetch: async () => new Response("oops", { status: 502 }) };
+    const serverError: ConfirmDeps = { digest, ...signing, fetch: async () => new Response("oops", { status: 502 }) };
     expect(await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, req, token, serverError)).toMatchObject({ ok: false });
-    const malformed: ConfirmDeps = { digest, fetch: async () => new Response("{not json") };
+    const malformed: ConfirmDeps = { digest, ...signing, fetch: async () => new Response("{not json") };
     expect(await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, req, token, malformed)).toMatchObject({ ok: false });
     const unreadable: ReviewRequest = { ...req, type: "UNREADABLE", payload: null };
     expect(await confirmApproval(PRESIGN_ORIGINS.devnet, SITE, unreadable, token, viaRoute)).toMatchObject({ ok: false });

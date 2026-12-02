@@ -76,15 +76,34 @@ export async function checkRateLimitShared(key: string, limit: number, windowMs:
 export function clientKey(request: Request): string {
   if (process.env.VERCEL) {
     const platform = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim();
-    if (platform) return platform;
+    if (platform) return addressBucket(platform);
   }
   const hops = trustedProxyHops();
   if (hops > 0) {
     const chain = (request.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const ip = chain[chain.length - hops];
-    if (ip) return ip;
+    if (ip) return addressBucket(ip);
   }
   return "direct";
+}
+
+/**
+ * The rate-limit bucket of an address. One IPv6 subscriber usually holds a whole /64, so keying by full address gave a
+ * single client 2^64 buckets (audit 2026-10-18, OPS-001); IPv6 addresses are keyed by their /64 prefix. IPv4 (and an
+ * IPv4-mapped IPv6 address) is keyed as is.
+ */
+export function addressBucket(ip: string): string {
+  const addr = ip.replace(/^\[|\](:\d+)?$/g, "").split("%")[0].toLowerCase();
+  if (!addr.includes(":")) return addr;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(addr);
+  if (mapped) return mapped[1];
+  const compressed = addr.includes("::");
+  const [head, tail = ""] = addr.split("::");
+  const left = head ? head.split(":") : [];
+  const right = compressed && tail ? tail.split(":") : [];
+  const groups = compressed ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return addr;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
 export function resetRateLimits(): void {

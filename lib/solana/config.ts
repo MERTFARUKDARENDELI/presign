@@ -1,4 +1,5 @@
 import "server-only";
+import { AppError } from "@/lib/api/errors";
 
 export type Cluster = "mainnet-beta" | "devnet";
 
@@ -16,8 +17,22 @@ const PUBLIC_RPC: Record<Cluster, string> = {
   devnet: "https://api.devnet.solana.com",
 };
 
+/**
+ * Why SOLANA_CLUSTER is unusable, or null. Unset means mainnet-beta (the documented default); "devnet" and
+ * "mainnet-beta" are the only values. Anything else ("testnet", a typo) used to mean mainnet-beta silently, so a
+ * deployment meant for a test cluster analyzed and relayed against mainnet (audit 2026-10-18, CONFIG-001).
+ */
+export function clusterConfigError(raw: string | undefined = process.env.SOLANA_CLUSTER): string | null {
+  const v = raw?.trim().toLowerCase();
+  if (!v || v === "mainnet-beta" || v === "devnet") return null;
+  return `SOLANA_CLUSTER is set to an unsupported value; use "mainnet-beta" or "devnet".`;
+}
+
 export function getCluster(): Cluster {
-  return process.env.SOLANA_CLUSTER === "devnet" ? "devnet" : "mainnet-beta";
+  const problem = clusterConfigError();
+  // Fail closed: no analysis or relay on a cluster that was not chosen.
+  if (problem) throw new AppError("NOT_CONFIGURED", `${problem} Nothing was analyzed or sent.`, { reason: "INVALID_CLUSTER" });
+  return process.env.SOLANA_CLUSTER?.trim().toLowerCase() === "devnet" ? "devnet" : "mainnet-beta";
 }
 
 export function getRpcProviders(): RpcProvider[] {

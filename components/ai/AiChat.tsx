@@ -77,7 +77,9 @@ export function AiChat({ walletAddress, demo = false, transactionInput, inspectI
             ? "The server's AI API key is invalid"
             : reply.unavailableReason === "REFUSED"
               ? "The AI model declined this request"
-              : "The AI provider returned an error";
+              : reply.unavailableReason === "CONTRADICTED_VERDICT"
+                ? "The AI answer contradicted Presign's deterministic verdict and was withheld"
+                : "The AI provider returned an error";
       const body = reply.available ? reply.text : `${why} — showing the deterministic security summary instead (no AI was used).\n\n${reply.deterministicFallback ?? ""}`;
       setMessages([...next, { role: "assistant", content: body, meta: reply }]);
     } catch (e) {
@@ -143,6 +145,7 @@ export function AiChat({ walletAddress, demo = false, transactionInput, inspectI
           }}
           maxLength={4000}
           rows={1}
+          aria-label="Question for the AI explainer"
           placeholder={!enabled ? "Scan a wallet first" : inspectInput ? "Ask about this proposal or multisig…" : "Ask about your wallet, a token, a transaction or cleanup…"}
           disabled={!enabled || busy}
           className="min-h-10 resize-none border-zinc-800 bg-zinc-950"

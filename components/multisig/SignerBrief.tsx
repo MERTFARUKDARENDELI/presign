@@ -32,8 +32,8 @@ function Step({ step }: { step: BriefStep }) {
 /** What a multisig signature or proposal authorizes — shown above everything else. */
 export function BriefCard({ brief, title = "Signer brief", verdict }: { brief: Brief; title?: string; verdict?: { level: RiskVerdict; status: AnalysisStatus } }) {
   return (
-    <section aria-labelledby="signer-brief" className={cn("rounded-2xl border bg-zinc-900/60 p-5", verdict?.level === "CRITICAL" ? "border-red-500/50" : "border-fuchsia-500/30")}>
-      <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider text-fuchsia-300">
+    <section aria-labelledby="signer-brief" className={cn("rounded-2xl border bg-zinc-900/60 p-5", verdict?.level === "CRITICAL" ? "border-red-500/50" : "border-brand/40")}>
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-sm font-medium text-brand-soft">
         <FileSearch className="size-4" aria-hidden /> {title}
         {verdict && <RiskBadge level={verdict.level} />}
         {verdict && <StatusBadge status={verdict.status} />}
@@ -68,7 +68,7 @@ export function BriefCard({ brief, title = "Signer brief", verdict }: { brief: B
           <div key={i}>
             <h3 className="mb-2 flex flex-wrap items-center gap-2 text-sm font-semibold text-zinc-200">
               {p.source === "EXECUTION_CPI" ? p.label : `If it executes — ${p.label}`}
-              {p.status !== "DECODED" && <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 text-[11px] font-medium text-amber-200">{p.status}</span>}
+              {p.status !== "DECODED" && <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 text-xs font-medium text-amber-200">{p.status}</span>}
             </h3>
             {p.steps.length > 0 ? (
               <ol className="space-y-2">{p.steps.map((s, j) => <Step key={j} step={s} />)}</ol>

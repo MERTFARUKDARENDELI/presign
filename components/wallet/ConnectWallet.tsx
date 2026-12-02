@@ -75,7 +75,9 @@ export default function ConnectWallet() {
     <>
       {/* From the homepage the flow ends on the wallet dashboard; from a tool page it returns there. */}
       <Link href={`/connect${pathname && pathname !== "/" && pathname !== "/connect" ? `?next=${encodeURIComponent(pathname)}` : ""}`} className={buttonVariants({ size: "sm" })}>
-        <Wallet /> Connect wallet
+        {/* A phone header also holds the logo and the menu button: the short label keeps them apart. */}
+        <Wallet /> <span className="hidden min-[420px]:inline">Connect wallet</span>
+        <span className="min-[420px]:hidden">Connect</span>
       </Link>
       {error && <span className="max-w-48 truncate text-xs text-red-300" title={error}>{error}</span>}
     </>

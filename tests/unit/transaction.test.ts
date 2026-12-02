@@ -174,6 +174,18 @@ describe("transaction risk analysis", () => {
     expect(r.signals.map((s) => s.code)).toEqual(expect.arrayContaining(["TX_UNLIMITED_APPROVAL", "TX_TOKEN_ACCOUNT_OWNER_CHANGE"]));
   });
 
+  it("an approval on each of two token accounts is one signal citing both approvals", () => {
+    const secondAta = key(8);
+    const d = decodeOf(buildTx([
+      createApproveInstruction(WALLET_ATA, ATTACKER, WALLET, 5n, [], SPL_TOKEN_PROGRAM),
+      createApproveInstruction(secondAta, ATTACKER, WALLET, 7n, [], SPL_TOKEN_PROGRAM),
+    ]).bytes);
+    const r = evaluateTransactionRisk({ decoded: d, effects: effects({}), wallet: W, effectsStatus: "COMPLETE" });
+    const approvals = r.signals.filter((s) => s.code === "TX_TOKEN_APPROVAL");
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0].evidenceIds.map((id) => r.evidence.find((e) => e.id === id)?.label)).toEqual(["Instruction #0 token approval", "Instruction #1 token approval"]);
+  });
+
   it("flags unexpected outflow caused by an unknown program and SOL drains", () => {
     const d = decodeOf(buildTx([new TransactionInstruction({ programId: key(90), keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([9]) })]).bytes);
     const r = evaluateTransactionRisk({
@@ -199,11 +211,28 @@ describe("transaction risk analysis", () => {
       SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports: 1_000_000 }),
     ]).bytes);
     expect(estimatePriorityFeeLamports(d)).toBe(1000n);
-    // wallet pays 1_000_000 + 5_000 base + 1_000 priority
-    const r = evaluateTransactionRisk({ decoded: d, effects: effects({ solChanges: [{ address: W, preLamports: "10000000000", postLamports: "9998994000", deltaLamports: "-1006000" }] }), wallet: W, effectsStatus: "COMPLETE" });
+    // wallet pays 1_000_000 + 5_000 base + 1_000 priority; the quoted network fee (getFeeForMessage) includes the priority fee
+    const r = evaluateTransactionRisk({ decoded: d, effects: effects({ feeLamports: "6000", solChanges: [{ address: W, preLamports: "10000000000", postLamports: "9998994000", deltaLamports: "-1006000" }] }), wallet: W, effectsStatus: "COMPLETE" });
     const codes = r.signals.map((s) => s.code);
     expect(codes).toContain("TX_SOL_OUTFLOW");
     expect(codes).not.toContain("TX_UNEXPECTED_SOL_OUTFLOW");
+  });
+
+  // Audit 2026-10-19 (SOL-022): the priority fee was taken off the outflow (inside the quoted fee) and explained again,
+  // so up to that much SOL moved by a program call passed as a plain MEDIUM outflow.
+  it("a program call that moves about as much SOL as the priority fee is still unexpected outflow (priority fee counted once)", () => {
+    const d = decodeOf(buildTx([
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 49_500_000 }),
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 }),
+      new TransactionInstruction({ programId: key(90), keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([9]) }),
+    ]).bytes);
+    const priority = estimatePriorityFeeLamports(d);
+    expect(priority).toBe(9_900_000n);
+    const fee = 5_000n + priority;
+    const moved = 9_900_000n; // by the program, via CPI
+    const r = evaluateTransactionRisk({ decoded: d, effects: effects({ feeLamports: fee.toString(), solChanges: [{ address: W, preLamports: "10000000000", postLamports: (10_000_000_000n - fee - moved).toString(), deltaLamports: (-(fee + moved)).toString() }] }), wallet: W, effectsStatus: "COMPLETE" });
+    expect(r.signals.map((s) => s.code)).toContain("TX_UNEXPECTED_SOL_OUTFLOW");
+    expect(r.signals.map((s) => s.code)).not.toContain("TX_SOL_OUTFLOW");
   });
 
   it("marks stale simulations as partial", () => {

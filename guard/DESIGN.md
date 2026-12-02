@@ -52,7 +52,7 @@ Nobody can make Guard sign immediately — including the proposer. Guardians can
 1. The guard signer signs only in `execute`, only for an action that is Pending, past its `eta`, and was never vetoed or cancelled.
 2. A scheduled instruction may request exactly one signer: the guard signer. Any other signer flag is rejected at scheduling time — nothing can smuggle in extra authority.
 3. The only instruction an action may call on Guard itself is `update_config`. Configuration therefore changes only with the same delay and veto as everything else; there is no admin bypass.
-4. The only action a guardian cannot veto is one whose single instruction removes *that* guardian and changes nothing else that weakens the guard (same proposer, delay not shortened, every other guardian kept). A rogue guardian therefore cannot block its own removal, while a compromised proposer cannot strip the guardians: removing two or more at once, replacing them, shortening the delay or bundling anything with a removal stays vetoable by every guardian, and removing honest guardians one at a time is vetoable by the others. With a single honest guardian this protection is gone, which is why one guardian is flagged.
+4. The only action a guardian cannot veto is one whose single instruction removes *that* guardian and nothing else: same proposer, delay not shortened, and the new guardian set is exactly the current one minus that guardian — no key added, in its place or anywhere else. A rogue guardian therefore cannot block its own removal while other guardians remain, and a compromised proposer cannot strip the guardians: swapping a guardian for another key, replacing them all, removing two or more at once, adding any guardian alongside a removal, shortening the delay or bundling anything with a removal stays vetoable by every guardian, and removing honest guardians one at a time is vetoable by the others. A guard with a single guardian has no removal-only action at all (a config needs at least one guardian), so that guardian can veto every config change, including its own replacement. The protection still rests on the other guardians: if none of them vetoes, the proposer can remove honest guardians one at a time down to the last.
 5. The status is set to Executed before any cross-program call.
 6. Bounds: ≤4 instructions per action, ≤24 accounts per instruction, ≤900 bytes of data per instruction, ≤10 guardians, delay 60 s – 30 days.
 
@@ -71,8 +71,8 @@ Implemented in `programs/presign-guard/tests/guard.rs` (LiteSVM); each is a prop
 1. `schedule` by anyone but the proposer fails; with a foreign signer in a scheduled instruction fails; a self-call other than `update_config` fails; an `update_config` with trailing bytes or an invalid config fails.
 2. `execute` before `eta` fails; after `eta` succeeds for anyone; a second `execute` fails (status is written before the CPIs).
 3. Any guardian can `veto` a pending action, including after `eta` until it is executed; a non-guardian cannot; vetoed and cancelled actions cannot execute.
-4. Guardian stripping: a config that replaces all guardians, removes two at once, shortens the delay, changes the proposer, or bundles a removal with another instruction is vetoable by every current guardian (including the removed ones).
-5. A config that only removes guardian G cannot be vetoed by G, but can by every other guardian.
+4. Guardian stripping: a config that replaces all guardians, swaps one guardian for another key, removes two at once, shortens the delay, changes the proposer, or bundles a removal with another instruction is vetoable by every current guardian (including the removed ones); a sole guardian can veto a config that replaces it with another key.
+5. A config that only removes guardian G (the others kept, in any order) cannot be vetoed by G, but can by every other guardian.
 6. `update_config` cannot be called directly (the guard signer PDA must sign); through a scheduled action it waits the delay like anything else.
 7. `execute` with a missing referenced account fails without changing state; the guard signer can pay (writable) when the outer instruction marks it writable.
 8. `close_action` refuses pending actions and returns rent only to the payer.
@@ -82,12 +82,14 @@ Implemented in `programs/presign-guard/tests/guard.rs` (LiteSVM); each is a prop
 - Scheduled instructions cannot require additional keypair signers (e.g. a fresh account keypair). Use PDAs or pre-created accounts.
 - `execute` passes every referenced account in one transaction (about 30 distinct accounts fit). The program accepts larger actions (4 instructions × 24 accounts); Presign refuses to prepare an execute that does not fit and says so. Split large actions.
 - Execution happens with chain state at execution time; the delay is the review window, not a snapshot.
-- A guardian set of one is allowed but only one veto key then protects the protocol; the UI warns about it.
+- A guardian set of one is allowed but only one veto key then protects the protocol; the UI warns about it. That guardian can also veto its own replacement, so if it goes rogue it can block every action, config changes included, and the authorities the guard holds stay frozen (never taken). Use two or more guardians.
 - Unaudited hackathon code. Devnet only until audited.
 
 ## Before mainnet
 
-The deployed devnet program is built from this source, so the items below are recorded here rather than changed in place: each needs a new program version (rebuild, tests, upgrade) and is a deliberate decision, not a hot fix.
+**The deployed devnet program does not have the current veto rule yet.** It was built from this source before 2026-10-18, when invariant 4 was tightened: the deployed rule exempts a config that drops the vetoing guardian without checking that no key is added, so a compromised proposer can swap a guardian for its own key without that guardian being able to veto — and on a single-guardian guard nobody else can either, so the swap executes after the delay. Until `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` is upgraded with this source, use two or more guardians on devnet and veto any such swap from another guardian.
+
+The items below are recorded here rather than changed in place: each needs a new program version (rebuild, tests, upgrade) and is a deliberate decision, not a hot fix.
 
 - **Raise the delay floor.** `MIN_DELAY_SECONDS` is 60 s so the devnet demo can show schedule → veto → refusal in minutes. For admin, upgrade and mint authorities a short delay is little time to notice and veto; a mainnet build should enforce at least one hour (24 hours is recommended, as `create_guard` already says). Until then Presign flags any guard under one hour (`GUARD_SHORT_DELAY`, MEDIUM) on the guard view and on proposals that hand an authority to it.
 - **Keep the outcome after `close_action`.** Anyone may close a finished (executed, vetoed or cancelled) action; the rent goes back to whoever paid it, and the account — with its status and `vetoed_by` — is gone. The outcome then lives only in the transaction history and the program's events. Presign lists closed action indexes as closed instead of hiding them. Options: let only the rent payer or a guardian close, or keep a compact outcome record per index.

@@ -49,7 +49,11 @@ import { createSignInMessageText, signInSnapshot, type SignInInput } from "./siw
  *    `wallet-standard:register-wallet` / `wallet-standard:app-ready` handshake
  *    is intercepted so the site only ever receives wrapped wallets.
  *  - Injected providers (`window.phantom.solana`, `window.solana`, …): their
- *    signing methods are wrapped where the wallet allows it.
+ *    signing methods are wrapped where the wallet allows it — at the moment a
+ *    wallet assigns one (accessor traps on those properties, from
+ *    document_start), or at the next rescan for one defined around the traps
+ *    (for the page's lifetime, and before the site sees a click or key press).
+ *    A Solana provider elsewhere on `window` is reported as not protected.
  *
  * The bytes are copied the moment the site calls, and after approval the
  * wallet gets that copy — never the site's own array or object, which the site
@@ -164,6 +168,12 @@ type Feature = Record<string, unknown> & { version?: string };
 const REVIEWED_FEATURES: Record<string, true> = bare({ "solana:signTransaction": true, "solana:signAndSendTransaction": true, "solana:signAndSendAllTransactions": true, "solana:signMessage": true, "solana:signOffchainMessage": true, "solana:signIn": true });
 /** Injected-provider methods this hook reviews; any other `sign…` method is refused. */
 const REVIEWED_METHODS: Record<string, true> = bare({ signTransaction: true, signAllTransactions: true, signAndSendTransaction: true, signAndSendAllTransactions: true, signMessage: true, signIn: true });
+/** Methods that make an object at a known provider path a wallet to wrap: any reviewed signing method, or request(). */
+const SIGNING_SURFACE = ["signTransaction", "signAllTransactions", "signAndSendTransaction", "signAndSendAllTransactions", "signMessage", "signIn", "request"];
+function hasSigningSurface(p: Record<string, unknown>): boolean {
+  for (let i = 0; i < SIGNING_SURFACE.length; i++) if (typeof field(p, SIGNING_SURFACE[i]) === "function") return true;
+  return false;
+}
 const refusal = (what: string) => new PresignRejection(`Presign cannot review requests made through ${what} yet, so it refused this one. Nothing was sent to your wallet.`);
 const refuse = (what: string) => () => promise<never>((_, reject) => reject(refusal(what)));
 
@@ -196,19 +206,31 @@ const addressOf = (account: unknown): string | null => {
   return typeof a === "string" ? a : null;
 };
 
-const PROVIDER_PATHS: Array<[string[], string]> = [
-  [["phantom", "solana"], "Phantom"],
-  [["solana"], "window.solana"],
-  [["solflare"], "Solflare"],
-  [["backpack"], "Backpack"],
-  [["exodus", "solana"], "Exodus"],
-  [["glowSolana"], "Glow"],
-  [["braveSolana"], "Brave Wallet"],
-  [["trustwallet", "solana"], "Trust Wallet"],
-  [["okxwallet", "solana"], "OKX Wallet"],
-  [["coinbaseSolana"], "Coinbase Wallet"],
-  [["bitkeep", "solana"], "Bitget Wallet"],
+/** Where injected providers live: [window property, its property holding the provider (null: the window property itself), wallet name]. */
+const PROVIDER_PATHS: Array<[string, string | null, string]> = [
+  ["phantom", "solana", "Phantom"],
+  ["solana", null, "window.solana"],
+  ["solflare", null, "Solflare"],
+  ["backpack", null, "Backpack"],
+  ["exodus", "solana", "Exodus"],
+  ["glowSolana", null, "Glow"],
+  ["braveSolana", null, "Brave Wallet"],
+  ["trustwallet", "solana", "Trust Wallet"],
+  ["okxwallet", "solana", "OKX Wallet"],
+  ["coinbaseSolana", null, "Coinbase Wallet"],
+  ["bitkeep", "solana", "Bitget Wallet"],
 ];
+const KNOWN_PROVIDER_NAMES: Record<string, true> = bare({});
+for (let i = 0; i < PROVIDER_PATHS.length; i++) KNOWN_PROVIDER_NAMES[PROVIDER_PATHS[i][0]] = true;
+
+/** Rescans for injected providers: every 250 ms for the first 10 s, then every second for the page's lifetime. */
+const FAST_SCANS = 40;
+const FAST_SCAN_MS = 250;
+const SLOW_SCAN_MS = 1_000;
+/** Every this many rescans, the page's other globals are checked for a Solana provider Presign does not know. */
+const SWEEP_EVERY = 5;
+/** Input that usually precedes a signing request: a rescan runs before the site's own handlers see it. */
+const INPUT_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown"];
 
 export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
   // Captured now (document_start), before a site could replace them; `deps` is the hook's own object.
@@ -218,6 +240,14 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
   const wrappedWallets = new WeakMap<object, object>();
   const ownEvents = new WeakSet<Event>();
   const patched = new WeakSet<object>();
+  /** Per provider, the locked methods already reported (each once, not at every rescan). */
+  const reportedLocked = new WeakMap<object, Record<string, true>>();
+  /** Per object, the getters of the accessor traps on its properties (to tell ours from a replacement). */
+  const traps = new WeakMap<object, Record<string, unknown>>();
+  /** Objects already reported as a Solana provider Presign does not know. */
+  const flagged = new WeakSet<object>();
+  /** Set by watchProviders: rescans also put back accessor traps a wallet replaced. */
+  let watching = false;
   /** Views handed to wallets → the site's own objects they stand for. */
   const views = new WeakMap<object, object>();
   /**
@@ -1081,11 +1111,20 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     }
   }
 
+  /**
+   * Wraps a provider's signing methods. True only the first time for a provider; called again
+   * (every rescan), it wraps what the wallet replaced since — a method swapped on the object, a
+   * new `sign…` method — and leaves its own wrappers as they are.
+   */
   function patchProvider(provider: unknown, label: string): boolean {
-    if (!provider || typeof provider !== "object" || weakSetHasValue(patched, provider)) return false;
+    if (!provider || typeof provider !== "object") return false;
     const p = provider as Record<string, unknown>;
-    if (typeof field(p, "signTransaction") !== "function" && typeof field(p, "signMessage") !== "function") return false;
-    weakSetAddValue(patched, provider);
+    const known = weakSetHasValue(patched, provider);
+    // A provider at a known path is wrapped if it offers any signing surface Presign reviews — not only
+    // signTransaction / signMessage: a wallet with only signAndSendTransaction, signIn or request() must
+    // not be skipped whole (audit 2026-10-18, EXT-002).
+    if (!known && !hasSigningSurface(p)) return false;
+    if (!known) weakSetAddValue(patched, provider);
     // Methods the wallet locked against replacement: reported, never silently left unreviewed.
     const unwrapped: string[] = [];
     const wrap = (method: string, make: (orig: Fn) => Fn) => {
@@ -1310,17 +1349,28 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       const m = names[i];
       if (startsWithSign(m) && !(m in REVIEWED_METHODS)) wrap(m, () => refuse(`${label}.${m}()`));
     }
-    if (unwrapped.length > 0) {
+    let seen = weakGet(reportedLocked, provider);
+    if (!seen) {
+      seen = bare({});
+      weakSet(reportedLocked, provider, seen);
+    }
+    const fresh: string[] = [];
+    for (let i = 0; i < unwrapped.length; i++) {
+      if (unwrapped[i] in seen) continue;
+      seen[unwrapped[i]] = true;
+      push(fresh, unwrapped[i]);
+    }
+    if (fresh.length > 0) {
       let list = "";
-      for (let i = 0; i < unwrapped.length; i++) list += (i ? ", " : "") + unwrapped[i];
-      const one = unwrapped.length === 1;
+      for (let i = 0; i < fresh.length; i++) list += (i ? ", " : "") + fresh[i];
+      const one = fresh.length === 1;
       reportFn?.(undefined, {
         status: "UNPROTECTED",
-        method: unwrapped[0],
+        method: fresh[0],
         detail: `${label}: ${list} could not be wrapped (the wallet locked ${one ? "it" : "them"}), so requests through ${one ? "it" : "them"} reach the wallet without Presign's review.`,
       });
     }
-    return true;
+    return !known;
   }
 
   /** Function-valued properties of an object and its prototypes (not Object.prototype). */
@@ -1352,16 +1402,84 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     return names;
   }
 
-  /** Wraps every injected provider present now; call again later for wallets that inject late. */
+  /**
+   * Turns `container[name]` into an accessor that hands every value assigned to it to `onValue`
+   * at the moment of the assignment, so a provider is wrapped before any page script can read
+   * its methods. Only where the property is absent or a plain writable, configurable value: a
+   * property the wallet or the site locked, or gave its own accessor, is left alone (the rescans
+   * cover it). The accessor stays configurable, so a wallet that defines the property itself
+   * (Object.defineProperty) still can — that replaces the trap, and the rescans take over and put
+   * the trap back where they can. Never throws: a wallet's injection must not fail because of Presign.
+   */
+  function trap(container: object, name: string, onValue: (v: unknown) => void): void {
+    try {
+      const d = ObjectGetOwnPropertyDescriptor(container, name);
+      const mine = weakGet(traps, container);
+      if (d && mine && hasOwn(mine, name) && own(d, "get") === mine[name]) return;
+      if (d && (own(d, "configurable") !== true || own(d, "writable") !== true)) return;
+      let current: unknown = d ? own(d, "value") : undefined;
+      const get = () => current;
+      const set = function (this: unknown, v: unknown) {
+        // Assigned through an object that inherits the property: that object's own value, as for a data property.
+        if (this !== container) {
+          if (this !== null && typeof this === "object") setOwn(this, name, v);
+          return;
+        }
+        // Locked since (the wallet froze or sealed its object): no more changes, as for the value it stood for.
+        const now = ObjectGetOwnPropertyDescriptor(container, name);
+        if (now && own(now, "configurable") === false) return;
+        current = v;
+        try {
+          onValue(v);
+        } catch {
+          // a hostile getter on the value: the rescans try again
+        }
+      };
+      ObjectDefineProperty(container, name, bare({ get, set, enumerable: d ? own(d, "enumerable") === true : true, configurable: true }));
+      let record = mine;
+      if (!record) {
+        record = bare({});
+        weakSet(traps, container, record);
+      }
+      record[name] = get;
+    } catch {
+      // not definable here (an object that is not extensible, a hostile proxy): the rescans still cover it
+    }
+  }
+
+  /** For each known path: what to do with a provider found there, and with a value of its window property (the provider, or the object holding it, watched in turn). */
+  const onProviderValue = mapList(PROVIDER_PATHS, (entry) => (v: unknown) => void patchProvider(v, entry[2]));
+  const onWindowValue = mapList(PROVIDER_PATHS, (entry, i) => {
+    const sub = entry[1];
+    const onProvider = onProviderValue[i];
+    if (sub === null) return onProvider;
+    return (v: unknown) => {
+      if (v === null || typeof v !== "object") return;
+      if (watching) trap(v, sub, onProvider);
+      onProvider(ReflectGet(v, sub, v));
+    };
+  });
+
+  /**
+   * Wraps every injected provider present now and what changed since the last call (a provider
+   * replaced, a method swapped); while watching, also puts back accessor traps a wallet replaced.
+   * Returns how many providers were wrapped for the first time.
+   */
   function scanProviders(): number {
     let n = 0;
     for (let i = 0; i < PROVIDER_PATHS.length; i++) {
-      const path = PROVIDER_PATHS[i][0];
-      const label = PROVIDER_PATHS[i][1];
+      const name = PROVIDER_PATHS[i][0];
+      const sub = PROVIDER_PATHS[i][1];
       try {
-        let value: unknown = win;
-        for (let j = 0; j < path.length; j++) value = value !== null && typeof value === "object" ? (value as Record<string, unknown>)[path[j]] : undefined;
-        if (patchProvider(value, label)) n++;
+        if (watching) trap(win, name, onWindowValue[i]);
+        const top = ReflectGet(win, name, win);
+        let value = top;
+        if (sub !== null) {
+          if (top === null || typeof top !== "object") continue;
+          if (watching) trap(top, sub, onProviderValue[i]);
+          value = ReflectGet(top, sub, top);
+        }
+        if (patchProvider(value, PROVIDER_PATHS[i][2])) n++;
       } catch {
         // a hostile getter: skip it
       }
@@ -1369,5 +1487,94 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     return n;
   }
 
-  return { wrapWallet, patchProvider, scanProviders };
+  /** The Solana injected-provider interface: an object of another chain's wallet does not have both. */
+  /**
+   * The Solana injected-provider interface, for an object at a property Presign does not know: batch signing
+   * (signAllTransactions / signAndSendAllTransactions) is Solana's, and so is signing transactions or sending them
+   * next to a Solana public key or message signing. An EVM provider (request() only) or another chain's wallet
+   * without these does not match, so other wallets are not reported as unprotected Solana wallets.
+   */
+  const looksLikeSolanaProvider = (o: object) => {
+    const fn = (m: string) => typeof field(o, m) === "function";
+    if (fn("signAllTransactions") || fn("signAndSendAllTransactions")) return true;
+    return (fn("signTransaction") || fn("signAndSendTransaction")) && (fn("signMessage") || fn("signIn") || field(o, "publicKey") !== undefined);
+  };
+
+  function flagUnknown(o: unknown, where: string): void {
+    if (o === null || typeof o !== "object" || weakSetHasValue(patched, o) || weakSetHasValue(flagged, o) || !looksLikeSolanaProvider(o)) return;
+    weakSetAddValue(flagged, o);
+    reportFn?.(undefined, {
+      status: "UNPROTECTED",
+      method: "signTransaction",
+      detail: `${where} looks like a Solana wallet Presign does not know, so it was not wrapped: requests made through it reach the wallet without Presign's review.`,
+    });
+  }
+
+  /**
+   * A Solana provider at a window property Presign does not know (or that property's `solana`) is
+   * not wrapped — wrapping arbitrary page objects could break other chains' wallets and the site
+   * itself — but reported, once, so it is never silently left unreviewed. Only plain values are
+   * read: no getter of the page or the browser is called, and frames (index properties) are skipped.
+   */
+  function sweepGlobals(): void {
+    if (!reportFn) return;
+    let names: string[];
+    try {
+      names = ObjectGetOwnPropertyNames(win);
+    } catch {
+      return;
+    }
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      if (name in KNOWN_PROVIDER_NAMES || (name[0] >= "0" && name[0] <= "9")) continue;
+      try {
+        const d = ObjectGetOwnPropertyDescriptor(win, name);
+        const v = d ? own(d, "value") : undefined;
+        if (v === null || typeof v !== "object") continue;
+        const where = `window.${clip(name, 40)}`;
+        flagUnknown(v, where);
+        flagUnknown(field(v, "solana"), `${where}.solana`);
+      } catch {
+        // a hostile proxy or a cross-origin object: skip it
+      }
+    }
+  }
+
+  /**
+   * For the page's lifetime: accessor traps on the known provider properties (a provider assigned
+   * there is wrapped at the moment of assignment, whenever that is), a rescan before the site's
+   * handlers see a click or a key press, at DOMContentLoaded and load, and on a timer — every
+   * 250 ms for the first 10 s, then every second — for providers defined around the traps; and
+   * every few rescans a sweep for Solana providers at other properties, which are reported.
+   * `setTimer` is the hook's own captured setTimeout.
+   */
+  function watchProviders(setTimer: (fn: () => void, ms: number) => unknown): void {
+    if (watching) return;
+    watching = true;
+    scanProviders();
+    // A record without a prototype: a site cannot add `once` or `signal` to these listeners through Object.prototype.
+    const options = bare({ capture: true, passive: true });
+    const rescan = () => void scanProviders();
+    for (let i = 0; i < INPUT_EVENTS.length; i++) ReflectApply(eventListen, win, [INPUT_EVENTS[i], rescan, options]);
+    const rescanAndSweep = () => {
+      scanProviders();
+      sweepGlobals();
+    };
+    ReflectApply(eventListen, win, ["DOMContentLoaded", rescanAndSweep, options]);
+    ReflectApply(eventListen, win, ["load", rescanAndSweep, options]);
+    let ticks = 0;
+    const tick = () => {
+      ticks++;
+      try {
+        scanProviders();
+        if (ticks % SWEEP_EVERY === 0) sweepGlobals();
+      } catch {
+        // a page's object must not stop the rescans
+      }
+      setTimer(tick, ticks < FAST_SCANS ? FAST_SCAN_MS : SLOW_SCAN_MS);
+    };
+    setTimer(tick, FAST_SCAN_MS);
+  }
+
+  return { wrapWallet, patchProvider, scanProviders, watchProviders };
 }

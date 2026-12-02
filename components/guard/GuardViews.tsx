@@ -40,7 +40,7 @@ export function GuardActionReport({ inspection, onChanged }: { inspection: Guard
   return (
     <div className="space-y-4">
       <section className={cn("rounded-2xl border bg-zinc-900/60 p-5", risk.level === "CRITICAL" ? "border-red-500/50" : "border-sky-500/30")}>
-        <div className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
+        <div className="mb-1 flex flex-wrap items-center gap-2 text-sm font-medium text-sky-300">
           <ShieldCheck className="size-4" aria-hidden /> Presign Guard action #{action.index}
           <RiskBadge level={risk.level} />
           <StatusBadge status={risk.status} />

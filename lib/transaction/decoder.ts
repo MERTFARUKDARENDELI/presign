@@ -200,7 +200,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       return;
     }
 
-    const allResolved = cix.accountKeyIndexes.every((ki) => keys[ki] !== null);
+    const allResolved = cix.accountKeyIndexes.every((ki) => typeof keys[ki] === "string");
     const ix = allResolved
       ? new TransactionInstruction({
           programId: new PublicKey(programId),
@@ -227,7 +227,8 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === guardProgramId()) decoded = decodeGuard(cix.data, base);
       else if (programId === PROGRAMMATIC_SIGNER_PROGRAM_ID || isVectorProgram(programId)) decoded = decodeOfflineSigner(programId, cix.data, accountKeys, base);
       else if (programId === MEMO_PROGRAM_ID || programId === MEMO_V1_PROGRAM_ID) {
-        const text = new TextDecoder("utf-8", { fatal: false }).decode(cix.data).slice(0, 200);
+        // The whole memo (a transaction bounds it): links after the first 200 characters must be scanned too.
+        const text = new TextDecoder("utf-8", { fatal: false }).decode(cix.data);
         decoded = base("memo", true, [], { memo: text });
       }
     } catch {
@@ -244,6 +245,13 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
     }
     out.instructions.push(decoded);
   });
+
+  // AdvanceNonceAccount is System instruction tag 4 (u32 LE). Read from the data, so a nonce account or sysvar
+  // loaded through an unresolved lookup table cannot hide that the signature never expires.
+  const first = msg.compiledInstructions[0];
+  if (!out.usesDurableNonce && first && keys[first.programIdIndex] === SYSTEM_PROGRAM_ID && first.data.length === 4 && first.data[0] === 4 && first.data[1] === 0 && first.data[2] === 0 && first.data[3] === 0) {
+    out.usesDurableNonce = true;
+  }
 
   const envelope = detectOfflineSigner(msg.compiledInstructions.map((cix) => ({ programId: keys[cix.programIdIndex] ?? null, accounts: cix.accountKeyIndexes.map((ki) => keys[ki] ?? null), data: cix.data })));
   if (envelope) {
@@ -349,6 +357,18 @@ function decodeSystem(ix: TransactionInstruction, index: number, out: DecodedTra
       const lamports = BigInt(d.lamports).toString();
       out.solTransfers.push({ instruction: index, from: b58(d.fromPubkey), to: b58(d.newAccountPubkey), lamports });
       return base("system:createAccount", true, ["from", "newAccount"], { from: b58(d.fromPubkey), newAccount: b58(d.newAccountPubkey), lamports, space: String(d.space), owner: b58(d.programId) });
+    }
+    case "CreateWithSeed": {
+      // Funds a new account at an address derived from base + seed: SOL leaves the wallet like a createAccount.
+      const d = SystemInstruction.decodeCreateWithSeed(ix);
+      const lamports = BigInt(d.lamports).toString();
+      out.solTransfers.push({ instruction: index, from: b58(d.fromPubkey), to: b58(d.newAccountPubkey), lamports });
+      return base("system:createAccountWithSeed", true, ["from", "newAccount", "base"], { from: b58(d.fromPubkey), newAccount: b58(d.newAccountPubkey), base: b58(d.basePubkey), seed: d.seed, lamports, space: String(d.space), owner: b58(d.programId) });
+    }
+    case "AssignWithSeed": {
+      const d = SystemInstruction.decodeAssignWithSeed(ix);
+      out.authorityChanges.push({ instruction: index, kind: "system-assign", account: b58(d.accountPubkey), authorityType: "ProgramOwner", currentAuthority: SYSTEM_PROGRAM_ID, newAuthority: b58(d.programId) });
+      return base("system:assignWithSeed", true, ["account", "base"], { account: b58(d.accountPubkey), base: b58(d.basePubkey), seed: d.seed, newOwnerProgram: b58(d.programId) });
     }
     case "Assign": {
       const d = SystemInstruction.decodeAssign(ix);
@@ -518,6 +538,12 @@ function decodeStake(ix: TransactionInstruction, base: BaseFn): DecodedInstructi
         return base("stake:deactivate", true, ["stakeAccount"], { stakeAccount: key(0) });
       case 7:
         return base("stake:merge", true, ["destination", "source"], { destination: key(0), source: key(1) });
+      case 16:
+      case 17:
+        // MoveStake / MoveLamports: between two stake accounts the runtime requires to share their authorities, so
+        // nothing leaves the authority's control (audit 2026-10-18, SOL-016: they were undecoded, PARTIAL).
+        if (ix.data.length < 12) return null;
+        return base(tag === 16 ? "stake:moveStake" : "stake:moveLamports", true, ["source", "destination", "authority"], { source: key(0), destination: key(1), authority: key(2), lamports: ix.data.readBigUInt64LE(4).toString() });
       default:
         return null;
     }
