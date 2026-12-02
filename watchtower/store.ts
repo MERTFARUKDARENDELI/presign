@@ -38,7 +38,24 @@ export class WatchStore {
   }
 
   unsubscribe(chat: string, target: string): boolean {
-    return Number(this.db.prepare("delete from subscriptions where chat = ? and target = ?").run(chat, target).changes) > 0;
+    const removed = Number(this.db.prepare("delete from subscriptions where chat = ? and target = ?").run(chat, target).changes) > 0;
+    if (removed) this.pruneUnwatched();
+    return removed;
+  }
+
+  /**
+   * Deletes everything Watchtower holds for one chat (plan A4-06, `/forget`): its subscriptions, and the proposal
+   * states of targets no other chat watches. Returns how many subscriptions were removed.
+   */
+  forgetChat(chat: string): number {
+    const removed = Number(this.db.prepare("delete from subscriptions where chat = ?").run(chat).changes);
+    if (removed) this.pruneUnwatched();
+    return removed;
+  }
+
+  /** Proposal states and posture are kept only while some chat watches the target (docs/legal/retention.md). */
+  private pruneUnwatched(): void {
+    this.db.exec("delete from items where target not in (select target from subscriptions); delete from posture where target not in (select target from subscriptions);");
   }
 
   subscriptions(chat?: string): Subscription[] {
