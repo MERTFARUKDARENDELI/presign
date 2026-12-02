@@ -16,6 +16,7 @@ import {
   BPF_LOADER_UPGRADEABLE_ID,
   BUBBLEGUM_PROGRAM_ID,
   COMPUTE_BUDGET_PROGRAM_ID,
+  JUPITER_PREDICTION_PROGRAM_ID,
   MEMO_PROGRAM_ID,
   MEMO_V1_PROGRAM_ID,
   programInfo,
@@ -28,6 +29,7 @@ import { decodeGuardInstruction } from "@/lib/guard/codec";
 import { GUARD_IX_ACCOUNTS, guardProgramId } from "@/lib/guard/constants";
 import { SQUADS_IX_ACCOUNTS, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
+import { decodeJupiterPrediction } from "@/lib/trade/jupiter-prediction";
 import type {
   DecodedAccountMeta,
   DecodedInstruction,
@@ -162,6 +164,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
     approvals: [],
     authorityChanges: [],
     closes: [],
+    trades: [],
     usesDurableNonce: false,
     lookupTablesResolved: resolved,
     undecodedInstructions: [],
@@ -225,6 +228,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === BPF_LOADER_UPGRADEABLE_ID) decoded = decodeBpfLoader(cix.data, accountKeys, index, out, base);
       else if (programId === SQUADS_V4_PROGRAM_ID) decoded = decodeSquads(cix.data, accountKeys, base);
       else if (programId === guardProgramId()) decoded = decodeGuard(cix.data, base);
+      else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(cix.data, accountKeys, index, out, base);
       else if (programId === PROGRAMMATIC_SIGNER_PROGRAM_ID || isVectorProgram(programId)) decoded = decodeOfflineSigner(programId, cix.data, accountKeys, base);
       else if (programId === MEMO_PROGRAM_ID || programId === MEMO_V1_PROGRAM_ID) {
         // The whole memo (a transaction bounds it): links after the first 200 characters must be scanned too.
@@ -269,7 +273,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
 }
 
 function emptyEffects(from: DecodedTransaction): DecodedTransaction {
-  return { ...from, instructions: [], programs: [], solTransfers: [], tokenTransfers: [], approvals: [], authorityChanges: [], closes: [], undecodedInstructions: [], innerInstructions: [] };
+  return { ...from, instructions: [], programs: [], solTransfers: [], tokenTransfers: [], approvals: [], authorityChanges: [], closes: [], trades: [], undecodedInstructions: [], innerInstructions: [] };
 }
 
 /**
@@ -316,6 +320,7 @@ export function decodeInnerRaw(
     else if (programId === BPF_LOADER_UPGRADEABLE_ID) decoded = decodeBpfLoader(data, accounts, parentIndex, scratch, base);
     else if (programId === SQUADS_V4_PROGRAM_ID) decoded = decodeSquads(data, accounts, base);
     else if (programId === guardProgramId()) decoded = decodeGuard(data, base);
+    else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(data, accounts, parentIndex, scratch, base);
   } catch {
     decoded = null;
   }
@@ -327,8 +332,9 @@ export function decodeInnerRaw(
 }
 
 /** Copies effect records from `from` into `out`, flagged as CPI. */
-export function mergeCpiEffects(out: DecodedTransaction, from: Pick<DecodedTransaction, "solTransfers" | "tokenTransfers" | "approvals" | "authorityChanges" | "closes">) {
+export function mergeCpiEffects(out: DecodedTransaction, from: Pick<DecodedTransaction, "solTransfers" | "tokenTransfers" | "approvals" | "authorityChanges" | "closes" | "trades">) {
   out.solTransfers.push(...from.solTransfers.map((x) => ({ ...x, cpi: true })));
+  if (from.trades?.length) (out.trades ??= []).push(...from.trades.map((x) => ({ ...x, cpi: true })));
   out.tokenTransfers.push(...from.tokenTransfers.map((x) => ({ ...x, cpi: true })));
   out.approvals.push(...from.approvals.map((x) => ({ ...x, cpi: true })));
   out.authorityChanges.push(...from.authorityChanges.map((x) => ({ ...x, cpi: true })));
@@ -682,6 +688,14 @@ function decodeOfflineSigner(programId: string, data: Uint8Array, accounts: Arra
  * Presign Guard. A schedule carries the instructions that will run later; they
  * are kept (hidden `_scheduled`) for the Guard analysis, not executed here.
  */
+/** Jupiter Prediction Market: names every known instruction; an order also becomes a Trade Guard record. */
+function decodePrediction(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
+  const d = decodeJupiterPrediction(data, accounts, (bytes) => new PublicKey(bytes).toBase58());
+  if (!d) return null;
+  if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
 function decodeGuard(data: Uint8Array, base: BaseFn): DecodedInstruction | null {
   const g = decodeGuardInstruction(data);
   if (!g) return null;
