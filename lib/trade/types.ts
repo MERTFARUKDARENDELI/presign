@@ -98,6 +98,12 @@ export interface PerpOrder {
   priceLimitMicroUsd: string | null;
   /** True when that limit cannot stop any fill: u64::MAX when buying, 0 when selling. null when unknown. */
   priceLimitUnbounded: boolean | null;
+  /**
+   * The market's most recent price the same transaction carries signed by Pyth (lib/trade/pyth-lazer.ts), which the
+   * limit is judged against; null when it carries none. Whether it is fresh depends on when the order executes, so it
+   * is judged with that time (lib/trade/price-limit.ts), never here.
+   */
+  priceReference: PriceReference | null;
   triggerPriceMicroUsd: string | null;
   triggerAboveThreshold: boolean | null;
   /** Where a decrease, close or TP/SL pays out. */
@@ -112,6 +118,19 @@ export interface PerpOrder {
   leverageAtLeast: string | null;
   /** How the input was valued for `leverageAtLeast`. */
   leverageBasis: string | null;
+}
+
+/** A market price a transaction carries with a signature a trusted oracle key made (see lib/trade/pyth-lazer.ts). */
+export interface PriceReference {
+  source: "pyth-lazer";
+  /** Top-level Ed25519 instruction whose check covers the signed price. */
+  instruction: number;
+  feedId: number;
+  market: string;
+  priceMicroUsd: string;
+  /** When the oracle published the price, ms since the epoch (from the signed payload). */
+  publishedAtMs: number;
+  signer: string;
 }
 
 export type TradeIntent = PredictionOrder | PerpOrder;

@@ -5,7 +5,7 @@ import type { MultisigAnalysis } from "@/lib/multisig/types";
 import type { PolicyReport } from "@/lib/policy/types";
 import type { RiskAssessment } from "@/lib/security/risk";
 import type { AnalysisStatus } from "@/lib/security/types";
-import type { TradeIntent } from "@/lib/trade/types";
+import type { PriceReference, TradeIntent } from "@/lib/trade/types";
 import type { OfflineSignerEnvelope } from "./offline-signers";
 
 /** All lamport/token amounts are raw u64 decimal strings. */
@@ -149,6 +149,8 @@ export interface DecodedTransaction {
   closes: AccountClose[];
   /** Trading orders read from instruction bytes (Trade Guard, lib/trade/). Absent where nothing decoded them. */
   trades?: TradeIntent[];
+  /** Market prices the transaction carries signed by a trusted oracle key (Pyth Lazer), for judging perps price limits. */
+  priceReferences?: PriceReference[];
   /**
    * The authorizing signature does not expire with a blockhash: a System durable nonce (first
    * instruction AdvanceNonceAccount) or an offline-signer envelope (`offlineSigner`).

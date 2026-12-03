@@ -1,6 +1,7 @@
 import { JUPITER_PERPS_PROGRAM_ID, JUPITER_PREDICTION_PROGRAM_ID, programInfo } from "@/lib/solana/constants";
 import { formatRawAmount } from "@/lib/token/amount";
 import { inputUsdBound, JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
+import { judgePriceLimit, percentOf, PRICE_LIMIT } from "@/lib/trade/price-limit";
 import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import { Check, toRawUnits } from "./check";
@@ -88,8 +89,11 @@ export function tradeCoverage(decoded: DecodedTransaction): string[] {
   return [...new Set(gaps)];
 }
 
-/** One check per configured trading limit. `gaps` make every one of them unverifiable. */
-export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: string[]): PolicyCheck[] {
+/**
+ * One check per configured trading limit. `gaps` make every one of them unverifiable. `orderTimeMs`: when the orders
+ * execute (see judgePriceLimit); null when unknown.
+ */
+export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: string[], orderTimeMs: number | null): PolicyCheck[] {
   const checks: PolicyCheck[] = [];
   const perps = trades.filter((t): t is PerpOrder => t.kind === "perp-order");
   const predictions = trades.filter((t): t is PredictionOrder => t.kind === "prediction-order");
@@ -198,8 +202,13 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
     for (const t of perps) {
       if (!FILLS_AT_MARKET.has(t.action)) continue;
       c.applicable = true;
-      if (t.priceLimitUnbounded === true) c.violate(`${at(t)}: accepts any price (its slippage limit is ${t.action === "INCREASE" ? "the largest possible value" : "zero"}).`);
-      else if (t.priceLimitUnbounded === null || t.priceLimitMicroUsd === null) c.unknown(`${at(t)}: no price limit could be read from its bytes.`);
+      // A limit counts only when compared with a current market price the transaction carries signed by Pyth: any
+      // other number can sit just short of the "any price" value (push security review, 2026-12-03).
+      const j = judgePriceLimit(t, orderTimeMs);
+      if (j.kind === "unbounded") c.violate(`${at(t)}: accepts any price (its slippage limit is ${(t.action === "INCREASE") === (t.side === "LONG") ? "the largest possible value" : "zero"}).`);
+      else if (j.kind === "unreadable") c.unknown(`${at(t)}: no price limit could be read from its bytes.`);
+      else if (j.kind === "no-reference") c.unknown(`${at(t)}: its price limit of ${usd(t.priceLimitMicroUsd!)} cannot be judged: ${j.why}.`);
+      else if (j.kind === "beyond") c.violate(`${at(t)}: its price limit of ${usd(t.priceLimitMicroUsd!)} accepts a fill ${percentOf(j.worseBps)} worse than the ${j.reference.market} price Pyth signed in this transaction (${usd(j.reference.priceMicroUsd)}); a limit more than ${percentOf(BigInt(PRICE_LIMIT.bandBps))} from it protects nothing.`);
     }
     for (const t of predictions) {
       c.applicable = true;

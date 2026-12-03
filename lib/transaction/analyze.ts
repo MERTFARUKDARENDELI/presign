@@ -48,11 +48,15 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   let owners: Record<string, string> = {};
   let signature: string | null = null;
   let messageHash: string | null = null;
+  // When the orders execute, for judging their price limits against signed oracle prices: the block time of an
+  // executed transaction (null when the node does not have it); left undefined, the rules use now.
+  let orderTimeMs: number | null | undefined;
 
   if (parsed.kind === "signature") {
     signature = parsed.signature;
     const executed = await fetchExecutedTransaction(parsed.signature);
     tx = VersionedTransaction.deserialize(executed.bytes);
+    orderTimeMs = executed.blockTime === null ? null : executed.blockTime * 1000;
     decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses });
     const inner = applyInnerInstructions(decoded, executed.meta.innerInstructions, "EXECUTED");
     const keys = decoded.accounts.map((a) => a.address ?? "");
@@ -84,8 +88,8 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet, { history: parsed.kind !== "signature" });
 
   const subject = { ...subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), trades: decoded.trades ?? [], tradeGaps: tradeCoverage(decoded) };
-  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId() }) : null;
-  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig });
+  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId(), orderTimeMs }) : null;
+  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig, orderTimeMs });
   // Context checks that need only the transaction — tokens the wallet would receive, recipients whose only contact
   // was dust — run here, so the machine gate of this API, MCP, the AI tools and the pre-sign review agree on the same
   // bytes (audit 2026-10-18, API-001). An executed transaction has nothing left to sign.

@@ -75,6 +75,8 @@ interface Rated {
   effects: TransactionEffects | null;
   owners: Record<string, string>;
   effectsStatus: AnalysisStatus;
+  /** When the orders execute (the block time of an executed transaction); undefined: now, as for an unsigned one. */
+  orderTimeMs?: number | null;
 }
 
 /** An executed transaction, as the analysis API reads its signature. */
@@ -82,7 +84,7 @@ function executed(f: Executed): Rated {
   const decoded = decodeTransaction(VersionedTransaction.deserialize(Buffer.from(f.transaction, "base64")), { loadedAddresses: f.meta.loadedAddresses });
   const inner = applyInnerInstructions(decoded, (f.meta as unknown as { innerInstructions: Inner }).innerInstructions, "EXECUTED");
   const { effects, tokenAccountOwners } = effectsFromMeta(decoded.accounts.map((a) => a.address ?? ""), f.meta as unknown as Meta, f.slot);
-  return { decoded, effects, owners: tokenAccountOwners, effectsStatus: noteIncompleteInner(inner, effects) ? "PARTIAL" : "COMPLETE" };
+  return { decoded, effects, owners: tokenAccountOwners, effectsStatus: noteIncompleteInner(inner, effects) ? "PARTIAL" : "COMPLETE", orderTimeMs: f.blockTime * 1000 };
 }
 
 /** An unsigned transaction that was not simulated (the API's status when a simulation cannot run). */
@@ -92,8 +94,8 @@ function unsimulated(base64: string, loadedAddresses: { writable: string[]; read
 
 function rate(r: Rated, policy: TeamPolicy | null): RatedRequest & { policy: PolicyReport | null } {
   const wallet = r.decoded.feePayer;
-  const base = evaluateTransactionRisk({ decoded: r.decoded, effects: r.effects, wallet, tokenAccountOwners: r.owners, effectsStatus: r.effectsStatus });
-  const report = policy ? evaluatePolicy(policy, { ...subjectFromAnalysis(null, "transaction", r.decoded.usesDurableNonce), trades: r.decoded.trades ?? [], tradeGaps: tradeCoverage(r.decoded) }, { guardProgram: null }) : null;
+  const base = evaluateTransactionRisk({ decoded: r.decoded, effects: r.effects, wallet, tokenAccountOwners: r.owners, effectsStatus: r.effectsStatus, orderTimeMs: r.orderTimeMs });
+  const report = policy ? evaluatePolicy(policy, { ...subjectFromAnalysis(null, "transaction", r.decoded.usesDurableNonce), trades: r.decoded.trades ?? [], tradeGaps: tradeCoverage(r.decoded) }, { guardProgram: null, orderTimeMs: r.orderTimeMs }) : null;
   const risk = report ? applyPolicy(base, report) : base;
   return {
     level: risk.level,

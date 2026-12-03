@@ -44,6 +44,11 @@ export interface PolicySubject {
 export interface PolicyContext {
   /** Presign Guard program of this deployment, to derive the signers of the policy's guards. */
   guardProgram: string | null;
+  /**
+   * When the transaction's own orders execute, ms since the epoch (an executed transaction's block time); defaults to
+   * now. null when unknown. Orders in vault payloads and scheduled actions execute later, at a time not known here.
+   */
+  orderTimeMs?: number | null;
 }
 
 export function subjectFromAnalysis(ms: MultisigAnalysis | null, mode: PolicySubject["mode"], usesDurableNonce = false, history: ProposalHistory | null = null): PolicySubject {
@@ -328,7 +333,7 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
     });
     // Scheduled actions are decoded, never simulated: calls they make into other programs are unknown.
     for (const s of scheduled) gaps.push(...tradeCoverage(s.decoded).map((g) => `${s.origin} (scheduled): ${g}`));
-    checks.push(...evaluateTrading(policy.trading, trades, gaps));
+    checks.push(...evaluateTrading(policy.trading, trades, gaps, ctx.orderTimeMs !== undefined ? ctx.orderTimeMs : Date.now()));
   }
 
   const status = checks.some((c) => c.status === "violation") ? "violation" : checks.some((c) => c.status === "unverifiable") ? "unverifiable" : "compliant";
