@@ -62,7 +62,7 @@ order `no_known_risk`; with the policy the gate is `block` (`POLICY_tradingMaxSt
   rules: the risk rules see an unknown program and its token movements. `venues` limits the decoded venues; it does not
   forbid other programs.
 - Every order in the transaction counts, whoever owns it.
-- A perps price limit is compared with the signed Pyth price at the time of analysis (an executed transaction: its block time). A transaction signed now but executed much later, such as one with a durable nonce, may fill at another market price; `forbidDurableNonce` rules that case out.
+- A perps price limit is compared with the signed Pyth price at the time of analysis (an executed transaction: its block time). A transaction with a durable nonce can execute at any later time, so its limits are unverifiable; so are those of orders in a multisig proposal or a scheduled Guard action, whose signed prices nothing verifies.
 - Leverage and money in are per order. A policy does not add up the position an agent built over earlier
   transactions.
 - Presign advises and the gate tells the agent what to do; it does not hold the agent's key. An agent that signs
