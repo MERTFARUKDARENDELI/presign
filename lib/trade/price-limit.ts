@@ -62,10 +62,21 @@ export function judgePriceLimit(o: Pick<PerpOrder, "action" | "side" | "market" 
   if (Math.abs(ageMs) > PRICE_LIMIT.maxAgeMs) {
     return { kind: "no-reference", why: `${referenceLabel(ref)} was published ${seconds(Math.abs(ageMs))} ${ageMs > 0 ? "before" : "after"} the order's time, more than the ${seconds(PRICE_LIMIT.maxAgeMs)} Presign accepts` };
   }
-  const limit = BigInt(o.priceLimitMicroUsd);
-  const price = BigInt(ref.priceMicroUsd);
-  const worseBps = ((buying ? limit - price : price - limit) * 10_000n) / price;
+  const worseBps = gapBps(BigInt(o.priceLimitMicroUsd), BigInt(ref.priceMicroUsd), buying);
   return { kind: worseBps > BigInt(PRICE_LIMIT.bandBps) ? "beyond" : "within", worseBps, reference: ref, ageMs };
+}
+
+const gapBps = (limit: bigint, price: bigint, buying: boolean) => ((buying ? limit - price : price - limit) * 10_000n) / price;
+
+/**
+ * How far the limit sits from the reference price, in basis points worse (negative: better), whatever the time: for
+ * showing the two numbers side by side. Whether the reference counts is `judgePriceLimit`'s answer, not this one.
+ * null when there is no finite limit, no side or no reference.
+ */
+export function limitGapBps(o: Pick<PerpOrder, "action" | "side" | "priceLimitMicroUsd" | "priceLimitUnbounded" | "priceReference">): bigint | null {
+  const buying = buys(o);
+  if (o.priceLimitUnbounded !== false || o.priceLimitMicroUsd === null || buying === null || !o.priceReference) return null;
+  return gapBps(BigInt(o.priceLimitMicroUsd), BigInt(o.priceReference.priceMicroUsd), buying);
 }
 
 /** "12.3%" for basis points (rounded down); "more than 1,000,000%" for absurd values; "0%" for a better price. */

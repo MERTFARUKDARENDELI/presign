@@ -1,0 +1,125 @@
+import { formatRawAmount } from "@/lib/token/amount";
+import { JLP_ASSETS_BY_MINT } from "./jupiter-perps";
+import { limitGapBps, percentOf } from "./price-limit";
+import type { PerpOrder, PredictionOrder, PriceReference, TradeIntent } from "./types";
+
+/**
+ * Trade Guard's order summary for the review card and the transaction report: what each decoded order asks for, in
+ * the words a trader checks before signing. Facts only, read from the instruction bytes (and, for a perps limit, the
+ * market price the analysis compared it with). It rates nothing: the risk rules and the policy do, and their signals
+ * stay the verdict. A fact that cannot be read says so instead of being left out or guessed.
+ */
+
+export interface TradeFact {
+  label: string;
+  value: string;
+  /**
+   * The fact itself is a problem a signer should not miss (an order that fills at any price, proceeds paid to an
+   * account that is not the owner's). Shown with a text marker, never by color alone.
+   */
+  attention?: true;
+}
+
+export interface TradeSummaryItem {
+  /** Stable React key: venue, instruction and position among that instruction's orders. */
+  key: string;
+  venue: "Jupiter Perps" | "Jupiter Prediction";
+  /** "Open or add to: SOL long", "Buy YES contracts (market order)". */
+  title: string;
+  /** Top-level instruction (for a CPI, the one that made the call). */
+  instruction: number;
+  /** Placed by a program through a call, not by the transaction itself. */
+  viaProgram: boolean;
+  facts: TradeFact[];
+}
+
+const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
+const short = (a: string | null) => (a ? `${a.slice(0, 4)}…${a.slice(-4)}` : "unknown");
+const utc = (ms: number) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
+
+/** "1.5 SOL" for an asset the JLP pool lists; raw units and the mint otherwise (never a guessed number of decimals). */
+export function assetAmount(mint: string | null, raw: string): string {
+  const a = mint ? JLP_ASSETS_BY_MINT[mint] : undefined;
+  if (a) return `${formatRawAmount(raw, a.decimals)} ${a.asset}`;
+  return `${raw} raw units of ${mint ?? "an unresolved mint"}`;
+}
+
+function perpTitle(o: PerpOrder): string {
+  const what = `${o.market ?? "unknown market"} ${o.side?.toLowerCase() ?? "position"}`;
+  switch (o.action) {
+    case "INCREASE": return `Open or add to: ${what}`;
+    case "DECREASE": return o.entirePosition ? `Close: ${what}` : `Reduce: ${what}`;
+    case "LIMIT_ORDER": return `Limit order to open: ${what}`;
+    case "TAKE_PROFIT_STOP_LOSS": return `Take-profit / stop-loss: ${what}`;
+    case "UPDATE_LIMIT_ORDER": return `Change a limit order: ${what}`;
+    case "UPDATE_TPSL": return `Change a take-profit / stop-loss: ${what}`;
+    case "UPDATE_DECREASE_REQUEST": return `Change a pending close: ${what}`;
+  }
+}
+
+function referenceSource(ref: PriceReference): string {
+  return ref.source === "pyth-lazer"
+    ? `signed by Pyth in this transaction (instruction #${ref.instruction}), published ${utc(ref.publishedAtMs)}`
+    : `Jupiter's oracle account ${short(ref.account)}, updated ${utc(ref.publishedAtMs)}, read at analysis`;
+}
+
+function perpFacts(o: PerpOrder): TradeFact[] {
+  const facts: TradeFact[] = [];
+  if (o.sizeUsdMicro !== null) facts.push({ label: "Size", value: o.entirePosition && BigInt(o.sizeUsdMicro) === 0n ? "The whole position" : usd(o.sizeUsdMicro) });
+  if (o.input) facts.push({ label: "You put in", value: assetAmount(o.input.mint, o.input.amountRaw) });
+  if (o.collateralUsdDeltaMicro !== null && BigInt(o.collateralUsdDeltaMicro) > 0n) facts.push({ label: "Collateral taken out", value: usd(o.collateralUsdDeltaMicro) });
+  if (o.leverageAtLeast !== null) facts.push({ label: "Leverage", value: `at least ${o.leverageAtLeast}x${o.leverageBasis ? ` (${o.leverageBasis})` : ""}` });
+  if (o.action === "INCREASE" || o.action === "DECREASE") {
+    if (o.priceLimitUnbounded === true) facts.push({ label: "Worst price accepted", value: "Any price: the order sets no limit", attention: true });
+    else if (o.priceLimitMicroUsd === null) facts.push({ label: "Worst price accepted", value: "Could not be read from the order" });
+    else facts.push({ label: "Worst price accepted", value: usd(o.priceLimitMicroUsd) });
+    const ref = o.priceReference;
+    const gap = limitGapBps(o);
+    if (ref && gap !== null) {
+      facts.push({ label: "Market price", value: `${usd(ref.priceMicroUsd)} (${referenceSource(ref)}); ${gap > 0n ? `the limit lets it fill up to ${percentOf(gap)} worse` : gap < 0n ? `the limit is ${percentOf(-gap)} better than this price, so the order may not fill` : "the limit equals this price"}` });
+    } else if (o.priceLimitUnbounded === false) {
+      facts.push({ label: "Market price", value: "None to compare with: the transaction carries no price signed by Pyth, and no current price was read from Jupiter's oracle account" });
+    }
+  }
+  if (o.triggerPriceMicroUsd !== null) {
+    const dir = o.triggerAboveThreshold === null ? "at" : o.triggerAboveThreshold ? "at or above" : "at or below";
+    facts.push({ label: "Trigger", value: `when the price is ${dir} ${usd(o.triggerPriceMicroUsd)}` });
+  }
+  if (o.receivingAccount) {
+    const whose = o.receivingAccountIsOwnerAta === true ? "the owner's own token account" : o.receivingAccountIsOwnerAta === false ? "NOT the owner's own token account" : "not checked against the owner";
+    facts.push({ label: "Pays out to", value: `${short(o.receivingAccount)} (${whose})`, ...(o.receivingAccountIsOwnerAta === false ? { attention: true as const } : {}) });
+  }
+  facts.push({ label: "Owner", value: short(o.owner) });
+  return facts;
+}
+
+function predictionFacts(o: PredictionOrder): TradeFact[] {
+  const facts: TradeFact[] = [];
+  facts.push({ label: "Market", value: `${o.marketId} (as the order states it; not checked against Jupiter's market list)` });
+  facts.push({ label: "Contracts", value: o.contractUnit === "micro" ? formatRawAmount(o.contractsRaw, 6) : `${o.contractsRaw} (unit not verified for this instruction)` });
+  if (o.action === "BUY") {
+    const limit = BigInt(o.priceLimitMicroUsd);
+    facts.push({ label: "Highest price per contract", value: `${usd(limit)}${limit >= 1_000_000n ? ": at least the $1 a winning contract pays" : ""}`, ...(limit >= 1_000_000n ? { attention: true as const } : {}) });
+  } else {
+    facts.push({ label: "Price field", value: `${usd(o.priceLimitMicroUsd)} (its meaning for a sell is not documented)` });
+  }
+  if (BigInt(o.depositAmountRaw) > 0n) facts.push({ label: "You put in", value: assetAmount(o.settlementMint, o.depositAmountRaw) });
+  if (o.maxPayoutMicroUsd !== null) facts.push({ label: "Most it can pay out", value: usd(o.maxPayoutMicroUsd) });
+  if (o.integratorFeeBps !== null) facts.push({ label: "Front-end fee", value: `${(o.integratorFeeBps / 100).toString()}% to ${short(o.integrator)}` });
+  facts.push({ label: "Owner", value: short(o.owner) });
+  return facts;
+}
+
+/** One item per decoded order, in instruction order. Empty when the transaction places none that Presign decodes. */
+export function summarizeTrades(trades: readonly TradeIntent[] | undefined): TradeSummaryItem[] {
+  const seen = new Map<string, number>();
+  return [...(trades ?? [])]
+    .sort((a, b) => a.instruction - b.instruction)
+    .map((t) => {
+      const base = `${t.kind}-${t.instruction}`;
+      const n = seen.get(base) ?? 0;
+      seen.set(base, n + 1);
+      if (t.kind === "perp-order") return { key: `${base}-${n}`, venue: "Jupiter Perps", title: perpTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: perpFacts(t) };
+      return { key: `${base}-${n}`, venue: "Jupiter Prediction", title: `${t.action === "BUY" ? "Buy" : "Sell"} ${t.side} contracts (${t.orderType.toLowerCase()} order)`, instruction: t.instruction, viaProgram: t.cpi === true, facts: predictionFacts(t) };
+    });
+}

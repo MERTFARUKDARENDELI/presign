@@ -1,6 +1,7 @@
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
+import { assetAmount } from "@/lib/trade/summary";
 import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction, SolTransfer, TokenTransfer } from "@/lib/transaction/types";
 import type { RiskSignal } from "../risk";
@@ -33,11 +34,6 @@ type EvFn = (e: Omit<Evidence, "id">) => string;
 const short = (a: string | null | undefined) => (a ? `${a.slice(0, 4)}…${a.slice(-4)}` : "unknown");
 const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
 
-function assetAmount(mint: string | null, raw: string): string {
-  const a = mint ? JLP_ASSETS_BY_MINT[mint] : undefined;
-  if (a) return `${formatRawAmount(raw, a.decimals)} ${a.asset}`;
-  return `${raw} raw units of ${mint ?? "an unresolved mint"}`;
-}
 
 /** One line a signer recognizes: "SOL long (increase) on Jupiter Perps", "YES buy on Jupiter Prediction". */
 export function tradeLabel(t: TradeIntent): string {
