@@ -150,7 +150,7 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 | These handoff docs | `docs/project-handoff` | Reach `main` with PR #20 (base `main` since #21 was merged) | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
-| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | branch `hackathon/trade-guard` (worktree `.claude/worktrees/trade-guard`), pull request to `main` | Jupiter Perps / Prediction decoders, 8 rules, `trading` policy limits, perps price limits judged against the Pyth price the transaction carries signed (else, before signing, Jupiter's on-chain oracle price), 4 demo scenarios; tests pass, not deployed. Not built: the trade summary on the review card (Lane B). The other worktree, `claude/nifty-lederberg-e483c8`, has no code | Mert (Lane A); review: Tarık |
+| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | branch `hackathon/trade-guard` (worktree `.claude/worktrees/trade-guard`), pull request to `main` | Jupiter Perps / Prediction decoders, 8 rules, `trading` policy limits, perps price limits judged against the Pyth price the transaction carries signed (else, before signing, Jupiter's on-chain oracle price), 4 demo scenarios; tests pass, not deployed. The order summary on the review card and the transaction report is built in Lane A (`6a0e546`, crossing into Lane B: Tarık reviews it). The other worktree, `claude/nifty-lederberg-e483c8`, has no code | Mert (Lane A); review: Tarık |
 
 ## 7. Starting a new session (checklist)
 

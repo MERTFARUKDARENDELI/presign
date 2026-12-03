@@ -47,7 +47,7 @@ npm run demo:trade-guard -- --json    # the inputs, to paste into /transaction
 | A 100x long built by Jupiter's API | LOW · `require_human_review`: unknown program | HIGH · `block`: very high leverage |
 | An agent's $15 bet under a $10-per-order policy (executed on mainnet) | HIGH · `block`, like every bet (unexplained outflows); no way to write the limit | Rules alone: LOW · `no_known_risk`; with the policy: HIGH · `block` (`POLICY_tradingMaxStakeUsd`) |
 
-The second scenario appends one approval instruction to a real order; it is not an attack seen on chain. Scenarios 2 and 3 are unsigned orders rated without simulation (status "insufficient data"); 1 and 4 are rated from their executed results. `tests/unit/trade-guard-demo.test.ts` checks that the demo says exactly what the analysis API says about the same inputs. Not built yet: a trade summary on the review card (findings show as signals), and other venues, which stay unknown programs.
+The second scenario appends one approval instruction to a real order; it is not an attack seen on chain. Scenarios 2 and 3 are unsigned orders rated without simulation (status "insufficient data"); 1 and 4 are rated from their executed results. `tests/unit/trade-guard-demo.test.ts` checks that the demo says exactly what the analysis API says about the same inputs. The pre-sign review card and the transaction report list what each order asks for (size, leverage floor, worst price next to the market price, trigger, where proceeds go); the summary rates nothing. Not built: other venues, which stay unknown programs.
 
 ## Why
 
