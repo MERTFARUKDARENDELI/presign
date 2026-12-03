@@ -98,7 +98,7 @@ const CLOSE = perp(executed("instantDecreasePosition2").decoded).instruction;
 describe("signed Pyth Lazer prices in a transaction", () => {
   it("a recorded order carries SOL at $71.575065 signed by Pyth's trusted key, published 2.4 s before its block", () => {
     const { decoded, orderTimeMs } = executed("instantIncreasePosition");
-    const ref: PriceReference = { source: "pyth-lazer", instruction: 5, feedId: 6, market: "SOL", priceMicroUsd: "71575065", publishedAtMs: 1_796_248_833_600, signer: PYTH };
+    const ref: PriceReference = { source: "pyth-lazer", instruction: 5, account: null, feedId: 6, market: "SOL", priceMicroUsd: "71575065", publishedAtMs: 1_796_248_833_600, signer: PYTH };
     expect(decoded.priceReferences).toEqual([ref]);
     expect(perp(decoded).priceReference).toEqual(ref);
     expect(orderTimeMs - ref.publishedAtMs).toBe(2_400);
@@ -153,7 +153,7 @@ describe("signed Pyth Lazer prices in a transaction", () => {
   });
 
   it("an order takes the newest price for its own market only", () => {
-    const ref = (market: string, publishedAtMs: number): PriceReference => ({ source: "pyth-lazer", instruction: 1, feedId: 6, market, priceMicroUsd: "1", publishedAtMs, signer: PYTH });
+    const ref = (market: string, publishedAtMs: number): PriceReference => ({ source: "pyth-lazer", instruction: 1, account: null, feedId: 6, market, priceMicroUsd: "1", publishedAtMs, signer: PYTH });
     const refs = [ref("SOL", 10), ref("SOL", 30), ref("BTC", 50), ref("SOL", 20)];
     expect(referenceFor("SOL", refs)?.publishedAtMs).toBe(30);
     expect(referenceFor("ETH", refs)).toBeNull();

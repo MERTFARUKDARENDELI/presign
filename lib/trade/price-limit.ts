@@ -2,12 +2,13 @@ import { formatRawAmount } from "@/lib/token/amount";
 import type { PerpOrder, PriceReference } from "./types";
 
 /**
- * Whether a Jupiter Perps market order's slippage limit protects it, judged against the market price the transaction
- * carries signed by Pyth (`priceReference`, lib/trade/pyth-lazer.ts). Used by the risk rule PERP_NO_PRICE_LIMIT and
- * the policy rule requirePriceLimit, so both read a limit the same way.
+ * Whether a Jupiter Perps market order's slippage limit protects it, judged against a market price (`priceReference`):
+ * one the transaction carries signed by Pyth (lib/trade/pyth-lazer.ts), else Jupiter's own oracle price read at
+ * analysis (lib/trade/doves-price.ts). Used by the risk rule PERP_NO_PRICE_LIMIT and the policy rule requirePriceLimit,
+ * so both read a limit the same way.
  *
  * A limit is only a number until it is compared with the market: u64::MAX − 1 rejects as little as u64::MAX. Without a
- * signed price that was current when the order executes, a limit that is not one of the two "any price" values cannot
+ * market price that was current when the order executes, a limit that is not one of the two "any price" values cannot
  * be judged, and callers must not count it as protection they have checked. Thresholds are Presign's choices.
  */
 export const PRICE_LIMIT = {
@@ -30,6 +31,15 @@ export type PriceLimitJudgement =
 const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
+/**
+ * Names a reference in findings: "the SOL price Pyth signed in this transaction ($71.575065)" or "the SOL price in
+ * Jupiter's oracle account ($66.935001)". `full` adds where or when it was taken.
+ */
+export function referenceLabel(ref: PriceReference, full = false): string {
+  if (ref.source === "pyth-lazer") return `the ${ref.market} price Pyth signed${full ? " in this transaction" : ""} (${usd(ref.priceMicroUsd)})`;
+  return `the ${ref.market} price in Jupiter's oracle account${full ? " at the time of analysis" : ""} (${usd(ref.priceMicroUsd)})`;
+}
+
 /** True when the order buys the market asset (opens a long, closes a short); false when it sells; null when unknown. */
 function buys(o: Pick<PerpOrder, "action" | "side">): boolean | null {
   if (o.side === null || (o.action !== "INCREASE" && o.action !== "DECREASE")) return null;
@@ -46,11 +56,11 @@ export function judgePriceLimit(o: Pick<PerpOrder, "action" | "side" | "market" 
   if (o.priceLimitUnbounded === null || o.priceLimitMicroUsd === null || buying === null) return { kind: "unreadable" };
   const ref = o.priceReference;
   const market = o.market ?? "this market";
-  if (!ref) return { kind: "no-reference", why: `the transaction carries no ${market} price signed by Pyth's key to compare it with` };
-  if (orderTimeMs === null) return { kind: "no-reference", why: `when it executes is unknown, so the ${market} price Pyth signed (${usd(ref.priceMicroUsd)}) cannot be shown to be current` };
+  if (!ref) return { kind: "no-reference", why: `the transaction carries no ${market} price signed by Pyth's key, and no current ${market} price was read from Jupiter's oracle account to compare it with` };
+  if (orderTimeMs === null) return { kind: "no-reference", why: `when it executes is unknown, so ${referenceLabel(ref)} cannot be shown to be current` };
   const ageMs = orderTimeMs - ref.publishedAtMs;
   if (Math.abs(ageMs) > PRICE_LIMIT.maxAgeMs) {
-    return { kind: "no-reference", why: `the ${market} price Pyth signed (${usd(ref.priceMicroUsd)}) was published ${seconds(Math.abs(ageMs))} ${ageMs > 0 ? "before" : "after"} the order's time, more than the ${seconds(PRICE_LIMIT.maxAgeMs)} Presign accepts` };
+    return { kind: "no-reference", why: `${referenceLabel(ref)} was published ${seconds(Math.abs(ageMs))} ${ageMs > 0 ? "before" : "after"} the order's time, more than the ${seconds(PRICE_LIMIT.maxAgeMs)} Presign accepts` };
   }
   const limit = BigInt(o.priceLimitMicroUsd);
   const price = BigInt(ref.priceMicroUsd);

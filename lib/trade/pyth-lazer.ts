@@ -96,7 +96,7 @@ export function parseLazerPayload(bytes: Uint8Array): LazerPayload | null {
 }
 
 /** USD micro-units of `mantissa × 10^exponent`, rounded down; null for a price that is not positive. */
-function toMicroUsd(mantissa: bigint, exponent: number): bigint | null {
+export function toMicroUsd(mantissa: bigint, exponent: number): bigint | null {
   if (mantissa <= 0n || exponent < -30 || exponent > 30) return null;
   const shift = exponent + USD_DECIMALS;
   return shift >= 0 ? mantissa * 10n ** BigInt(shift) : mantissa / 10n ** BigInt(-shift);
@@ -120,7 +120,7 @@ export function lazerReferences(check: { instruction: number; publicKey: string 
     if (!market || f.price === null || f.exponent === null) continue;
     const micro = toMicroUsd(f.price, f.exponent);
     if (micro === null || micro === 0n) continue;
-    refs.push({ source: "pyth-lazer", instruction: check.instruction, feedId: f.feedId, market, priceMicroUsd: micro.toString(), publishedAtMs, signer: signer.publicKey });
+    refs.push({ source: "pyth-lazer", instruction: check.instruction, account: null, feedId: f.feedId, market, priceMicroUsd: micro.toString(), publishedAtMs, signer: signer.publicKey });
   }
   return refs;
 }

@@ -149,7 +149,10 @@ export interface DecodedTransaction {
   closes: AccountClose[];
   /** Trading orders read from instruction bytes (Trade Guard, lib/trade/). Absent where nothing decoded them. */
   trades?: TradeIntent[];
-  /** Market prices the transaction carries signed by a trusted oracle key (Pyth Lazer), for judging perps price limits. */
+  /**
+   * Market prices for judging perps price limits: those the transaction carries signed by Pyth's trusted key, plus,
+   * for a transaction about to be signed, Jupiter's oracle prices read at analysis (lib/trade/doves-price.ts).
+   */
   priceReferences?: PriceReference[];
   /**
    * The authorizing signature does not expire with a blockhash: a System durable nonce (first

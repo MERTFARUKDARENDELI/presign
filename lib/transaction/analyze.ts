@@ -1,5 +1,5 @@
 import "server-only";
-import { VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { gateFor } from "@/lib/agent/gate";
 import { enrichWithAnchorIdl } from "@/lib/anchor/source";
 import { buildSignerBrief } from "@/lib/multisig/brief";
@@ -15,6 +15,7 @@ import { tradeCoverage } from "@/lib/policy/trading";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { messageHashOfTx } from "@/lib/wallet/signing";
 import { mergeRisk } from "@/lib/presign/context-rules";
+import { addDovesPrices } from "@/lib/trade/doves-price";
 import { receivedTokenSignals } from "@/lib/presign/received-tokens";
 import { recipientHistorySignals } from "@/lib/presign/recipient-history";
 import { decodeTransaction } from "./decoder";
@@ -80,6 +81,9 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") throw error;
       effectsStatus = "INSUFFICIENT_DATA";
     }
+    // A market order with no price signed by Pyth in the transaction is judged against Jupiter's own oracle price,
+    // read now. Not for a durable-nonce transaction: it can execute at any later time, at another price.
+    if (!decoded.usesDurableNonce) await addDovesPrices(decoded, (b) => new PublicKey(b).toBase58());
   }
 
   // Name undecoded calls from their programs' on-chain IDLs, then load what any multisig action authorizes.
