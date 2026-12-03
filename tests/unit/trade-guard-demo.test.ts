@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { VersionedTransaction } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/api/errors";
-import { BEFORE, buildTradeGuardScenarios, DEMO_AGENT_POLICY, DEMO_DRAINER, withHiddenApproval, type TradeGuardScenario } from "@/lib/demo/trade-guard";
+import { BEFORE, buildTradeGuardScenarios, DEMO_AGENT_POLICY, DEMO_DRAINER, withHiddenApproval, type TradeGuardScenario } from "@/scripts/demo/trade-guard-scenarios";
 import { rpcCall } from "@/lib/solana/client";
 import { U64_MAX } from "@/lib/transaction/decoder";
 import { decodeTransaction } from "@/lib/transaction/decoder";
@@ -11,7 +11,7 @@ import { resolveLookupTables, simulateTransaction } from "@/lib/transaction/simu
 import perps from "../fixtures/jupiter-perps-2026-12-03.json";
 import prediction from "../fixtures/jupiter-prediction-2026-12-02.json";
 
-// The Trade Guard demo (lib/demo/trade-guard.ts): what each scenario shows, that the variant is the real order plus
+// The Trade Guard demo (scripts/demo/trade-guard-scenarios.ts): what each scenario shows, that the variant is the real order plus
 // exactly one instruction, and that the demo says what the analysis API says about the same input.
 vi.mock("@/lib/transaction/simulate", async (importOriginal) => ({
   ...(await importOriginal<object>()),

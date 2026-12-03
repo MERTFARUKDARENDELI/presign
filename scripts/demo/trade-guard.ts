@@ -1,11 +1,11 @@
 /**
- * Prints the four Trade Guard demo scenarios (lib/demo/trade-guard.ts) with what Presign says now and what the engine
+ * Prints the four Trade Guard demo scenarios (scripts/demo/trade-guard-scenarios.ts) with what Presign says now and what the engine
  * said before Trade Guard. Offline and deterministic: real recorded mainnet data, the real rules, no RPC.
  *
  *   npm run demo:trade-guard            readable table
  *   npm run demo:trade-guard -- --json  the scenarios as JSON (inputs included, for pasting into /transaction)
  */
-import { buildTradeGuardScenarios, type RatedRequest } from "@/lib/demo/trade-guard";
+import { buildTradeGuardScenarios, type RatedRequest } from "@/scripts/demo/trade-guard-scenarios";
 
 const scenarios = buildTradeGuardScenarios();
 
