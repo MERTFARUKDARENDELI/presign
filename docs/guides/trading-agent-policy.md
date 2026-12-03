@@ -36,7 +36,7 @@ Every field is optional; a rule that is not in the file is not checked. The file
 |---|---|---|
 | `venues` | Where orders may go | Each order's venue. |
 | `perpMarkets` | Jupiter Perps markets a position may be opened or grown in | The market of the custody the order names. Closing and TP/SL orders are not limited. |
-| `maxLeverage` | Leverage an order opens with (at most one decimal) | Size ÷ what the order puts in. USDC, USDT and JupUSD count at $1, so the result is the leverage before fees. SOL put into a SOL long is valued at the order's own worst price: above the limit is a violation, below it is unverifiable, because a lower fill price means higher leverage. |
+| `maxLeverage` | Leverage an order opens with (at most one decimal) | Size ÷ what the order puts in. USDC, USDT and JupUSD count at $1, so the result is the leverage before fees. SOL put into a SOL long is valued at the order's own worst price: above the limit is a violation, below it is unverifiable, because a lower fill price means higher leverage. A decrease or TP/SL that takes collateral out of a position without closing it raises that position's leverage, which the transaction does not show: unverifiable. So is a change to a decrease or TP/SL placed earlier. |
 | `maxPerpSizeUsd` | Position size one Jupiter Perps order adds | The size field of the order. |
 | `maxStakeUsd` | Money one order puts in | Stablecoins exactly; SOL at the order's worst price (an upper bound). A prediction bet's deposit in JupUSD. |
 | `requirePriceLimit` | Market orders without a usable price limit | Jupiter Perps market opens and closes whose slippage limit accepts any price; prediction buys whose limit is $1 or more per contract (a contract pays at most $1). |

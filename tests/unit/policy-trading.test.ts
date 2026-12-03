@@ -121,6 +121,30 @@ describe("leverage", () => {
     expect(check(evaluate(executed("instantUpdateLimitOrder").decoded, { maxLeverage: 50 }), "tradingMaxLeverage")).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("limit order placed earlier")] });
   });
 
+  it("taking collateral out of a position it does not close raises its leverage: unverifiable, never a pass", () => {
+    // Push security review 2026-12-03: an agent within a 5x limit could open at 5x, then withdraw collateral.
+    const decrease = executed("instantDecreasePosition2").decoded.trades![0] as PerpOrder;
+    const tpsl = executed("instantCreateTpsl").decoded.trades![0] as PerpOrder;
+    const lev = (t: PerpOrder) => evaluateTrading({ maxLeverage: 5 }, [t], [])[0];
+    for (const base of [decrease, tpsl]) {
+      expect(lev({ ...base, entirePosition: false, collateralUsdDeltaMicro: "50000000" }), base.action).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("takes $50 of collateral out of a position it does not close")] });
+      expect(lev({ ...base, entirePosition: null, collateralUsdDeltaMicro: "1" }).status, base.action).toBe("unverifiable"); // not known to close it
+      expect(lev({ ...base, entirePosition: false, collateralUsdDeltaMicro: null }).status, base.action).toBe("unverifiable");
+      expect(lev({ ...base, entirePosition: true, collateralUsdDeltaMicro: "50000000" }).status, base.action).toBe("not-applicable"); // closes it
+      expect(lev({ ...base, entirePosition: false, collateralUsdDeltaMicro: "0" }).status, base.action).toBe("not-applicable"); // only shrinks it
+    }
+    // Changing a decrease or TP/SL placed earlier: whether that one takes collateral out is not in this transaction.
+    for (const action of ["UPDATE_DECREASE_REQUEST", "UPDATE_TPSL"] as const) {
+      expect(lev({ ...decrease, action, entirePosition: null, collateralUsdDeltaMicro: null }), action).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("placed earlier")] });
+    }
+    // The agent's gate on the whole transaction with that change: a human decides, the order does not pass.
+    const real = executed("instantDecreasePosition2");
+    expect(gates(real, { maxLeverage: 5 })).toMatchObject({ without: "no_known_risk", with: "no_known_risk" }); // the real close
+    const g = gates({ ...real, decoded: { ...real.decoded, trades: [{ ...decrease, entirePosition: false, collateralUsdDeltaMicro: "50000000" }] } }, { maxLeverage: 5 });
+    expect(g).toMatchObject({ without: "no_known_risk", with: "require_human_review" });
+    expect(g.signals).toEqual([expect.objectContaining({ code: "POLICY_UNVERIFIED_tradingMaxLeverage", severity: "MEDIUM" })]);
+  });
+
   it("closing or protecting a position is not checked against the leverage, size or market limits", () => {
     for (const kind of ["instantDecreasePosition2", "instantCreateTpsl", "closePositionRequest3"]) {
       const r = evaluate(executed(kind).decoded, { maxLeverage: 1, maxPerpSizeUsd: "1", perpMarkets: ["BTC"] });
