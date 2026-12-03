@@ -11,6 +11,7 @@ import type { AnalysisStatus } from "@/lib/security/types";
 import { getCluster } from "@/lib/solana/config";
 import { guardProgramId } from "@/lib/guard/constants";
 import { applyPolicy, evaluatePolicy, subjectFromAnalysis } from "@/lib/policy/evaluate";
+import { tradeCoverage } from "@/lib/policy/trading";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { messageHashOfTx } from "@/lib/wallet/signing";
 import { mergeRisk } from "@/lib/presign/context-rules";
@@ -82,7 +83,8 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   const perspectiveWallet = walletAddress ?? decoded.feePayer;
   const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet, { history: parsed.kind !== "signature" });
 
-  const report = policy ? evaluatePolicy(policy, subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), { guardProgram: guardProgramId() }) : null;
+  const subject = { ...subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), trades: decoded.trades ?? [], tradeGaps: tradeCoverage(decoded) };
+  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId() }) : null;
   const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig });
   // Context checks that need only the transaction — tokens the wallet would receive, recipients whose only contact
   // was dust — run here, so the machine gate of this API, MCP, the AI tools and the pre-sign review agree on the same

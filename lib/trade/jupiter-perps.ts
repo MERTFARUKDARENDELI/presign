@@ -221,30 +221,45 @@ function positionFromAddress(owner: string, custody: string, collateralCustody: 
  * increase fills at or below it; a long limit order with triggerAboveThreshold false fills at or below its trigger).
  * Fees only shrink collateral, so the real leverage is at least this. Anything else gives no bound.
  */
-export function leverageFloor(order: Pick<PerpOrder, "action" | "side" | "market" | "input" | "sizeUsdMicro" | "priceLimitMicroUsd" | "priceLimitUnbounded" | "triggerPriceMicroUsd" | "triggerAboveThreshold">): { atLeast: string; basis: string } | null {
-  if (!order.input?.mint || order.sizeUsdMicro === null || (order.action !== "INCREASE" && order.action !== "LIMIT_ORDER")) return null;
+type Valued = Pick<PerpOrder, "action" | "side" | "market" | "input" | "priceLimitMicroUsd" | "priceLimitUnbounded" | "triggerPriceMicroUsd" | "triggerAboveThreshold">;
+
+/**
+ * An upper bound on the dollar value of what an increase or limit order puts in, micro-USD. `exact` when the input
+ * is a stablecoin counted at $1; otherwise the traded asset put into a LONG, at the order's own worst price. null when
+ * the bytes give no bound (another asset, a short paid in the traded asset, no price limit).
+ */
+export function inputUsdBound(order: Valued): { usdMicro: bigint; exact: boolean; basis: string } | null {
+  if (!order.input?.mint || (order.action !== "INCREASE" && order.action !== "LIMIT_ORDER")) return null;
   const mint = BY_MINT[order.input.mint];
   if (!mint) return null;
   const amount = BigInt(order.input.amountRaw);
-  let inputUsdMicro: bigint;
-  let basis: string;
-  if (mint.stable) {
-    inputUsdMicro = (amount * 10n ** BigInt(USD_DECIMALS)) / 10n ** BigInt(mint.decimals);
-    basis = `${mint.asset} input counted at $1`;
-  } else if (order.side === "LONG" && order.market === mint.asset) {
-    const price =
-      order.action === "INCREASE" && order.priceLimitMicroUsd !== null && order.priceLimitUnbounded === false
-        ? BigInt(order.priceLimitMicroUsd)
-        : order.action === "LIMIT_ORDER" && order.triggerAboveThreshold === false && order.triggerPriceMicroUsd !== null
-          ? BigInt(order.triggerPriceMicroUsd)
-          : null;
-    if (price === null) return null;
-    inputUsdMicro = (amount * price) / 10n ** BigInt(mint.decimals);
-    basis = `${mint.asset} input valued at the order's worst price ${usd(price)}`;
-  } else return null;
-  if (inputUsdMicro <= 0n) return null;
-  const tenths = (BigInt(order.sizeUsdMicro) * 10n) / inputUsdMicro;
-  return { atLeast: `${tenths / 10n}.${tenths % 10n}`, basis };
+  if (mint.stable) return { usdMicro: (amount * 10n ** BigInt(USD_DECIMALS)) / 10n ** BigInt(mint.decimals), exact: true, basis: `${mint.asset} input counted at $1` };
+  if (order.side !== "LONG" || order.market !== mint.asset) return null;
+  const price =
+    order.action === "INCREASE" && order.priceLimitMicroUsd !== null && order.priceLimitUnbounded === false
+      ? BigInt(order.priceLimitMicroUsd)
+      : order.action === "LIMIT_ORDER" && order.triggerAboveThreshold === false && order.triggerPriceMicroUsd !== null
+        ? BigInt(order.triggerPriceMicroUsd)
+        : null;
+  if (price === null) return null;
+  return { usdMicro: (amount * price) / 10n ** BigInt(mint.decimals), exact: false, basis: `${mint.asset} input valued at the order's worst price ${usd(price)}` };
+}
+
+export function leverageFloor(order: Valued & Pick<PerpOrder, "sizeUsdMicro">): { atLeast: string; basis: string } | null {
+  if (order.sizeUsdMicro === null) return null;
+  const bound = inputUsdBound(order);
+  if (!bound || bound.usdMicro <= 0n) return null;
+  const tenths = (BigInt(order.sizeUsdMicro) * 10n) / bound.usdMicro;
+  return { atLeast: `${tenths / 10n}.${tenths % 10n}`, basis: bound.basis };
+}
+
+/** First 8 bytes of every Anchor event CPI: Anchor's EVENT_IX_TAG 0x1d9acb512ea545e4 (sha256("anchor:event")[..8]) in little-endian. */
+export const ANCHOR_EVENT_TAG = "e445a52e51cb9a1d";
+let eventAuthority: string | null = null;
+/** The Perps program's event authority, PDA of ["__event_authority"] (Anchor's emit_cpi! convention). */
+export function perpsEventAuthority(): string {
+  eventAuthority ??= PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], new PublicKey(JUPITER_PERPS_PROGRAM_ID))[0].toBase58();
+  return eventAuthority;
 }
 
 export interface PerpsDecode {
@@ -262,7 +277,14 @@ export interface PerpsDecode {
  */
 export function decodeJupiterPerps(data: Uint8Array, accounts: Array<string | null>): PerpsDecode | null {
   if (data.length < 8) return null;
-  const spec = JUPITER_PERPS_IX[Buffer.from(data.subarray(0, 8)).toString("hex")];
+  const tag = Buffer.from(data.subarray(0, 8)).toString("hex");
+  // Anchor's emit_cpi!: the program logs an event by calling itself with its event-authority PDA as the only account
+  // and signer. Only the program can sign for that PDA, so this is a log line, never an order.
+  if (tag === ANCHOR_EVENT_TAG) {
+    if (data.length < 16 || accounts.length !== 1 || accounts[0] !== perpsEventAuthority()) return null;
+    return { type: "jupiterPerps:event", parsed: true, accountNames: ["eventAuthority"], info: { event: Buffer.from(data.subarray(8, 16)).toString("hex") }, order: null };
+  }
+  const spec = JUPITER_PERPS_IX[tag];
   if (!spec) return null;
   const type = `jupiterPerps:${spec.name}`;
   const layout = LAYOUTS[spec.name];

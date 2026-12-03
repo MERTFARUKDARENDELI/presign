@@ -13,7 +13,14 @@ export type PolicyRule =
   | "allowedRecipients"
   | "outflowLimits"
   | "requireVerifiedUpgrades"
-  | "forbidDurableNonce";
+  | "forbidDurableNonce"
+  | "tradingVenues"
+  | "tradingPerpMarkets"
+  | "tradingMaxLeverage"
+  | "tradingMaxPerpSizeUsd"
+  | "tradingMaxStakeUsd"
+  | "tradingRequirePriceLimit"
+  | "tradingMaxIntegratorFeeBps";
 
 export const RULE_LABEL: Record<PolicyRule, string> = {
   scope: "Written for this multisig",
@@ -27,6 +34,13 @@ export const RULE_LABEL: Record<PolicyRule, string> = {
   outflowLimits: "Outflow limits per proposal",
   requireVerifiedUpgrades: "Upgrades deploy a verified build",
   forbidDurableNonce: "No never-expiring signatures",
+  tradingVenues: "Orders go only to approved venues",
+  tradingPerpMarkets: "Perps orders only in approved markets",
+  tradingMaxLeverage: "Maximum leverage per order",
+  tradingMaxPerpSizeUsd: "Maximum position size per perps order",
+  tradingMaxStakeUsd: "Maximum money per order",
+  tradingRequirePriceLimit: "Orders carry a price limit",
+  tradingMaxIntegratorFeeBps: "Maximum front-end fee",
 };
 
 /** "violation": the rule is broken. "unverifiable": the data needed to check it is missing — never read as compliant. */

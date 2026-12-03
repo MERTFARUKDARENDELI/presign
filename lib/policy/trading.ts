@@ -1,0 +1,194 @@
+import { JUPITER_PERPS_PROGRAM_ID, JUPITER_PREDICTION_PROGRAM_ID, programInfo } from "@/lib/solana/constants";
+import { formatRawAmount } from "@/lib/token/amount";
+import { inputUsdBound, JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
+import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
+import type { DecodedTransaction } from "@/lib/transaction/types";
+import { Check, toRawUnits } from "./check";
+import type { TeamPolicy } from "./schema";
+import type { PolicyCheck } from "./types";
+
+/**
+ * Trading limits for a wallet that trades on its own, such as an AI trading agent: which venues and markets, how much
+ * leverage, how large an order, how much money one order puts in, a required price limit and a cap on front-end fees.
+ *
+ * Every order the transaction places is checked, whoever owns it, from its instruction bytes (lib/trade/). An order
+ * whose bytes do not give the number a rule needs makes that rule unverifiable, never compliant, and every trading rule
+ * is unverifiable while an order could be hidden from the decoder (`tradeCoverage`). Venues Presign does not decode are
+ * not orders to these rules; they are seen as unknown programs by the risk rules.
+ */
+
+type Trading = NonNullable<TeamPolicy["trading"]>;
+
+export const VENUE_NAME: Record<TradeIntent["venue"], string> = { "jupiter-perps": "Jupiter Perps", "jupiter-prediction": "Jupiter Prediction" };
+
+const VENUE_PROGRAMS: Record<string, { name: string; prefix: string }> = {
+  [JUPITER_PERPS_PROGRAM_ID]: { name: "Jupiter Perps", prefix: "jupiterPerps:" },
+  [JUPITER_PREDICTION_PROGRAM_ID]: { name: "Jupiter Prediction", prefix: "jupiterPrediction:" },
+};
+
+/** Perps actions that can add exposure: opening or growing a position, placing or changing a limit order. */
+const ADDS_EXPOSURE = new Set<PerpOrder["action"]>(["INCREASE", "LIMIT_ORDER", "UPDATE_LIMIT_ORDER"]);
+/** Perps actions that fill at the market and so carry a slippage limit. */
+const FILLS_AT_MARKET = new Set<PerpOrder["action"]>(["INCREASE", "DECREASE"]);
+const STABLE_6DP = new Set(Object.values(JLP_ASSETS_BY_MINT).filter((a) => a.stable && a.decimals === 6).map((a) => a.mint));
+const ONE_DOLLAR_MICRO = 1_000_000n;
+
+const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
+
+/**
+ * Findings carry only numbers, addresses and fixed words: a prediction market id or a name read from an on-chain IDL is
+ * text anyone can write, and policy findings reach AI agents as they are (mcp/protocol.ts).
+ */
+function at(t: TradeIntent): string {
+  const what = t.kind === "perp-order" ? `${t.market ?? "unknown market"} ${t.side?.toLowerCase() ?? "position"} (${t.action.toLowerCase().replaceAll("_", " ")})` : `${t.side} ${t.action.toLowerCase()}`;
+  return `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""}, ${what} on ${VENUE_NAME[t.venue]}`;
+}
+
+/** size ÷ input with two decimals, rounded down. */
+function ratio(size: bigint, input: bigint): string {
+  const hundredths = (size * 100n) / input;
+  return `${hundredths / 100n}.${(hundredths % 100n).toString().padStart(2, "0")}`;
+}
+
+/**
+ * Why an order could be missing from `decoded.trades`: a venue instruction Presign could not decode, or a call into
+ * another program whose own calls are unknown because nothing was simulated. Empty when every order would be seen.
+ */
+export function tradeCoverage(decoded: DecodedTransaction): string[] {
+  const gaps: string[] = [];
+  for (const ix of [...decoded.instructions, ...decoded.innerInstructions]) {
+    const venue = VENUE_PROGRAMS[ix.programId];
+    if (!venue || (ix.parsed && ix.type.startsWith(venue.prefix))) continue;
+    const where = ix.parentIndex === undefined ? `Instruction #${ix.index}` : `A call inside instruction #${ix.parentIndex}`;
+    gaps.push(`${where} calls ${venue.name}, but Presign could not decode it; it could place an order.`);
+  }
+  if (decoded.innerInstructionsSource === "NONE") {
+    for (const ix of decoded.instructions) {
+      if (ix.programTrust === "core" || VENUE_PROGRAMS[ix.programId]) continue;
+      gaps.push(`Instruction #${ix.index} calls ${programInfo(ix.programId).name} (${ix.programId}); without a simulation its own calls are unknown, so an order placed through it would not be seen.`);
+    }
+  }
+  return [...new Set(gaps)];
+}
+
+/** One check per configured trading limit. `gaps` make every one of them unverifiable. */
+export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: string[]): PolicyCheck[] {
+  const checks: PolicyCheck[] = [];
+  const perps = trades.filter((t): t is PerpOrder => t.kind === "perp-order");
+  const predictions = trades.filter((t): t is PredictionOrder => t.kind === "prediction-order");
+  const start = (rule: ConstructorParameters<typeof Check>[0]) => {
+    const c = new Check(rule);
+    for (const g of gaps) c.unknown(g);
+    return c;
+  };
+
+  if (trading.venues) {
+    const allowed = new Set<string>(trading.venues);
+    const c = start("tradingVenues");
+    for (const t of trades) {
+      c.applicable = true;
+      if (!allowed.has(t.venue)) c.violate(`${at(t)}: ${VENUE_NAME[t.venue]} is not an allowed venue.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.perpMarkets) {
+    const allowed = new Set<string>(trading.perpMarkets);
+    const c = start("tradingPerpMarkets");
+    for (const t of perps) {
+      if (!ADDS_EXPOSURE.has(t.action)) continue;
+      c.applicable = true;
+      if (t.market === null) c.unknown(`${at(t)}: the market could not be identified from the order's accounts.`);
+      else if (!allowed.has(t.market)) c.violate(`${at(t)}: ${t.market} is not an allowed market.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.maxLeverage !== undefined) {
+    const max = trading.maxLeverage;
+    const maxTenths = BigInt(Math.round(max * 10));
+    const c = start("tradingMaxLeverage");
+    for (const t of perps) {
+      if (!ADDS_EXPOSURE.has(t.action)) continue;
+      c.applicable = true;
+      if (t.action === "UPDATE_LIMIT_ORDER") {
+        c.unknown(`${at(t)}: changes a limit order placed earlier; its collateral is not in this transaction, so its leverage cannot be bounded.`);
+        continue;
+      }
+      const bound = inputUsdBound(t);
+      if (t.sizeUsdMicro === null || !bound || bound.usdMicro <= 0n) {
+        c.unknown(`${at(t)}: its bytes give no bound on its leverage (the input is missing, another asset, or has no price limit to value it at).`);
+        continue;
+      }
+      const size = BigInt(t.sizeUsdMicro);
+      if (size * 10n > maxTenths * bound.usdMicro) c.violate(`${at(t)}: opens at ${ratio(size, bound.usdMicro)}x or more (${usd(size)} on ${usd(bound.usdMicro)}, ${bound.basis}); the policy allows at most ${max}x.`);
+      else if (!bound.exact) c.unknown(`${at(t)}: at least ${ratio(size, bound.usdMicro)}x with the ${bound.basis}; a fill at a lower price means higher leverage, so ${max}x cannot be confirmed.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.maxPerpSizeUsd !== undefined) {
+    const limit = toRawUnits(trading.maxPerpSizeUsd, 6);
+    const c = start("tradingMaxPerpSizeUsd");
+    for (const t of perps) {
+      if (!ADDS_EXPOSURE.has(t.action)) continue;
+      c.applicable = true;
+      if (t.sizeUsdMicro === null) c.unknown(`${at(t)}: the size it adds could not be read.`);
+      else if (BigInt(t.sizeUsdMicro) > limit) c.violate(`${at(t)}: adds ${usd(t.sizeUsdMicro)} of position size; the policy allows at most ${usd(limit)} per order.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.maxStakeUsd !== undefined) {
+    const limit = toRawUnits(trading.maxStakeUsd, 6);
+    const c = start("tradingMaxStakeUsd");
+    for (const t of perps) {
+      if (t.action !== "INCREASE" && t.action !== "LIMIT_ORDER") continue;
+      c.applicable = true;
+      if (!t.input) continue; // nothing new goes in
+      const bound = inputUsdBound(t);
+      if (!bound) c.unknown(`${at(t)}: what it puts in could not be valued in dollars from its bytes.`);
+      else if (bound.usdMicro > limit) {
+        if (bound.exact) c.violate(`${at(t)}: puts in ${usd(bound.usdMicro)} (${bound.basis}); the policy allows at most ${usd(limit)} per order.`);
+        else c.unknown(`${at(t)}: puts in up to ${usd(bound.usdMicro)} (${bound.basis}); whether that is above ${usd(limit)} depends on the fill price.`);
+      }
+    }
+    for (const t of predictions) {
+      if (t.action !== "BUY") continue;
+      c.applicable = true;
+      if (!t.settlementMint || !STABLE_6DP.has(t.settlementMint)) c.unknown(`${at(t)}: it is paid in a token Presign does not count in dollars.`);
+      else if (BigInt(t.depositAmountRaw) > limit) c.violate(`${at(t)}: pays ${usd(t.depositAmountRaw)}; the policy allows at most ${usd(limit)} per order.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.requirePriceLimit) {
+    const c = start("tradingRequirePriceLimit");
+    for (const t of perps) {
+      if (!FILLS_AT_MARKET.has(t.action)) continue;
+      c.applicable = true;
+      if (t.priceLimitUnbounded === true) c.violate(`${at(t)}: accepts any price (its slippage limit is ${t.action === "INCREASE" ? "the largest possible value" : "zero"}).`);
+      else if (t.priceLimitUnbounded === null || t.priceLimitMicroUsd === null) c.unknown(`${at(t)}: no price limit could be read from its bytes.`);
+    }
+    for (const t of predictions) {
+      c.applicable = true;
+      if (t.action === "SELL") c.unknown(`${at(t)}: the program carries a price field on sells, but what it means there is not documented, so a minimum price cannot be confirmed.`);
+      else if (BigInt(t.priceLimitMicroUsd) >= ONE_DOLLAR_MICRO) c.violate(`${at(t)}: may pay up to ${usd(t.priceLimitMicroUsd)} per contract, and a contract pays at most $1, so the limit stops nothing.`);
+    }
+    checks.push(c.done());
+  }
+
+  if (trading.maxIntegratorFeeBps !== undefined) {
+    const max = trading.maxIntegratorFeeBps;
+    const c = start("tradingMaxIntegratorFeeBps");
+    for (const t of predictions) {
+      c.applicable = true;
+      if (t.integrator === null && t.integratorFeeBps === null) continue; // no front end takes a cut
+      if (t.integratorFeeBps === null) c.unknown(`${at(t)}: names a front end (${t.integrator}) whose fee could not be read.`);
+      else if (t.integratorFeeBps > max) c.violate(`${at(t)}: gives ${t.integratorFeeBps / 100}% to front end ${t.integrator ?? "unknown"}; the policy allows at most ${max / 100}%.`);
+    }
+    checks.push(c.done());
+  }
+
+  return checks;
+}
