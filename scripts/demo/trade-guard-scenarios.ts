@@ -81,7 +81,7 @@ interface Rated {
 
 /** An executed transaction, as the analysis API reads its signature. */
 function executed(f: Executed): Rated {
-  const decoded = decodeTransaction(VersionedTransaction.deserialize(Buffer.from(f.transaction, "base64")), { loadedAddresses: f.meta.loadedAddresses });
+  const decoded = decodeTransaction(VersionedTransaction.deserialize(Buffer.from(f.transaction, "base64")), { loadedAddresses: f.meta.loadedAddresses, verifiedPrecompiles: true });
   const inner = applyInnerInstructions(decoded, (f.meta as unknown as { innerInstructions: Inner }).innerInstructions, "EXECUTED");
   const { effects, tokenAccountOwners } = effectsFromMeta(decoded.accounts.map((a) => a.address ?? ""), f.meta as unknown as Meta, f.slot);
   return { decoded, effects, owners: tokenAccountOwners, effectsStatus: noteIncompleteInner(inner, effects) ? "PARTIAL" : "COMPLETE", orderTimeMs: f.blockTime * 1000 };
@@ -89,7 +89,7 @@ function executed(f: Executed): Rated {
 
 /** An unsigned transaction that was not simulated (the API's status when a simulation cannot run). */
 function unsimulated(base64: string, loadedAddresses: { writable: string[]; readonly: string[] }): Rated {
-  return { decoded: decodeTransaction(VersionedTransaction.deserialize(Buffer.from(base64, "base64")), { loadedAddresses }), effects: null, owners: {}, effectsStatus: "INSUFFICIENT_DATA" };
+  return { decoded: decodeTransaction(VersionedTransaction.deserialize(Buffer.from(base64, "base64")), { loadedAddresses, verifiedPrecompiles: true }), effects: null, owners: {}, effectsStatus: "INSUFFICIENT_DATA" };
 }
 
 function rate(r: Rated, policy: TeamPolicy | null): RatedRequest & { policy: PolicyReport | null } {

@@ -57,7 +57,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     const executed = await fetchExecutedTransaction(parsed.signature);
     tx = VersionedTransaction.deserialize(executed.bytes);
     orderTimeMs = executed.blockTime === null ? null : executed.blockTime * 1000;
-    decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses });
+    decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses, verifiedPrecompiles: true });
     const inner = applyInnerInstructions(decoded, executed.meta.innerInstructions, "EXECUTED");
     const keys = decoded.accounts.map((a) => a.address ?? "");
     const fromMeta = effectsFromMeta(keys, executed.meta, executed.slot);
@@ -68,7 +68,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     tx = parsed.transaction;
     messageHash = await messageHashOfTx(parsed.bytes);
     const lookups = await resolveLookupTables(tx);
-    decoded = decodeTransaction(tx, lookups ? { loadedAddresses: lookups } : {});
+    decoded = decodeTransaction(tx, { ...(lookups ? { loadedAddresses: lookups } : {}), verifiedPrecompiles: true });
     try {
       const sim = await simulateTransaction(tx, decoded, walletAddress ? [walletAddress] : [], parsed.bytes);
       effects = sim.effects;

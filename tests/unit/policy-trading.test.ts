@@ -39,12 +39,12 @@ interface Executed {
 function executed(kind: string): Executed {
   const f = [...perps.transactions, ...prediction.transactions].find((t) => t.kind === kind);
   if (!f) throw new Error(`no fixture ${kind}`);
-  const decoded = decodeTransaction(toTx(f.transaction), { loadedAddresses: f.meta.loadedAddresses });
+  const decoded = decodeTransaction(toTx(f.transaction), { loadedAddresses: f.meta.loadedAddresses, verifiedPrecompiles: true });
   applyInnerInstructions(decoded, (f.meta as unknown as { innerInstructions: Inner }).innerInstructions, "EXECUTED");
   const { effects, tokenAccountOwners } = effectsFromMeta(decoded.accounts.map((a) => a.address ?? ""), f.meta as unknown as Meta, f.slot);
   return { decoded, effects, owners: tokenAccountOwners, orderTimeMs: f.blockTime * 1000 };
 }
-const apiPerps = (k: keyof typeof perps.api) => decodeTransaction(toTx(perps.api[k].response.serializedTxBase64), { loadedAddresses: perps.api[k].loadedAddresses });
+const apiPerps = (k: keyof typeof perps.api) => decodeTransaction(toTx(perps.api[k].response.serializedTxBase64), { loadedAddresses: perps.api[k].loadedAddresses, verifiedPrecompiles: true });
 
 const policy = (trading: NonNullable<PolicyInput["trading"]>, extra: Partial<PolicyInput> = {}) => policySchema.parse({ version: 1, name: "Agent", trading, ...extra });
 const subjectOf = (d: DecodedTransaction, over: Partial<PolicySubject> = {}): PolicySubject => ({

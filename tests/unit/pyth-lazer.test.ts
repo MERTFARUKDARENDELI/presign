@@ -7,6 +7,7 @@ import { evaluateTrading, tradeCoverage } from "@/lib/policy/trading";
 import { evaluateTransactionRisk } from "@/lib/security/rules/transaction";
 import { judgePriceLimit, PRICE_LIMIT } from "@/lib/trade/price-limit";
 import { lazerReferences, parseLazerPayload, PYTH_LAZER_TRUSTED_SIGNERS, referenceFor } from "@/lib/trade/pyth-lazer";
+import type { VaultPayload } from "@/lib/multisig/types";
 import type { PerpOrder, PriceReference } from "@/lib/trade/types";
 import { decodeTransaction, mergeCpiEffects } from "@/lib/transaction/decoder";
 import { applyInnerInstructions } from "@/lib/transaction/inner";
@@ -28,12 +29,12 @@ function executed(kind: string, edit?: (tx: VersionedTransaction) => void) {
   const f = fixture(kind);
   const tx = toTx(f.transaction);
   edit?.(tx);
-  const decoded = decodeTransaction(tx, { loadedAddresses: f.meta.loadedAddresses });
+  const decoded = decodeTransaction(tx, { loadedAddresses: f.meta.loadedAddresses, verifiedPrecompiles: true });
   applyInnerInstructions(decoded, (f.meta as unknown as { innerInstructions: Inner }).innerInstructions, "EXECUTED");
   const { effects, tokenAccountOwners } = effectsFromMeta(decoded.accounts.map((a) => a.address ?? ""), f.meta as unknown as Meta, f.slot);
   return { decoded, effects, owners: tokenAccountOwners, orderTimeMs: f.blockTime * 1000 };
 }
-const api = (k: keyof typeof perps.api) => decodeTransaction(toTx(perps.api[k].response.serializedTxBase64), { loadedAddresses: perps.api[k].loadedAddresses });
+const api = (k: keyof typeof perps.api) => decodeTransaction(toTx(perps.api[k].response.serializedTxBase64), { loadedAddresses: perps.api[k].loadedAddresses, verifiedPrecompiles: true });
 const perp = (d: { trades?: unknown[] }) => d.trades!.find((t) => (t as PerpOrder).kind === "perp-order") as PerpOrder;
 
 /** The 50 signed bytes of the SOL price in the recorded instantIncreasePosition (Doves instruction #6, offset 114). */
@@ -143,6 +144,14 @@ describe("signed Pyth Lazer prices in a transaction", () => {
     expect(perp(decoded).priceReference).toBeNull();
   });
 
+  it("a message another program runs (a Squads vault transaction) gives no signed price: nothing verifies its Ed25519 checks", () => {
+    // Security review 2026-12-03: through CPI the precompile verifies nothing, so a forged "Pyth" price would pass.
+    const f = fixture("instantIncreasePosition");
+    const asPayload = decodeTransaction(toTx(f.transaction), { loadedAddresses: f.meta.loadedAddresses });
+    expect(asPayload.priceReferences).toEqual([]);
+    expect(perp(asPayload).priceReference).toBeNull();
+  });
+
   it("an order takes the newest price for its own market only", () => {
     const ref = (market: string, publishedAtMs: number): PriceReference => ({ source: "pyth-lazer", instruction: 1, feedId: 6, market, priceMicroUsd: "1", publishedAtMs, signer: PYTH });
     const refs = [ref("SOL", 10), ref("SOL", 30), ref("BTC", 50), ref("SOL", 20)];
@@ -217,6 +226,22 @@ describe("a perps price limit judged against the signed price", () => {
     const close = executed("createDecreasePositionMarketRequest"); // u64::MAX, no price update in the transaction
     expect(rate(close).limitSignals).toEqual([expect.objectContaining({ title: "Closes at any price" })]);
     expect(rate(close).check).toMatchObject({ status: "violation", findings: [expect.stringContaining("accepts any price (its slippage limit is the largest possible value)")] });
+  });
+
+  it("orders in a vault payload are judged with no signed price, even one the payload's own decode carried", () => {
+    const c = executed("instantIncreasePosition", withLimit(U64_MAX_MINUS_1));
+    const p: VaultPayload = { source: "TRANSACTION_ACCOUNT", transaction: null, transactionIndex: "7", vaultIndex: 0, vault: c.decoded.feePayer, status: "DECODED", detail: null, decoded: c.decoded, privileged: [] };
+    const r = evaluatePolicy(policy({ requirePriceLimit: true }), { mode: "proposal", multisig: null, account: null, controlled: [], payloads: [p], configActions: [], usesDurableNonce: false }, { guardProgram: null, orderTimeMs: c.orderTimeMs });
+    expect(r.checks[0]).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("carries no SOL price signed by Pyth's key")] });
+  });
+
+  it("a transaction with a durable nonce can execute at any later time: no signed price is current for it", () => {
+    const c = executed("instantIncreasePosition", withLimit(U64_MAX_MINUS_1));
+    c.decoded.usesDurableNonce = true;
+    const risk = evaluateTransactionRisk({ decoded: c.decoded, effects: c.effects, wallet: c.decoded.feePayer, tokenAccountOwners: c.owners, effectsStatus: "COMPLETE", now: new Date(c.orderTimeMs) });
+    expect(risk.signals.filter((s) => s.code.startsWith("PERP_NO_PRICE_LIMIT"))).toEqual([]);
+    const subject = { mode: "transaction" as const, multisig: null, account: null, controlled: [], payloads: [], configActions: [], usesDurableNonce: true, trades: c.decoded.trades, tradeGaps: [] };
+    expect(evaluatePolicy(policy({ requirePriceLimit: true }), subject, { guardProgram: null }).checks[0]).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("when it executes is unknown")] });
   });
 
   it("a price signed for another market is not this order's reference", () => {
