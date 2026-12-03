@@ -145,7 +145,14 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
     for (const t of perps) {
       if (t.action !== "INCREASE" && t.action !== "LIMIT_ORDER") continue;
       c.applicable = true;
-      if (!t.input) continue; // nothing new goes in
+      // No amount in the bytes is not "nothing goes in": an instantIncreasePosition without one takes what reached its
+      // funding account earlier in the transaction (a pre-swap that could not be linked, for one). Only an explicit
+      // amount counts, zero included.
+      if (!t.input) {
+        c.unknown(`${at(t)}: names no collateral amount (the program then takes what reached its funding account earlier in the transaction) and no pre-swap could be linked to it, so what it puts in could not be read.`);
+        continue;
+      }
+      if (BigInt(t.input.amountRaw) === 0n) continue; // zero of any token
       const bound = inputUsdBound(t);
       if (!bound) c.unknown(`${at(t)}: what it puts in could not be valued in dollars from its bytes.`);
       else if (bound.usdMicro > limit) {

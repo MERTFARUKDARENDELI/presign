@@ -326,6 +326,8 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
       if (why) gaps.push(`${labels[i]}: ${why}; an order could be hidden there.`);
       else if (p.decoded) gaps.push(...tradeCoverage(p.decoded).map((g) => `${labels[i]}: ${g}`));
     });
+    // Scheduled actions are decoded, never simulated: calls they make into other programs are unknown.
+    for (const s of scheduled) gaps.push(...tradeCoverage(s.decoded).map((g) => `${s.origin} (scheduled): ${g}`));
     checks.push(...evaluateTrading(policy.trading, trades, gaps));
   }
 

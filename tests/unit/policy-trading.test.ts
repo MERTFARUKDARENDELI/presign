@@ -3,6 +3,7 @@ import path from "node:path";
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { gateFor } from "@/lib/agent/gate";
+import type { ScheduledActions } from "@/lib/guard/types";
 import type { VaultPayload } from "@/lib/multisig/types";
 import { applyPolicy, evaluatePolicy, type PolicySubject } from "@/lib/policy/evaluate";
 import { EXAMPLE_TRADING_POLICY, policySchema, type PolicyInput } from "@/lib/policy/schema";
@@ -144,6 +145,17 @@ describe("size, money in, market, venue", () => {
     expect(check(evaluate(sol, { maxStakeUsd: "1000" }), "tradingMaxStakeUsd")).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("depends on the fill price")] });
   });
 
+  it("an increase that names no amount is unverifiable, not zero: the program takes what reached its funding account", () => {
+    // The real SOL-funded short, as it would read had its pre-swap not been linked (the chain was broken, or a program
+    // placed it): no collateral amount in its bytes, money still goes in.
+    const order = executed("setTokenLedger+instantIncreasePositionPreSwap+instantIncreasePosition").decoded.trades![0] as PerpOrder;
+    expect(order.input?.source).toBe("preSwapAmountIn");
+    const unlinked = evaluateTrading({ maxStakeUsd: "1" }, [{ ...order, input: null, inputInstruction: null }], [])[0];
+    expect(unlinked).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("names no collateral amount")] });
+    // An amount of zero in the bytes is nothing in.
+    expect(evaluateTrading({ maxStakeUsd: "1" }, [{ ...order, input: { mint: order.input!.mint, amountRaw: "0", source: "collateralTokenDelta" } }], [])[0].status).toBe("pass");
+  });
+
   it("money per prediction bet: the JupUSD deposit, at $1", () => {
     const d = executed("create_order2:buy:yes").decoded; // 15 JupUSD
     expect(check(evaluate(d, { maxStakeUsd: "15" }), "tradingMaxStakeUsd").status).toBe("pass");
@@ -235,6 +247,19 @@ describe("an order Presign might not see is never compliant", () => {
     const proposal = (p: VaultPayload) => evaluatePolicy(policy({ maxLeverage: 4 }), { mode: "proposal", multisig: null, account: null, controlled: [], payloads: [p], configActions: [], usesDurableNonce: false }, { guardProgram: null });
     expect(check(proposal(payload({})), "tradingMaxLeverage")).toMatchObject({ status: "violation", findings: [expect.stringContaining("4.98x or more")] });
     expect(check(proposal(payload({ status: "UNAVAILABLE", decoded: null })), "tradingMaxLeverage")).toMatchObject({ status: "unverifiable", findings: [expect.stringContaining("Proposal #7: contents could not be loaded or decoded; an order could be hidden there.")] });
+  });
+
+  it("an action scheduled through Presign Guard: its orders count, and its unsimulated calls make the limits unverifiable", () => {
+    // Jupiter's API order for a 4.98x BTC short, scheduled instead of signed: within 10x, but scheduled actions are
+    // never simulated, so its Doves oracle calls could hide another order.
+    const short = apiPerps("short5-btc");
+    const action: ScheduledActions = { guard: STRANGER, guardSigner: STRANGER, guardAccount: null, guardStatus: "OK", memo: "", origin: "proposal #7, instruction 0", decoded: short, privileged: [] };
+    const p: VaultPayload = { source: "TRANSACTION_ACCOUNT", transaction: null, transactionIndex: "7", vaultIndex: 0, vault: STRANGER, status: "DECODED", detail: null, decoded: executed("claim_payout2").decoded, privileged: [], scheduled: [action] };
+    const r = (max: number) => check(evaluatePolicy(policy({ maxLeverage: max }), { mode: "proposal", multisig: null, account: null, controlled: [], payloads: [p], configActions: [], usesDurableNonce: false }, { guardProgram: null }), "tradingMaxLeverage");
+    expect(r(10).status).toBe("unverifiable");
+    expect(r(10).findings).toContainEqual(expect.stringContaining("proposal #7, instruction 0 (scheduled): Instruction #3 calls Jupiter Doves Oracle"));
+    expect(r(3).status).toBe("violation");
+    expect(r(3).findings[0]).toContain("4.98x or more"); // violations first, then what could not be checked
   });
 });
 
