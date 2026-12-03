@@ -716,7 +716,7 @@ function decodePrediction(data: Uint8Array, accounts: Array<string | null>, inde
 function decodePerps(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
   const d = decodeJupiterPerps(data, accounts);
   if (!d) return null;
-  if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index });
+  if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index, inputInstruction: d.order.input ? index : null });
   return base(d.type, d.parsed, d.accountNames, d.info);
 }
 

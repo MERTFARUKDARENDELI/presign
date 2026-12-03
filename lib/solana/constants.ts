@@ -67,6 +67,9 @@ export const KNOWN_PROGRAMS: Record<string, KnownProgram> = {
   [JUPITER_PREDICTION_PROGRAM_ID]: { name: "Jupiter Prediction Market", trust: "known" },
   [JUPITER_PERPS_PROGRAM_ID]: { name: "Jupiter Perpetuals", trust: "known" },
   [JUPITER_DOVES_PROGRAM_ID]: { name: "Jupiter Doves Oracle", trust: "known" },
+  // The Doves oracle's on-chain IDL fixes `pyth_lazer_program` to this address (read 2026-12-03); Doves calls it to
+  // verify signed Pyth Lazer prices.
+  pytd2yyk641x7ak7mkaasSJVXh6YYZnC7wTmtgAyxPt: { name: "Pyth Lazer", trust: "known" },
   [ED25519_PROGRAM_ID]: { name: "Ed25519 Signature Verify", trust: "core" },
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { name: "Orca Whirlpools", trust: "known" },
   "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { name: "Raydium AMM v4", trust: "known" },

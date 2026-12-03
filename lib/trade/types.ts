@@ -92,6 +92,8 @@ export interface PerpOrder {
   entirePosition: boolean | null;
   /** What the user puts in for an increase or limit order: raw units of `mint`. */
   input: { mint: string | null; amountRaw: string; source: "collateralTokenDelta" | "preSwapAmountIn" } | null;
+  /** Top-level instruction that takes `input` from the owner: the order's own, or the pre-swap that funds it. */
+  inputInstruction: number | null;
   /** The worst price the order accepts, micro-USD (max when buying, min when selling). */
   priceLimitMicroUsd: string | null;
   /** True when that limit cannot stop any fill: u64::MAX when buying, 0 when selling. null when unknown. */

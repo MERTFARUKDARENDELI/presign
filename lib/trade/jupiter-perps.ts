@@ -36,7 +36,9 @@ export const JLP_CUSTODIES: Record<string, Custody> = {
   "4vkNeXiYEUizLdrpdPS1eC2mccyM4NUPRtERrk6ZETkk": { asset: "USDT", mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6, stable: true },
   DdwY1ELc9rRK7xNL3hTXabSFBmVrTPpfsUZSv2Y3LL1U: { asset: "JupUSD", mint: "JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD", decimals: 6, stable: true },
 };
-const BY_MINT: Record<string, Custody> = Object.fromEntries(Object.values(JLP_CUSTODIES).map((c) => [c.mint, c]));
+/** The pool's assets by mint (SOL, ETH, BTC, USDC, USDT, JupUSD). */
+export const JLP_ASSETS_BY_MINT: Record<string, Custody> = Object.fromEntries(Object.values(JLP_CUSTODIES).map((c) => [c.mint, c]));
+const BY_MINT = JLP_ASSETS_BY_MINT;
 
 interface IxSpec {
   name: string;
@@ -251,7 +253,7 @@ export interface PerpsDecode {
   parsed: boolean;
   accountNames: string[];
   info: Record<string, string | null>;
-  order: Omit<PerpOrder, "instruction" | "cpi"> | null;
+  order: Omit<PerpOrder, "instruction" | "cpi" | "inputInstruction"> | null;
 }
 
 /**
@@ -373,7 +375,7 @@ export function decodeJupiterPerps(data: Uint8Array, accounts: Array<string | nu
 }
 
 /** Human-readable fields for the instruction list (the order record keeps the raw values). */
-export function perpInfo(o: Omit<PerpOrder, "instruction" | "cpi">): Record<string, string | null> {
+export function perpInfo(o: Omit<PerpOrder, "instruction" | "cpi" | "inputInstruction">): Record<string, string | null> {
   const inputMint = o.input?.mint ? BY_MINT[o.input.mint] : undefined;
   return {
     action: o.action,
@@ -432,6 +434,7 @@ export function linkPreSwaps(orders: Array<PerpOrder | { kind: string }>, instru
     if (!swap?.info.amountIn) continue;
     used.add(swap.index);
     o.input = { mint: swap.info.inputMint ?? null, amountRaw: swap.info.amountIn, source: "preSwapAmountIn" };
+    o.inputInstruction = swap.index;
     const floor = leverageFloor(o);
     o.leverageAtLeast = floor?.atLeast ?? null;
     o.leverageBasis = floor?.basis ?? null;
