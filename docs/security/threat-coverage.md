@@ -91,7 +91,7 @@ Stablecoin issuer controls (USDC, USDT) are reported as documented issuer contro
 | Weak setup (single signature, controlled multisig, minority threshold, no time lock) | Covered | `POSTURE_*` |
 | Presign Guard (time-locked execution with guardian veto) weakened or bypassed | Covered off-chain · Partial on-chain | `GUARD_*` — the proposal-stage rules show weakening, an undecodable scheduled action (`GUARD_SCHEDULED_UNDECODED`, HIGH) and a single guardian (`GUARD_SINGLE_GUARDIAN`). On chain, the devnet program still runs the pre-2026-10-18 veto rule: a compromised proposer can replace a sole guardian, and that guardian cannot veto it. The source is fixed (`guard/DESIGN.md`), not deployed |
 | Upgrade to code that does not match a verified build | Covered (external registry) | `UPGRADE_CODE_UNAVAILABLE`, `UPGRADE_UNVERIFIED_CODE`, `UPGRADE_MATCHES_VERIFIED_BUILD` (OtterSec verified builds) |
-| Team rules (allowed destinations, limits, required guard…) | Covered | `POLICY_*` (11 rules) |
+| Team rules (allowed destinations, limits, required guard…) | Covered | `POLICY_*` (18 rules, 7 of them per-order trading limits, section 8) |
 | Squads v3, SPL Governance (Realms), other multisigs | Not covered | Treated as unknown programs |
 
 ## 7. Integrity of Presign itself
@@ -117,6 +117,22 @@ Stablecoin issuer controls (USDC, USDT) are reported as documented issuer contro
 | Abuse of the API | Covered | Rate limit on every route; payload size limits (transaction size, 4 KB messages); at most 4 RPC requests in flight per provider per server instance, the rest queued (`lib/solana/client.ts`, `tests/integration/providers.test.ts`) |
 | Data source down or incomplete | Covered for what Presign can see | Missing data → PARTIAL / UNKNOWN, never SAFE; machine gate cannot reach `no_known_risk`. This includes a cut or unparsable simulation, token accounts returned as raw bytes, undecodable CPI records, CPI records that cannot be placed in the call tree, an unreadable or truncated proposal history, IDL-only names and undecodable scheduled actions (`effects-completeness.test.ts`, `proposal-history-completeness.test.ts`). An RPC that returns a wrong but well-formed answer cannot be detected |
 
+## 8. Trading orders: perps and prediction markets (Trade Guard)
+
+Jupiter Perpetuals and Jupiter Prediction Market orders are read from their bytes (`lib/trade/`) for the people and AI agents who sign them. Thresholds are Presign's choices, not the venues' limits.
+
+| Threat | Status | Rules | How it is detected |
+|---|---|---|---|
+| Leverage high enough that a small move liquidates | Covered (Jupiter Perps) | `PERP_HIGH_LEVERAGE` (MEDIUM from 20x, HIGH from 50x) | Size ÷ an upper bound on the collateral's value, so the figure is a floor; when the bytes give no bound, no figure is claimed |
+| Order fills at any price (no slippage bound) | Covered | `PERP_NO_PRICE_LIMIT` (MEDIUM opening, LOW closing), `PM_NO_PRICE_LIMIT` | Worst acceptable price is u64::MAX / 0, or a prediction buy may pay $1 or more per contract |
+| Proceeds of a close or take-profit sent to someone else | Covered | `PERP_PAYOUT_NOT_OWNER` (HIGH) | The receiving account is not the owner's associated token account and not known to be the wallet's |
+| A bet that cannot make money | Covered (stablecoin settlement) | `PM_COST_EXCEEDS_PAYOUT` (HIGH) | The deposit is at least contracts × $1 |
+| Front end takes a large fee | Covered | `PM_HIGH_INTEGRATOR_FEE` (MEDIUM from 2%, HIGH from 10%) | Integrator fee read from the order |
+| A deposit takes almost the whole balance | Covered | `TRADE_MOST_OF_BALANCE` (MEDIUM, 90% or more) | The order's own deposit against the wallet's balance before the transaction, when known |
+| A drain hidden next to a real order | Covered | the transaction rules, `TRADE_DEPOSIT` (LOW) | Only the venue's own instruction moving exactly the order's input into the account it names counts as the order's deposit; every other outflow, approval or authority change is rated by the transaction rules as before |
+| An AI agent trading outside its mandate | Covered (team policy) | `POLICY_trading*` (7 rules: venues, perps markets, leverage, position size, stake, price limit, integrator fee); `POLICY_UNVERIFIED_trading*` (MEDIUM) | Every order in the transaction, its proposals and scheduled actions counts, whoever owns it. An order on another venue, a venue instruction Presign cannot parse, or an unsimulated call to an unknown program makes every trading rule unverifiable, never compliant |
+| Orders on other perps or prediction venues | Not covered | `TX_UNKNOWN_PROGRAM` | Shown as unknown programs; their outflows are rated by the transaction rules |
+
 ## Known limitations
 
 1. **No threat-intelligence feeds.** There is no blocklist of known-malicious programs, addresses or domains, and no external domain reputation. This is deliberate (deterministic, explainable rules); RugCheck and OtterSec are the only external opinions, and both are labeled as such.
@@ -136,6 +152,7 @@ Stablecoin issuer controls (USDC, USDT) are reported as documented issuer contro
 13. **Watchtower informs; it does not enforce.** It polls (30 s by default), so a proposal with no time lock can be approved and executed before its alert. Delivery is at least once: a failed delivery is retried on the next cycle, which can repeat an alert.
 14. **The extension can be detected by a page** (wrapped functions, its start-up handshake). Detection lets a site behave differently; it does not let it read the channel secret or forge a decision. Requests for networks other than Solana mainnet and devnet are refused, not reviewed.
 15. **A wallet that changes the transaction before signing** (for example by adding a priority fee) gets its signature withheld with an explanation; the changed bytes are not re-reviewed automatically. Review the request again with the wallet's fee setting off.
+16. **Trade Guard reads two venues.** Jupiter Perps and Jupiter Prediction orders are decoded; keeper-side instructions (fills, liquidations) are named, not decoded; other venues are unknown programs. Leverage is a floor computed from the bytes (an order paid in SOL is valued at its worst acceptable price), not the venue's own figure, and a price limit says what the order accepts, not what it will get. The review card shows trade findings as signals; there is no dedicated trade summary yet.
 
 ## How to verify
 

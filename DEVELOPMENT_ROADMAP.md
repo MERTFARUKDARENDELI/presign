@@ -154,6 +154,7 @@ NFT decoders, agent gate, SDK; Q2 2027 → co-signer pilot, mobile prototype.
 
 ## 8. Not in the plan (flagged)
 
-- **"Presign Trade Guard"** (a perps pre-trade check module) was explored in sessions on 2026-12-02 for a hackathon;
-  there is no code and no plan item. Treat it as an idea until both founders decide; if built, keep it a clearly
-  separated module that does not touch the existing gate semantics.
+- **"Presign Trade Guard"** (perps and prediction-market orders) was built on 2026-12-02/03 for the Solana Perps &
+  Prediction Markets hackathon on branch `hackathon/trade-guard`; it has no plan item yet. It is a separate module
+  (`lib/trade/`, `lib/security/rules/trade.ts`, `lib/policy/trading.ts`) and does not change the gate semantics.
+  Whether it stays in the product after the hackathon is for both founders to decide.
