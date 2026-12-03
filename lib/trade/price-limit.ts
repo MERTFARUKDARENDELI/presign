@@ -68,17 +68,6 @@ export function judgePriceLimit(o: Pick<PerpOrder, "action" | "side" | "market" 
 
 const gapBps = (limit: bigint, price: bigint, buying: boolean) => ((buying ? limit - price : price - limit) * 10_000n) / price;
 
-/**
- * How far the limit sits from the reference price, in basis points worse (negative: better), whatever the time: for
- * showing the two numbers side by side. Whether the reference counts is `judgePriceLimit`'s answer, not this one.
- * null when there is no finite limit, no side or no reference.
- */
-export function limitGapBps(o: Pick<PerpOrder, "action" | "side" | "priceLimitMicroUsd" | "priceLimitUnbounded" | "priceReference">): bigint | null {
-  const buying = buys(o);
-  if (o.priceLimitUnbounded !== false || o.priceLimitMicroUsd === null || buying === null || !o.priceReference) return null;
-  return gapBps(BigInt(o.priceLimitMicroUsd), BigInt(o.priceReference.priceMicroUsd), buying);
-}
-
 /** "12.3%" for basis points (rounded down); "more than 1,000,000%" for absurd values; "0%" for a better price. */
 export function percentOf(bps: bigint): string {
   if (bps <= 0n) return "0%";

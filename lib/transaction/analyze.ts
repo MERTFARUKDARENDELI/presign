@@ -91,9 +91,12 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   const perspectiveWallet = walletAddress ?? decoded.feePayer;
   const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet, { history: parsed.kind !== "signature" });
 
+  // One order time for the rules, the policy and the order summary: the block time when executed, now for a
+  // transaction about to be signed, unknown (null) with a durable nonce.
+  const orderTime = orderTimeMs !== undefined ? orderTimeMs : decoded.usesDurableNonce ? null : Date.now();
   const subject = { ...subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), trades: decoded.trades ?? [], tradeGaps: tradeCoverage(decoded) };
-  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId(), orderTimeMs }) : null;
-  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig, orderTimeMs });
+  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId(), orderTimeMs: orderTime }) : null;
+  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig, orderTimeMs: orderTime });
   // Context checks that need only the transaction — tokens the wallet would receive, recipients whose only contact
   // was dust — run here, so the machine gate of this API, MCP, the AI tools and the pre-sign review agree on the same
   // bytes (audit 2026-10-18, API-001). An executed transaction has nothing left to sign.
@@ -119,6 +122,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     brief,
     gate: gateFor(risk.level, risk.status, risk.signals),
     policy: report,
+    orderTimeMs: orderTime,
     demo: false,
   };
 }

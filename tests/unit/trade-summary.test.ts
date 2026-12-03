@@ -1,7 +1,7 @@
 import { VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { DOVES_AG_PRICE_FEEDS } from "@/lib/trade/doves-price";
-import { judgePriceLimit, limitGapBps } from "@/lib/trade/price-limit";
+import { judgePriceLimit } from "@/lib/trade/price-limit";
 import { assetAmount, summarizeTrades, type TradeSummaryItem } from "@/lib/trade/summary";
 import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import { decodeTransaction } from "@/lib/transaction/decoder";
@@ -22,8 +22,13 @@ const bet = (kind: string) => {
 };
 const facts = (i: TradeSummaryItem) => Object.fromEntries(i.facts.map((f) => [f.label, f.value]));
 const flagged = (i: TradeSummaryItem) => i.facts.filter((f) => f.attention).map((f) => f.label);
-const one = (trades: TradeIntent[]) => {
-  const s = summarizeTrades(trades);
+/** The analysis's order time: 2 s after the price the first perps order carries, unless a test gives one. */
+const nearRef = (trades: TradeIntent[]) => {
+  const ref = trades.find((t): t is PerpOrder => t.kind === "perp-order" && t.priceReference !== null)?.priceReference;
+  return ref ? ref.publishedAtMs + 2_000 : null;
+};
+const one = (trades: TradeIntent[], orderTimeMs: number | null = nearRef(trades)) => {
+  const s = summarizeTrades(trades, orderTimeMs);
   expect(s).toHaveLength(1);
   return s[0];
 };
@@ -37,7 +42,7 @@ describe("summarizeTrades: Jupiter Perps", () => {
       "You put in": "10 USDC",
       Leverage: "at least 4.9x (USDC input counted at $1)",
       "Worst price accepted": "$58,036.349837",
-      "Market price": "$59,220.528349 (signed by Pyth in this transaction (instruction #2), published 22:09:48 UTC); the limit lets it fill up to 1.9% worse",
+      "Market price": "$59,220.528349 (signed by Pyth in this transaction (instruction #2), published 2026-12-02 22:09:48 UTC); the limit lets it fill up to 1.9% worse",
       Owner: "9WzD…AWWM",
     });
     expect(flagged(s)).toEqual([]);
@@ -45,8 +50,18 @@ describe("summarizeTrades: Jupiter Perps", () => {
 
   it("the gap is the one the risk rule judges, whatever the time", () => {
     const o = api("short5-btc")[0] as PerpOrder;
-    const j = judgePriceLimit(o, o.priceReference!.publishedAtMs);
-    expect(j.kind === "within" && j.worseBps).toBe(limitGapBps(o));
+    const j = judgePriceLimit(o, o.priceReference!.publishedAtMs + 2_000);
+    expect(j).toMatchObject({ kind: "within", worseBps: 199n });
+    expect(facts(one([o]))["Market price"]).toContain("up to 1.9% worse");
+  });
+
+  it("a price too old for the order, or an order whose time is unknown, is shown as not compared, and flagged", () => {
+    const o = api("short5-btc")[0] as PerpOrder;
+    const stale = one([o], o.priceReference!.publishedAtMs + 600_000);
+    expect(facts(stale)["Market price"]).toBe("$59,220.528349 (signed by Pyth in this transaction (instruction #2), published 2026-12-02 22:09:48 UTC), not compared with the limit: the BTC price Pyth signed ($59,220.528349) was published 600 s before the order's time, more than the 120 s Presign accepts");
+    expect(flagged(stale)).toEqual(["Market price"]);
+    expect(facts(one([o], null))["Market price"]).toContain("not compared with the limit: when it executes is unknown");
+    expect(facts(one([o], o.priceReference!.publishedAtMs - 600_000))["Market price"]).toContain("published 600 s after the order's time");
   });
 
   it("an order without a signed price says there is nothing to compare its limit with", () => {
@@ -56,7 +71,7 @@ describe("summarizeTrades: Jupiter Perps", () => {
   it("an oracle-account price names the account and when it was read", () => {
     const o = { ...(api("long100-usdc")[0] as PerpOrder) };
     o.priceReference = { source: "jupiter-doves", instruction: null, account: DOVES_AG_PRICE_FEEDS.SOL, feedId: null, market: "SOL", priceMicroUsd: "71455182", publishedAtMs: 1_796_249_398_000, signer: null };
-    expect(facts(one([o]))["Market price"]).toBe("$71.455182 (Jupiter's oracle account FYq2…5zXh, updated 22:09:58 UTC, read at analysis); the limit lets it fill up to 2.0% worse");
+    expect(facts(one([o]))["Market price"]).toBe("$71.455182 (Jupiter's oracle account FYq2…5zXh, updated 2026-12-02 22:09:58 UTC, read at analysis); the limit lets it fill up to 2.0% worse");
     o.priceReference = { ...o.priceReference, priceMicroUsd: "80000000" };
     expect(facts(one([o]))["Market price"]).toContain("the limit is 8.8% better than this price, so the order may not fill");
   });

@@ -287,6 +287,12 @@ export interface TransactionAnalysis {
   gate: Gate;
   /** Team policy check, when a policy was supplied (its signals are already in `risk`). */
   policy?: PolicyReport | null;
+  /**
+   * When the orders execute, ms since the epoch, as the rules judged their price limits: the block time of an executed
+   * transaction, the time of analysis for one about to be signed; null when unknown (durable nonce, no block time).
+   * Absent where no analysis ran (demo data).
+   */
+  orderTimeMs?: number | null;
   demo: boolean;
 }
 

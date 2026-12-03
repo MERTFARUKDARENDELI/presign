@@ -107,6 +107,8 @@ describe("analyzeTransaction with a trading policy", () => {
     chain.doves = solDoves(7_145_518_241n, 1_796_249_398n); // $71.455182, 2 s old: the $72.884286 limit is 2.0% over it
     const ok = await analyzeTransaction(order.response.serializedTxBase64, undefined, policy({ requirePriceLimit: true }));
     expect(ok.policy?.checks[0]).toMatchObject({ rule: "tradingRequirePriceLimit", status: "pass" });
+    // The order time the rules used is returned, so the order summary judges the same price at the same time.
+    expect(ok.orderTimeMs).toBe(1_796_249_400_000);
     expect(rpcCall).toHaveBeenCalledWith("getMultipleAccounts", [[DOVES_AG_PRICE_FEEDS.SOL], { encoding: "base64", commitment: "confirmed" }]);
 
     chain.doves = solDoves(3_000_000_000n, 1_796_249_398n); // the market at $30: the limit is 142% over it
@@ -126,6 +128,7 @@ describe("analyzeTransaction with a trading policy", () => {
     chain.doves = solDoves(7_145_518_241n, BigInt(Math.floor(Date.now() / 1000)));
     const r = await analyzeTransaction(order.response.serializedTxBase64, undefined, policy({ requirePriceLimit: true }));
     expect(r.decoded.usesDurableNonce).toBe(true);
+    expect(r.orderTimeMs).toBeNull();
     expect(vi.mocked(rpcCall).mock.calls.filter(([m]) => m === "getMultipleAccounts")).toEqual([]);
     expect(r.policy?.checks[0]).toMatchObject({ rule: "tradingRequirePriceLimit", status: "unverifiable" });
   });
@@ -144,6 +147,7 @@ describe("analyzeTransaction with a trading policy", () => {
     vi.mocked(fetchExecutedTransaction).mockResolvedValue({ bytes: Buffer.from(f.transaction, "base64"), meta: f.meta, slot: f.slot, blockTime: f.blockTime } as unknown as Awaited<ReturnType<typeof fetchExecutedTransaction>>);
     const r = await analyzeTransaction(f.signature, undefined, policy({ requirePriceLimit: true }));
     expect(r.inputKind).toBe("signature");
+    expect(r.orderTimeMs).toBe(f.blockTime * 1000);
     expect(r.policy?.checks[0]).toMatchObject({ rule: "tradingRequirePriceLimit", status: "pass" });
   });
 });

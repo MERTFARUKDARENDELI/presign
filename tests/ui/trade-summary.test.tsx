@@ -91,7 +91,28 @@ describe("SigningReview: trading orders", () => {
     chain.doves = { owner: (doves.accounts as Record<string, { owner: string }>)[DOVES_AG_PRICE_FEEDS.SOL].owner, data: [b.toString("base64"), "base64"] };
     const review = await reviewOf(order.response.serializedTxBase64, OWNER);
     render(<SigningReview review={review} />);
-    expect(tradeSection()!.closest("section")!.textContent).toContain("$71.455182 (Jupiter's oracle account FYq2…5zXh, updated 22:09:58 UTC, read at analysis); the limit lets it fill up to 2.0% worse");
+    const compared = "$71.455182 (Jupiter's oracle account FYq2…5zXh, updated 2026-12-02 22:09:58 UTC, read at analysis); the limit lets it fill up to 2.0% worse";
+    expect(tradeSection()!.closest("section")!.textContent).toContain(compared);
+    cleanup();
+    // The report judges it at the same order time the analysis used (TransactionAnalysis.orderTimeMs), not at render time.
+    vi.setSystemTime(1_796_249_400_000 + 600_000);
+    render(<TransactionReport analysis={review.transaction as TransactionAnalysis} />);
+    expect(screen.getByRole("heading", { name: "Trading order" }).closest("section")!.textContent).toContain(compared);
+  });
+
+  it("a price too old for the order's time is shown as not compared, with the word Check", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_796_249_400_000);
+    const b = Buffer.from((doves.accounts as Record<string, { data: string }>)[DOVES_AG_PRICE_FEEDS.SOL].data, "base64");
+    b.writeBigUInt64LE(7_145_518_241n, 168);
+    b.writeBigInt64LE(1_796_249_398n, 177);
+    chain.doves = { owner: (doves.accounts as Record<string, { owner: string }>)[DOVES_AG_PRICE_FEEDS.SOL].owner, data: [b.toString("base64"), "base64"] };
+    const review = await reviewOf(order.response.serializedTxBase64, OWNER);
+    const analysis = review.transaction as TransactionAnalysis;
+    render(<TransactionReport analysis={{ ...analysis, orderTimeMs: (analysis.orderTimeMs ?? 0) + 600_000 }} />);
+    const dd = screen.getByText(/not compared with the limit/).closest("dd")!;
+    expect(dd.textContent).toContain("was published 602 s before the order's time, more than the 120 s Presign accepts");
+    expect(dd.textContent?.trim().startsWith("Check")).toBe(true);
   });
 
   it("a request Presign cannot verify shows no order summary", async () => {

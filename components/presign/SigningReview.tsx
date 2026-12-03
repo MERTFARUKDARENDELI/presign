@@ -162,7 +162,10 @@ export function SigningReview({ review, allowSubmit = false, onClose, external, 
   const walletChanged = connected !== null && connected !== req.walletAddress;
   const topSignals = useMemo(() => review.findings.signals.filter((s) => s.severity !== "LOW").slice(0, 6), [review]);
   // Orders Trade Guard decoded (Jupiter Perps / Prediction): shown only for a request Presign could verify.
-  const trades = useMemo(() => summarizeTrades((review.transaction as TransactionAnalysis | null)?.decoded?.trades), [review]);
+  const trades = useMemo(() => {
+    const a = review.transaction as TransactionAnalysis | null;
+    return summarizeTrades(a?.decoded?.trades, a?.orderTimeMs ?? null);
+  }, [review]);
 
   function cancel() {
     recordEvent("USER_CANCELLED", `Cancelled ${req.type.toLowerCase()} request (${level})`);

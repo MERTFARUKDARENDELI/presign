@@ -52,7 +52,7 @@ const SECTIONS = [
 export function TransactionReport({ analysis, symbols = {} }: { analysis: TransactionAnalysis; symbols?: Record<string, string> }) {
   const { decoded, effects, risk } = analysis;
   const x = explainTransaction(analysis, symbols);
-  const trades = summarizeTrades(decoded.trades);
+  const trades = summarizeTrades(decoded.trades, analysis.orderTimeMs ?? null);
   const ids = Object.fromEntries(SECTIONS.map(([key]) => [key, `report-${key}`])) as Record<(typeof SECTIONS)[number][0], string>;
 
   return (

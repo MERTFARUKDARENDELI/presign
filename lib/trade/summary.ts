@@ -1,6 +1,6 @@
 import { formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "./jupiter-perps";
-import { limitGapBps, percentOf } from "./price-limit";
+import { judgePriceLimit, percentOf } from "./price-limit";
 import type { PerpOrder, PredictionOrder, PriceReference, TradeIntent } from "./types";
 
 /**
@@ -35,7 +35,7 @@ export interface TradeSummaryItem {
 
 const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
 const short = (a: string | null) => (a ? `${a.slice(0, 4)}…${a.slice(-4)}` : "unknown");
-const utc = (ms: number) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
+const utc = (ms: number) => { const iso = new Date(ms).toISOString(); return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`; };
 
 /** "1.5 SOL" for an asset the JLP pool lists; raw units and the mint otherwise (never a guessed number of decimals). */
 export function assetAmount(mint: string | null, raw: string): string {
@@ -63,7 +63,7 @@ function referenceSource(ref: PriceReference): string {
     : `Jupiter's oracle account ${short(ref.account)}, updated ${utc(ref.publishedAtMs)}, read at analysis`;
 }
 
-function perpFacts(o: PerpOrder): TradeFact[] {
+function perpFacts(o: PerpOrder, orderTimeMs: number | null): TradeFact[] {
   const facts: TradeFact[] = [];
   if (o.sizeUsdMicro !== null) facts.push({ label: "Size", value: o.entirePosition && BigInt(o.sizeUsdMicro) === 0n ? "The whole position" : usd(o.sizeUsdMicro) });
   if (o.input) facts.push({ label: "You put in", value: assetAmount(o.input.mint, o.input.amountRaw) });
@@ -73,11 +73,17 @@ function perpFacts(o: PerpOrder): TradeFact[] {
     if (o.priceLimitUnbounded === true) facts.push({ label: "Worst price accepted", value: "Any price: the order sets no limit", attention: true });
     else if (o.priceLimitMicroUsd === null) facts.push({ label: "Worst price accepted", value: "Could not be read from the order" });
     else facts.push({ label: "Worst price accepted", value: usd(o.priceLimitMicroUsd) });
+    // The same judgement as the risk rule and the policy (judgePriceLimit, with the analysis's order time): a gap is
+    // shown only against a price current for the order. A price too old, or one whose order time is unknown, is shown
+    // as not compared, so an old signed price cannot make a limit look reasonable (security review, 2026-12-03).
     const ref = o.priceReference;
-    const gap = limitGapBps(o);
-    if (ref && gap !== null) {
+    const j = judgePriceLimit(o, orderTimeMs);
+    if (ref && (j.kind === "within" || j.kind === "beyond")) {
+      const gap = j.worseBps;
       facts.push({ label: "Market price", value: `${usd(ref.priceMicroUsd)} (${referenceSource(ref)}); ${gap > 0n ? `the limit lets it fill up to ${percentOf(gap)} worse` : gap < 0n ? `the limit is ${percentOf(-gap)} better than this price, so the order may not fill` : "the limit equals this price"}` });
-    } else if (o.priceLimitUnbounded === false) {
+    } else if (ref && j.kind === "no-reference") {
+      facts.push({ label: "Market price", value: `${usd(ref.priceMicroUsd)} (${referenceSource(ref)}), not compared with the limit: ${j.why}`, attention: true });
+    } else if (j.kind === "no-reference") {
       facts.push({ label: "Market price", value: "None to compare with: the transaction carries no price signed by Pyth, and no current price was read from Jupiter's oracle account" });
     }
   }
@@ -110,8 +116,12 @@ function predictionFacts(o: PredictionOrder): TradeFact[] {
   return facts;
 }
 
-/** One item per decoded order, in instruction order. Empty when the transaction places none that Presign decodes. */
-export function summarizeTrades(trades: readonly TradeIntent[] | undefined): TradeSummaryItem[] {
+/**
+ * One item per decoded order, in instruction order. Empty when the transaction places none that Presign decodes.
+ * `orderTimeMs`: the analysis's order time (TransactionAnalysis.orderTimeMs); null or omitted when unknown, and then no
+ * market price counts as current.
+ */
+export function summarizeTrades(trades: readonly TradeIntent[] | undefined, orderTimeMs: number | null = null): TradeSummaryItem[] {
   const seen = new Map<string, number>();
   return [...(trades ?? [])]
     .sort((a, b) => a.instruction - b.instruction)
@@ -119,7 +129,7 @@ export function summarizeTrades(trades: readonly TradeIntent[] | undefined): Tra
       const base = `${t.kind}-${t.instruction}`;
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
-      if (t.kind === "perp-order") return { key: `${base}-${n}`, venue: "Jupiter Perps", title: perpTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: perpFacts(t) };
+      if (t.kind === "perp-order") return { key: `${base}-${n}`, venue: "Jupiter Perps", title: perpTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: perpFacts(t, orderTimeMs) };
       return { key: `${base}-${n}`, venue: "Jupiter Prediction", title: `${t.action === "BUY" ? "Buy" : "Sell"} ${t.side} contracts (${t.orderType.toLowerCase()} order)`, instruction: t.instruction, viaProgram: t.cpi === true, facts: predictionFacts(t) };
     });
 }
