@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -123,6 +123,24 @@ describe("signed approval confirmations", () => {
       expect(approvalKeysFor("https://evil.example", dev)).toEqual([]);
       expect(approvalKeysFor("__proto__", dev)).toEqual([]);
     }
+  });
+
+  it("each production origin pins its own owner-generated key (plan A2-04, manual-follow-up item 14)", () => {
+    const keyId = (k: string) => Buffer.from(createHash("sha256").update(Buffer.from(k, "base64")).digest()).toString("base64url").slice(0, 16);
+    const pinned = [PRESIGN_ORIGINS.mainnet, PRESIGN_ORIGINS.devnet].map((origin) => APPROVAL_PUBLIC_KEYS[origin]);
+    for (const keys of pinned) {
+      expect(keys.length).toBeGreaterThan(0);
+      for (const k of keys) {
+        expect(Buffer.from(k, "base64").toString("base64")).toBe(k); // canonical base64, no stray characters
+        expect(Buffer.from(k, "base64")).toHaveLength(32);
+        expect(k).not.toBe(TEST_APPROVAL_PUBLIC_KEY);
+      }
+    }
+    // No key is shared between mainnet and devnet: a devnet key (or its leak) never approves a mainnet request.
+    expect(pinned[0].filter((k) => pinned[1].includes(k))).toEqual([]);
+    // The ids the owner saw when generating the keys (and the server logs); a changed key must change this test.
+    expect(APPROVAL_PUBLIC_KEYS[PRESIGN_ORIGINS.mainnet].map(keyId)).toEqual(["IdY8fe4CUDNfjvYv"]);
+    expect(APPROVAL_PUBLIC_KEYS[PRESIGN_ORIGINS.devnet].map(keyId)).toEqual(["o57lsLnaWbn7U8l8"]);
   });
 
   it("key rotation: both keys verify while both are pinned; once the old key is removed (revoked), its signatures are refused", async () => {

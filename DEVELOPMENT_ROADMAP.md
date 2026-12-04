@@ -35,7 +35,8 @@ In order. P0 items block users or production safety.
    refuses every approval there and the post-deploy check fails. Owner generates a key per project
    (`node scripts/ops/approval-key.mjs`), sets `PRESIGN_APPROVAL_SIGNING_KEY` in Vercel; one PR pins the public keys
    in `extension/src/lib/approval-keys.ts`; server and extension ship together; then a green post-deploy run and a
-   manual extension check on production. (`docs/ops/manual-follow-up.md` item 14)
+   manual extension check on production. (`docs/ops/manual-follow-up.md` item 14; 2026-12-04: keys set in Vercel and
+   pinned on `plan/a2-04-pin-approval-keys`, merge and the `configured` check remain)
 2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
