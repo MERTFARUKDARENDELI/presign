@@ -146,7 +146,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A) **[assignment unverified]** |
+| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A; lane split confirmed by both founders 2026-12-04) |
+| A8-02 real-wallet e2e | not started (new branch from `main` when it starts) | Assigned 2026-12-04, not started; test limits in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) | Tarık (Lane B) |
 | These handoff docs | `docs/project-handoff` | Reach `main` with PR #20 (base `main` since #21 was merged) | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
@@ -176,7 +177,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 ## 8. Open questions and unverified facts
 
-- **[unverified]** Which lane / items each developer takes from now on (the plan's lane split is a suggestion).
+- **Confirmed 2026-12-04:** the lane split in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) (Lane A = Mert,
+  Lane B = Tarık) was confirmed by both founders, and A8-02 (real-wallet e2e) is assigned to Tarık.
 - **[unverified]** Tarık's access to Vercel, Railway, Upstash, Anthropic, Helius and the Telegram bot.
 - **[unverified]** Which Presign instance Watchtower's public bot asks today (last observed: devnet).
 - **[unverified]** Whether `PRESIGN_SESSION_SECRET` was removed from Vercel Preview environments (owner step, item 15).
