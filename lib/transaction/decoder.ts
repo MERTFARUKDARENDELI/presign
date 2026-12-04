@@ -745,9 +745,14 @@ const PHOENIX_FAMILY = new Set([PHOENIX_PROGRAM_ID, PHOENIX_BETA_PROGRAM_ID, PHO
  * record is already there from Flight's own bytes, and the added bytes are shown, not read.
  */
 function decodePhoenixFamily(programId: string, data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn, proxiedBy: DecodedInstruction | null): DecodedInstruction | null {
-  const carried = proxiedBy?.programId === PHOENIX_FLIGHT_PROGRAM_ID && (programId === PHOENIX_PROGRAM_ID || programId === PHOENIX_BETA_PROGRAM_ID) ? proxiedBy.info._phoenixData : undefined;
+  const fromFlight = proxiedBy?.programId === PHOENIX_FLIGHT_PROGRAM_ID && (programId === PHOENIX_PROGRAM_ID || programId === PHOENIX_BETA_PROGRAM_ID);
+  const carried = fromFlight ? proxiedBy.info._phoenixData : undefined;
+  const carriedAccounts = fromFlight ? proxiedBy.info._phoenixAccounts : undefined;
   const hex = Buffer.from(data).toString("hex");
-  const forwarded = typeof carried === "string" && carried.length > 0 && hex.startsWith(carried) && hex.length - carried.length <= FLIGHT_SUFFIX_MAX * 2;
+  // The same call only when both the bytes and the accounts are the ones Flight's own instruction names: a call with
+  // other accounts (another delegate, another destination) is decoded and rated on its own.
+  const sameAccounts = typeof carriedAccounts === "string" && accounts.every((a) => a) && accounts.join(",") === carriedAccounts;
+  const forwarded = sameAccounts && typeof carried === "string" && carried.length > 0 && hex.startsWith(carried) && hex.length - carried.length <= FLIGHT_SUFFIX_MAX * 2;
   const read = forwarded ? data.subarray(0, carried.length / 2) : data;
   const d = programId === PHOENIX_EMBER_PROGRAM_ID ? decodeEmber(read, accounts) : programId === PHOENIX_FLIGHT_PROGRAM_ID ? decodeFlight(read, accounts) : decodePhoenix(programId, read, accounts);
   if (!d) return null;

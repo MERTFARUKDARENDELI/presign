@@ -249,6 +249,13 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
     signals.push({ code: `PHOENIX_WITHDRAW_NOT_OWNER:${o.instruction}`, title: "Withdrawal goes to another account", description: `This ${label} pays ${o.amountRaw === null ? "the withdrawn amount" : formatRawAmount(o.amountRaw, 6)} to ${short(o.tokenAccount)}, not to your own token account.`, severity: "HIGH", evidenceIds: [id] });
   }
 
+  // Collateral moves between the owner's own trader accounts. Phoenix's own checks are not verified, so a destination
+  // that cannot be derived from the owner's wallet is treated as someone else's.
+  if (o.action === "TRANSFER_COLLATERAL" && o.destinationTraderAccount && o.destinationIsOwners !== true) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} destination trader account`, observed: `${o.destinationTraderAccount} (owner ${o.owner ?? "unknown"})`, condition: "the destination is not a Phoenix trader account derived from the owner's wallet (PDA index below 4, subaccount below 16)" });
+    signals.push({ code: `PHOENIX_COLLATERAL_NOT_OWNER:${o.instruction}`, title: "Collateral moves to an account not shown to be yours", description: `This ${label} moves ${o.amountRaw === null ? "collateral" : `${formatRawAmount(o.amountRaw, 6)} of collateral`} to the trader account ${short(o.destinationTraderAccount)}, which Presign could not derive from your wallet. If it belongs to someone else, that collateral is theirs.`, severity: "HIGH", evidenceIds: [id] });
+  }
+
   // Price limits. Only the "any price" values are certain; a finite limit has no Phoenix market price to compare with,
   // so it is reported as unverified, never as passing.
   const prices = o.legs.map((l) => `${l.side} ${l.sizeBaseLots} lots at ${l.priceTicks === null ? "no limit" : `${l.priceTicks} ticks${l.priceMicroUsd ? ` (${usd(l.priceMicroUsd)})` : ""}`}`);

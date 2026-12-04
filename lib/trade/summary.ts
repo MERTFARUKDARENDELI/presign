@@ -135,7 +135,8 @@ function phoenixTitle(o: PhoenixIntent): string {
 /** One unit of the asset is 10^baseLotsDecimals lots; shown in lots when the market is not known. */
 function phoenixFacts(o: PhoenixIntent): TradeFact[] {
   const facts: TradeFact[] = [];
-  if (o.market || o.orderbook) facts.push({ label: "Market", value: o.market ?? `${short(o.orderbook)} (not in Presign's Phoenix market list)` });
+  if (o.market || o.orderbook) facts.push({ label: "Market", value: o.market ?? `${short(o.orderbook)} (not confirmed: not a known Phoenix market with its own spline account)`, ...(o.market ? {} : { attention: true as const }) });
+  if (o.destinationTraderAccount) facts.push({ label: "To trader account", value: o.destinationIsOwners ? `${short(o.destinationTraderAccount)} (yours)` : `${short(o.destinationTraderAccount)} (not shown to be yours)`, ...(o.destinationIsOwners ? {} : { attention: true as const }) });
   for (const [i, l] of o.legs.entries()) {
     const p = o.legs.length > 1 ? `Order ${i + 1}: ` : "";
     const price = l.priceTicks === null ? "Any price: the order sets no limit" : l.priceMicroUsd ? `${usd(l.priceMicroUsd)} (${l.priceTicks} ticks)` : `${l.priceTicks} ticks`;

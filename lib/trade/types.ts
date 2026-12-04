@@ -235,6 +235,10 @@ export interface PhoenixIntent {
   permissionBits: string | null;
   /** A permission account the instruction acts through (a delegated signer's). */
   permissionAccount: string | null;
+  /** Where a collateral transfer moves collateral to (transfer_collateral's destination, child_to_parent's parent). */
+  destinationTraderAccount: string | null;
+  /** true when that destination is one of the owner's trader accounts; null when it could not be shown to be. */
+  destinationIsOwners: true | null;
 }
 
 export type TradeIntent = PredictionOrder | PerpOrder | PhoenixIntent;

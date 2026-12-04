@@ -446,19 +446,25 @@ function draft(program: string, via: Draft["via"], instructionName: string, acti
     delegate: null,
     permissionBits: null,
     permissionAccount: null,
+    destinationTraderAccount: null,
+    destinationIsOwners: null,
   };
 }
 
 /**
- * The orderbook an instruction trades on: the account followed by that market's spline account (so a list with extra
- * accounts at the end still finds it), else the account the layout puts there.
+ * The market an instruction trades on, only when the account in the layout's orderbook slot is a known market, the next
+ * account is that market's spline, and no other known market's pair appears anywhere in the list. Anything else (a decoy
+ * pair elsewhere, a spline that does not match) leaves the market unknown rather than naming the wrong one.
  */
-function findOrderbook(accounts: Array<string | null>, fallback: number): string | null {
+function confirmedMarket(accounts: Array<string | null>, pos: number): PhoenixMarket | undefined {
+  const ob = pos >= 0 ? (accounts[pos] ?? null) : null;
+  const m = marketOf(ob);
+  if (!m || accounts[pos + 1] !== m.spline) return undefined;
   for (let i = 0; i + 1 < accounts.length; i++) {
-    const m = marketOf(accounts[i]);
-    if (m && accounts[i + 1] === m.spline) return accounts[i];
+    const other = marketOf(accounts[i]);
+    if (other && accounts[i] !== ob && accounts[i + 1] === other.spline) return undefined;
   }
-  return accounts[fallback] ?? null;
+  return m;
 }
 
 const ACTIONS: Readonly<Record<string, PhoenixAction>> = {
@@ -516,6 +522,7 @@ export function decodePhoenix(program: string, data: Uint8Array, accounts: Array
   };
   const action = ACTIONS[name] ?? null;
   const t = action ? draft(program, via, name, action) : null;
+  let market: PhoenixMarket | undefined;
   if (t) {
     t.owner = at("trader") ?? at("authority");
     t.traderAccount = at("traderAccount") ?? at("sourceTraderAccount") ?? at("childTraderAccount") ?? at("parentTraderAccount");
@@ -523,11 +530,15 @@ export function decodePhoenix(program: string, data: Uint8Array, accounts: Array
     const pa = at("permissionAccount");
     t.permissionAccount = pa && pa !== t.owner ? pa : null;
     if (accountNames.includes("orderbook")) {
-      t.orderbook = findOrderbook(accounts, accountNames.indexOf("orderbook"));
-      t.market = marketOf(t.orderbook)?.symbol ?? null;
+      const pos = accountNames.indexOf("orderbook");
+      t.orderbook = accounts[pos] ?? null;
+      market = confirmedMarket(accounts, pos);
+      t.market = market?.symbol ?? null;
     }
+    t.destinationTraderAccount = at("destinationTraderAccount") ?? at("parentTraderAccount");
+    if (t.destinationTraderAccount) t.destinationIsOwners = isOwnersTraderAccount(program, t.owner, t.destinationTraderAccount);
   }
-  const m = marketOf(t?.orderbook ?? null);
+  const m = market;
   const info: Record<string, string | null> = {};
 
   try {
@@ -782,7 +793,7 @@ export function decodeFlight(data: Uint8Array, accounts: Array<string | null>): 
     type,
     parsed: d.parsed,
     accountNames: [...FLIGHT_HEAD, ...d.accountNames],
-    info: { phoenixInstruction: d.type.slice("phoenix:".length), ...info, ...d.info, _phoenixData: Buffer.from(inner).toString("hex") },
+    info: { phoenixInstruction: d.type.slice("phoenix:".length), ...info, ...d.info, _phoenixData: Buffer.from(inner).toString("hex"), _phoenixAccounts: accounts.slice(FLIGHT_HEAD.length).every((a) => a) ? accounts.slice(FLIGHT_HEAD.length).join(",") : null },
     intent: d.intent,
   };
 }

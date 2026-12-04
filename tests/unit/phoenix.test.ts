@@ -442,6 +442,70 @@ describe("trading authority handed to another key", () => {
     expect(phoenix(d).find((t) => t.action === "DELEGATE")).toMatchObject({ cpi: true, owner: W, delegate: ATTACKER.toBase58() });
     expect(signal(d, "PHOENIX_TRADING_DELEGATED")?.severity).toBe("HIGH");
   });
+
+  it("adversarial: the recorded call has Flight's bytes but other accounts (a delegation to the attacker, not to the owner)", () => {
+    // delegate_trader carries no arguments: who receives the authority is only in the accounts.
+    const d = decode(viaFlight(delegateTrader(WALLET)), new TransactionInstruction({ programId: SystemProgram.programId, keys: [meta(ATTACKER)], data: Buffer.alloc(0) }));
+    expect(signal(d, "PHOENIX_TRADING_DELEGATED")).toBeUndefined();
+    const keys = d.accounts.map((a) => a.address);
+    const at = (k: PublicKey) => keys.indexOf(k.toBase58());
+    applyInnerInstructions(d, [{ index: 0, instructions: [{ programIdIndex: at(PHX), accounts: [PHX, LOG, GLOBAL, WALLET, TRADER, ATTACKER].map(at), data: bs58.encode(disc("delegate_trader")), stackHeight: 2 }] }], "SIMULATION");
+    expect(phoenix(d).find((t) => t.cpi)).toMatchObject({ action: "DELEGATE", delegate: ATTACKER.toBase58() });
+    expect(signal(d, "PHOENIX_TRADING_DELEGATED")?.severity).toBe("HIGH");
+  });
+
+  it("near miss: the recorded call with Flight's bytes and accounts is the same call, rated once", () => {
+    const d = decode(viaFlight(delegateTrader(ATTACKER)));
+    const keys = d.accounts.map((a) => a.address);
+    const at = (k: PublicKey) => keys.indexOf(k.toBase58());
+    applyInnerInstructions(d, [{ index: 0, instructions: [{ programIdIndex: at(PHX), accounts: [PHX, LOG, GLOBAL, WALLET, TRADER, ATTACKER].map(at), data: bs58.encode(disc("delegate_trader")), stackHeight: 2 }] }], "SIMULATION");
+    expect(phoenix(d).filter((t) => t.action === "DELEGATE")).toHaveLength(1);
+  });
+});
+
+describe("collateral transfers and the market an order names", () => {
+  const transferCollateral = (destination: PublicKey, name = "transfer_collateral") =>
+    phoenixIx(Buffer.concat([disc(name), name === "transfer_collateral" ? u64(1_000_000) : Buffer.alloc(0)]), [meta(PHX), meta(LOG), meta(GLOBAL, false, true), meta(WALLET, true), meta(TRADER, false, true), meta(destination, false, true), meta(ASSET_MAP), ...IDX.map((k) => meta(k, false, true))]);
+
+  it("collateral to another wallet's trader account is HIGH", () => {
+    const d = decode(transferCollateral(traderPda(ATTACKER)));
+    expect(phoenix(d)[0]).toMatchObject({ action: "TRANSFER_COLLATERAL", destinationTraderAccount: traderPda(ATTACKER).toBase58(), destinationIsOwners: null });
+    expect(signal(d, "PHOENIX_COLLATERAL_NOT_OWNER:0")?.severity).toBe("HIGH");
+    expect(gate(d)).toBe("block");
+    expect(summarizeTrades(d.trades)[0].facts).toEqual(expect.arrayContaining([expect.objectContaining({ label: "To trader account", attention: true })]));
+  });
+
+  it("collateral to a parent that is not the owner's is HIGH", () => {
+    expect(signal(decode(transferCollateral(traderPda(ATTACKER), "transfer_collateral_child_to_parent")), "PHOENIX_COLLATERAL_NOT_OWNER")?.severity).toBe("HIGH");
+  });
+
+  it("near miss: to the owner's own subaccount raises nothing", () => {
+    const d = decode(transferCollateral(traderPda(WALLET, 0, 1)));
+    expect(phoenix(d)[0].destinationIsOwners).toBe(true);
+    expect(signal(d, "PHOENIX_COLLATERAL_NOT_OWNER")).toBeUndefined();
+  });
+
+  const BTC = "AXFz1MuzMUBHi5UKJuK3FDCQ73o3rSzubGU2mPr4LLU7";
+  const withAccounts = (keys: ReturnType<typeof orderAccounts>) => phoenixIx(Buffer.concat([disc("place_market_order"), ioc("BUY", 15480n, 10)]), keys);
+
+  it("the market is the one in the orderbook slot with its own spline", () => {
+    expect(phoenix(decode(withAccounts(orderAccounts())))[0].market).toBe("ETH");
+  });
+
+  it("adversarial: a decoy market pair among the trader index accounts leaves the market unknown", () => {
+    const keys = orderAccounts();
+    keys.splice(6, 0, meta(new PublicKey(BTC)), meta(new PublicKey(PHOENIX_MARKETS[BTC].spline)));
+    const t = phoenix(decode(withAccounts(keys)))[0];
+    expect(t.market).toBeNull();
+    expect(t.orderbook).toBe(ETH_BOOK);
+    expect(t.legs[0].priceMicroUsd).toBeNull();
+  });
+
+  it("adversarial: a known orderbook followed by another market's spline leaves the market unknown", () => {
+    const keys = orderAccounts();
+    keys[keys.length - 1] = meta(new PublicKey(PHOENIX_MARKETS[BTC].spline), false, true);
+    expect(phoenix(decode(withAccounts(keys)))[0].market).toBeNull();
+  });
 });
 
 describe("withdrawals", () => {
@@ -547,7 +611,7 @@ describe("the order summary and the catalog", () => {
   });
 
   it("lists every Phoenix rule, and the LOW ones automated signers may not act on", () => {
-    for (const code of ["TRADE_VENUE_UNVERIFIED", "PHOENIX_TRADING_DELEGATED", "PHOENIX_NO_PRICE_LIMIT", "PHOENIX_PRICE_LIMIT_UNVERIFIED", "PHOENIX_WITHDRAW_NOT_OWNER"]) {
+    for (const code of ["TRADE_VENUE_UNVERIFIED", "PHOENIX_COLLATERAL_NOT_OWNER", "PHOENIX_TRADING_DELEGATED", "PHOENIX_NO_PRICE_LIMIT", "PHOENIX_PRICE_LIMIT_UNVERIFIED", "PHOENIX_WITHDRAW_NOT_OWNER"]) {
       expect(RULE_CATALOG.find((r) => r.code === code), code).toBeDefined();
     }
     expect(needsHumanReview("TRADE_VENUE_UNVERIFIED")).toBe(true);
