@@ -31,12 +31,10 @@ founder's review).
 
 In order. P0 items block users or production safety.
 
-1. **P0 — Production extension approvals.** Both production sites report `approvalSigning: missing`; the extension
-   refuses every approval there and the post-deploy check fails. Owner generates a key per project
-   (`node scripts/ops/approval-key.mjs`), sets `PRESIGN_APPROVAL_SIGNING_KEY` in Vercel; one PR pins the public keys
-   in `extension/src/lib/approval-keys.ts`; server and extension ship together; then a green post-deploy run and a
-   manual extension check on production. (`docs/ops/manual-follow-up.md` item 14; 2026-12-04: keys set in Vercel and
-   pinned on `plan/a2-04-pin-approval-keys`, merge and the `configured` check remain)
+1. **P0 — Production extension approvals. Done 2026-12-04.** The owner set a key per project in Vercel, PR #26
+   pinned the public keys, and on `cc309d9` both sites report `approvalSigning: "configured"` with a green
+   post-deploy run. Remaining: the manual extension check on production, part of A8-02.
+   (`docs/ops/manual-follow-up.md` item 14)
 2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
@@ -114,8 +112,8 @@ A23-11 site and pricing; legal publishing with the lawyer (A4-03/04).
 - *Scope:* Phantom (devnet + mainnet), Solflare, Backpack, Phantom + Ledger; flows connect, signMessage,
   signTransaction, signAndSend, signIn. Done = all 5 flows green on at least 3 wallets, plus Ledger.
 - *Order:* local (`node scripts/e2e/local.mjs`) and devnet first. Production / mainnet only after PROJECT_STATUS
-  known issue 1 (production `approvalSigning: missing`; owner fix in `docs/ops/manual-follow-up.md` item 14) is
-  fixed and Mert confirms the key is live.
+  known issue 1 is fixed (done 2026-12-04: both sites `approvalSigning: "configured"`) and Mert confirms the key is
+  live.
 - *Mainnet:* a fresh test wallet only, no main wallets or real assets. signAndSend only small self-transfers
   (≤ 0.01 SOL per transaction, ≤ 0.05 SOL in total); no token, NFT or authority-changing transactions.
 - *Secrets:* no seed phrases, private keys or `.env` contents in the repo, screenshots or logs.
