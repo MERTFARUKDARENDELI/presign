@@ -79,8 +79,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
   sign anyway" (one explicit confirmation) → approval bound to hash, wallet, session, expiry → wallet signs exactly
   those bytes → optional submit. Unverifiable requests: Cancel only.
 - **Extension on a third-party site:** the hook holds the wallet call, Presign's review opens, the wallet gets only
-  bytes whose approval Presign's server confirmed (Ed25519, pinned key). Currently blocked on production by the
-  missing approval key (PROJECT_STATUS known issue 1).
+  bytes whose approval Presign's server confirmed (Ed25519, pinned key). Enabled on production since 2026-12-04
+  (pinned keys, PROJECT_STATUS known issue 1); not yet tried with a real wallet there (A8-02).
 - **Team watches its multisig:** add the bot to the signers' Telegram group, `/watch <multisig>` → each new proposal's
   brief and nonce-landed votes arrive within one poll (30 s default). Polling, not enforcement.
 - **Agent / backend:** `POST /api/v1/transaction/analyze` or MCP `presign_verify_transaction` → `gate`:
