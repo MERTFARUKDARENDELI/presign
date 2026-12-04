@@ -2,7 +2,8 @@ import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
 import { assetAmount } from "@/lib/trade/summary";
-import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
+import { unboundedPrice } from "@/lib/trade/phoenix";
+import type { PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction, SolTransfer, TokenTransfer } from "@/lib/transaction/types";
 import type { RiskSignal } from "../risk";
 import type { Evidence } from "../types";
@@ -41,6 +42,7 @@ export function tradeLabel(t: TradeIntent): string {
     const what = `${t.market ?? "unknown market"} ${t.side?.toLowerCase() ?? "position"}`;
     return `${what} (${t.action.toLowerCase().replaceAll("_", " ")}) on Jupiter Perps`;
   }
+  if (t.kind === "phoenix") return phoenixLabel(t);
   return `${t.side} ${t.action.toLowerCase()} on Jupiter Prediction (market ${t.marketId})`;
 }
 
@@ -59,6 +61,8 @@ export interface TradeDeposit {
 }
 
 function depositOf(t: TradeIntent): { instruction: number; amountRaw: string; mint: string | null } | null {
+  // Phoenix keeps trust "unknown": its deposits stay with the general outflow rules (tradeDeposits needs a known venue).
+  if (t.kind === "phoenix") return null;
   if (t.kind === "perp-order") return t.input && t.inputInstruction !== null ? { instruction: t.inputInstruction, amountRaw: t.input.amountRaw, mint: t.input.mint } : null;
   return t.action === "BUY" && t.depositAmountRaw !== "0" ? { instruction: t.instruction, amountRaw: t.depositAmountRaw, mint: t.settlementMint } : null;
 }
@@ -195,12 +199,96 @@ function predictionSignals(o: PredictionOrder, at: string, ev: EvFn, signals: Ri
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Phoenix Perps (lib/trade/phoenix.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+const PHOENIX_VIA: Record<PhoenixIntent["via"], string> = { phoenix: "Phoenix Perps", flight: "Phoenix Perps (through Flight)", ember: "Phoenix Ember" };
+
+export function phoenixLabel(t: PhoenixIntent): string {
+  const market = t.market ?? "unknown market";
+  const side = t.legs.length === 1 ? ` ${t.legs[0].side.toLowerCase()}` : "";
+  const what: Record<PhoenixIntent["action"], string> = {
+    ORDER: `${market}${side} (${(t.orderType ?? "order").toLowerCase().replace("_", "-")} order)`,
+    MULTI_ORDER: `${market} limit orders (${t.legs.length})`,
+    TRIGGER_ORDER: `${market} stop-loss / take-profit`,
+    CANCEL: `${t.market ? `${market} ` : ""}order cancel`,
+    DEPOSIT: "collateral deposit",
+    WITHDRAW: "collateral withdrawal",
+    TRANSFER_COLLATERAL: "collateral transfer between trader accounts",
+    DELEGATE: "trading permission",
+    REGISTER: "trader account setup",
+  };
+  return `${what[t.action]} on ${PHOENIX_VIA[t.via]}`;
+}
+
+/** Grants that let another key trade for the owner; null when the instruction grants nothing to anyone else. */
+function phoenixGrant(t: PhoenixIntent): string | null {
+  if (t.instructionName === "set_permission_delegated") return "set_permission_delegated, whose arguments Presign does not read: who receives which permission is unknown";
+  if (t.instructionName === "delegate_trader") return t.delegate !== null && t.delegate === t.owner ? null : `delegate_trader: new position authority ${t.delegate ?? "unresolved"}`;
+  if (t.instructionName === "set_permission") return t.permissionBits === "0" || (t.delegate !== null && t.delegate === t.owner) ? null : `set_permission: permission bits ${t.permissionBits ?? "?"} for ${t.delegate ?? "an unresolved key"}`;
+  return null;
+}
+
+function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string) => boolean, durableNonce: boolean, ev: EvFn, signals: RiskSignal[]) {
+  const label = phoenixLabel(o);
+
+  // Trading authority handed to another key: like the pre-signed approvals in the Drift case, whoever holds it can
+  // trade the account's collateral away later, without the owner signing again.
+  if (o.action === "DELEGATE") {
+    const grant = phoenixGrant(o);
+    if (grant) {
+      const id = ev({ source: "TRANSACTION_DECODER", label: `${at} trading authority`, observed: `${grant}; owner ${o.owner ?? "unresolved"}${durableNonce ? "; signed with a durable nonce" : ""}`, condition: "trading authority over the owner's Phoenix account goes to a key that is not the owner's own" });
+      signals.push({ code: `PHOENIX_TRADING_DELEGATED:${o.instruction}`, title: "Hands trading on your Phoenix account to another key", description: `This transaction lets ${o.delegate ? short(o.delegate) : "another key"} place orders${o.instructionName === "set_permission" ? " or act with the granted permissions" : ""} on your Phoenix Perps account without your signature. Whoever holds that key can trade your collateral away.${durableNonce ? " It uses a durable nonce, so the grant can be submitted long after you sign it." : ""} Only continue if you set this up yourself and know that key.`, severity: durableNonce ? "CRITICAL" : "HIGH", evidenceIds: [id] });
+    }
+    return;
+  }
+
+  if (o.action === "WITHDRAW" && o.tokenAccountIsOwnerAta === false && o.tokenAccount && !ownedByWallet(o.tokenAccount)) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} destination`, observed: `${o.tokenAccount} (expected the owner's ${o.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? "USDC" : "Phoenix USD"} token account)`, condition: "a withdrawal pays to an account that is not the owner's associated token account" });
+    signals.push({ code: `PHOENIX_WITHDRAW_NOT_OWNER:${o.instruction}`, title: "Withdrawal goes to another account", description: `This ${label} pays ${o.amountRaw === null ? "the withdrawn amount" : formatRawAmount(o.amountRaw, 6)} to ${short(o.tokenAccount)}, not to your own token account.`, severity: "HIGH", evidenceIds: [id] });
+  }
+
+  // Collateral moves between the owner's own trader accounts. Phoenix's own checks are not verified, so a destination
+  // that cannot be derived from the owner's wallet is treated as someone else's.
+  if (o.action === "TRANSFER_COLLATERAL" && o.destinationTraderAccount && o.destinationIsOwners !== true) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} destination trader account`, observed: `${o.destinationTraderAccount} (owner ${o.owner ?? "unknown"})`, condition: "the destination is not a Phoenix trader account derived from the owner's wallet (PDA index below 4, subaccount below 16)" });
+    signals.push({ code: `PHOENIX_COLLATERAL_NOT_OWNER:${o.instruction}`, title: "Collateral moves to an account not shown to be yours", description: `This ${label} moves ${o.amountRaw === null ? "collateral" : `${formatRawAmount(o.amountRaw, 6)} of collateral`} to the trader account ${short(o.destinationTraderAccount)}, which Presign could not derive from your wallet. If it belongs to someone else, that collateral is theirs.`, severity: "HIGH", evidenceIds: [id] });
+  }
+
+  // Price limits. Only the "any price" values are certain; a finite limit has no Phoenix market price to compare with,
+  // so it is reported as unverified, never as passing.
+  const prices = o.legs.map((l) => `${l.side} ${l.sizeBaseLots} lots at ${l.priceTicks === null ? "no limit" : `${l.priceTicks} ticks${l.priceMicroUsd ? ` (${usd(l.priceMicroUsd)})` : ""}`}`);
+  if ((o.action === "ORDER" || o.action === "MULTI_ORDER") && o.legs.length > 0) {
+    if (o.priceLimitUnbounded === true) {
+      const id = ev({ source: "TRANSACTION_DECODER", label: `${at} price limit`, observed: prices.join("; "), condition: "no price, a buy limit of u64::MAX or a sell limit of 0: no price is rejected" });
+      signals.push({ code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: o.reduceOnly ? "Reduces at any price" : "Fills at any price", description: `The ${label} sets no worst acceptable price: it fills against whatever the order book offers.`, severity: o.reduceOnly ? "LOW" : "MEDIUM", evidenceIds: [id] });
+      return;
+    }
+  }
+  const exec = o.triggers.map((t) => `${t.side} ${t.orderKind} when the price goes ${t.direction.toLowerCase()} ${t.triggerTicks} ticks, executing at ${t.executionTicks} ticks${t.executionMicroUsd ? ` (${usd(t.executionMicroUsd)})` : ""}`);
+  const anyPriceTrigger = o.triggers.some((t) => unboundedPrice(t.side, t.executionTicks));
+  if (anyPriceTrigger) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} trigger execution price`, observed: exec.join("; "), condition: "a buy at u64::MAX or a sell at 0 when triggered: no price is rejected" });
+    signals.push({ code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: "Trigger executes at any price", description: `When it fires, the ${label} closes at whatever the order book offers.`, severity: "LOW", evidenceIds: [id] });
+  }
+  const finite = o.legs.some((l) => l.priceTicks !== null && !unboundedPrice(l.side, l.priceTicks)) || o.triggers.some((t) => !unboundedPrice(t.side, t.executionTicks));
+  if (finite && (o.action === "ORDER" || o.action === "MULTI_ORDER" || o.action === "TRIGGER_ORDER")) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} price limit`, observed: [...prices, ...exec].join("; "), condition: "no current market price for Phoenix markets to compare the limit with" });
+    signals.push({ code: `PHOENIX_PRICE_LIMIT_UNVERIFIED:${o.instruction}`, title: "Price limit not checked against the market", description: `The ${label} sets a price limit, but Presign has no current Phoenix market price to compare it with: a limit far worse than the market would not be caught. Check the price yourself.`, severity: "LOW", evidenceIds: [id] });
+  }
+}
+
 /** Rules on the orders themselves (decoder facts; no simulation needed). Only orders the wallet owns are rated. */
 export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null): void {
   for (const t of decoded.trades ?? []) {
-    if (t.owner !== wallet) continue;
-    const at = `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""} ${t.kind === "perp-order" ? `Jupiter Perps ${t.instructionName}` : `Jupiter Prediction ${t.instructionName}`}`;
+    // A Phoenix grant whose signer could not be read is rated anyway: missing data never clears a delegation.
+    const unattributedGrant = t.kind === "phoenix" && t.action === "DELEGATE" && t.owner === null;
+    if (t.owner !== wallet && !unattributedGrant) continue;
+    const venue = t.kind === "perp-order" ? "Jupiter Perps" : t.kind === "phoenix" ? PHOENIX_VIA[t.via] : "Jupiter Prediction";
+    const at = `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""} ${venue} ${t.instructionName}`;
     if (t.kind === "perp-order") perpSignals(t, at, ownedByWallet, ev, signals, orderTimeMs);
+    else if (t.kind === "phoenix") phoenixSignals(t, at, ownedByWallet, decoded.usesDurableNonce === true, ev, signals);
     else predictionSignals(t, at, ev, signals);
   }
 }

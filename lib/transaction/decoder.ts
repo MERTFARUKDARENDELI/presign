@@ -36,6 +36,7 @@ import { decodeJupiterDoves } from "@/lib/trade/jupiter-doves";
 import { decodeJupiterPerps, linkPreSwaps } from "@/lib/trade/jupiter-perps";
 import { lazerReferences, referenceFor } from "@/lib/trade/pyth-lazer";
 import { decodeJupiterPrediction } from "@/lib/trade/jupiter-prediction";
+import { decodeEmber, decodeFlight, decodePhoenix, FLIGHT_SUFFIX_MAX, PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID, PHOENIX_PROGRAM_ID } from "@/lib/trade/phoenix";
 import type {
   DecodedAccountMeta,
   DecodedInstruction,
@@ -246,6 +247,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(cix.data, accountKeys, index, out, base);
       else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(cix.data, accountKeys, index, out, base);
       else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(cix.data, accountKeys, base);
+      else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, cix.data, accountKeys, index, out, base, null);
       else if (programId === ED25519_PROGRAM_ID) {
         const e = decodeEd25519(cix.data, index, (i) => msg.compiledInstructions[i]?.data ?? null, (bytes) => new PublicKey(bytes).toBase58());
         // A signed oracle price this check covers becomes the reference perps price limits are judged against.
@@ -349,6 +351,7 @@ export function decodeInnerRaw(
     else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(data, accounts, parentIndex, scratch, base);
     else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(data, accounts, parentIndex, scratch, base);
     else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(data, accounts, base);
+    else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, data, accounts, parentIndex, scratch, base, out.instructions.find((i) => i.index === parentIndex) ?? null);
   } catch {
     decoded = null;
   }
@@ -730,6 +733,31 @@ function decodePerps(data: Uint8Array, accounts: Array<string | null>, index: nu
   const d = decodeJupiterPerps(data, accounts);
   if (!d) return null;
   if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index, inputInstruction: d.order.input ? index : null });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+const PHOENIX_FAMILY = new Set([PHOENIX_PROGRAM_ID, PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID]);
+
+/**
+ * Phoenix Perps and the programs its retail flow uses (Ember, Flight): names every known instruction; what a trader
+ * asks for becomes a Trade Guard record. `proxiedBy`: for a call recorded inside a top-level instruction, that
+ * instruction. When it is Flight and this call carries the bytes Flight forwards (plus the few Flight adds), the
+ * record is already there from Flight's own bytes, and the added bytes are shown, not read.
+ */
+function decodePhoenixFamily(programId: string, data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn, proxiedBy: DecodedInstruction | null): DecodedInstruction | null {
+  const fromFlight = proxiedBy?.programId === PHOENIX_FLIGHT_PROGRAM_ID && (programId === PHOENIX_PROGRAM_ID || programId === PHOENIX_BETA_PROGRAM_ID);
+  const carried = fromFlight ? proxiedBy.info._phoenixData : undefined;
+  const carriedAccounts = fromFlight ? proxiedBy.info._phoenixAccounts : undefined;
+  const hex = Buffer.from(data).toString("hex");
+  // The same call only when both the bytes and the accounts are the ones Flight's own instruction names: a call with
+  // other accounts (another delegate, another destination) is decoded and rated on its own.
+  const sameAccounts = typeof carriedAccounts === "string" && accounts.every((a) => a) && accounts.join(",") === carriedAccounts;
+  const forwarded = sameAccounts && typeof carried === "string" && carried.length > 0 && hex.startsWith(carried) && hex.length - carried.length <= FLIGHT_SUFFIX_MAX * 2;
+  const read = forwarded ? data.subarray(0, carried.length / 2) : data;
+  const d = programId === PHOENIX_EMBER_PROGRAM_ID ? decodeEmber(read, accounts) : programId === PHOENIX_FLIGHT_PROGRAM_ID ? decodeFlight(read, accounts) : decodePhoenix(programId, read, accounts);
+  if (!d) return null;
+  if (forwarded && hex.length > carried.length) d.info.flightAppended = hex.slice(carried.length);
+  if (d.intent && !forwarded) (out.trades ??= []).push({ ...d.intent, instruction: index });
   return base(d.type, d.parsed, d.accountNames, d.info);
 }
 

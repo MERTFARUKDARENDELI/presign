@@ -1,7 +1,7 @@
 import { formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "./jupiter-perps";
 import { judgePriceLimit, percentOf } from "./price-limit";
-import type { PerpOrder, PredictionOrder, PriceReference, TradeIntent } from "./types";
+import type { PerpOrder, PhoenixIntent, PredictionOrder, PriceReference, TradeIntent } from "./types";
 
 /**
  * Trade Guard's order summary for the review card and the transaction report: what each decoded order asks for, in
@@ -23,7 +23,7 @@ export interface TradeFact {
 export interface TradeSummaryItem {
   /** Stable React key: venue, instruction and position among that instruction's orders. */
   key: string;
-  venue: "Jupiter Perps" | "Jupiter Prediction";
+  venue: "Jupiter Perps" | "Jupiter Prediction" | "Phoenix Perps";
   /** "Open or add to: SOL long", "Buy YES contracts (market order)". */
   title: string;
   /** Top-level instruction (for a CPI, the one that made the call). */
@@ -116,6 +116,48 @@ function predictionFacts(o: PredictionOrder): TradeFact[] {
   return facts;
 }
 
+function phoenixTitle(o: PhoenixIntent): string {
+  const market = o.market ?? "unknown market";
+  const leg = o.legs.length === 1 ? o.legs[0] : null;
+  switch (o.action) {
+    case "ORDER": return `${leg?.side === "BUY" ? "Buy" : "Sell"} ${market} (${o.orderType === "MARKET" ? "market" : o.orderType === "POST_ONLY" ? "post-only" : "limit"} order${o.reduceOnly ? ", reduce-only" : ""})`;
+    case "MULTI_ORDER": return `${o.legs.length} limit orders on ${market}`;
+    case "TRIGGER_ORDER": return `Stop-loss / take-profit on ${market}`;
+    case "CANCEL": return `Cancel orders${o.market ? ` on ${market}` : ""}`;
+    case "DEPOSIT": return o.via === "ember" ? "Swap USDC into Phoenix's USD token" : "Deposit collateral";
+    case "WITHDRAW": return o.via === "ember" ? "Swap Phoenix's USD token back to USDC" : "Withdraw collateral";
+    case "TRANSFER_COLLATERAL": return "Move collateral between trader accounts";
+    case "DELEGATE": return "Grant trading permission";
+    case "REGISTER": return "Set up a trader account";
+  }
+}
+
+/** One unit of the asset is 10^baseLotsDecimals lots; shown in lots when the market is not known. */
+function phoenixFacts(o: PhoenixIntent): TradeFact[] {
+  const facts: TradeFact[] = [];
+  if (o.market || o.orderbook) facts.push({ label: "Market", value: o.market ?? `${short(o.orderbook)} (not confirmed: not a known Phoenix market with its own spline account)`, ...(o.market ? {} : { attention: true as const }) });
+  if (o.destinationTraderAccount) facts.push({ label: "To trader account", value: o.destinationIsOwners ? `${short(o.destinationTraderAccount)} (yours)` : `${short(o.destinationTraderAccount)} (not shown to be yours)`, ...(o.destinationIsOwners ? {} : { attention: true as const }) });
+  for (const [i, l] of o.legs.entries()) {
+    const p = o.legs.length > 1 ? `Order ${i + 1}: ` : "";
+    const price = l.priceTicks === null ? "Any price: the order sets no limit" : l.priceMicroUsd ? `${usd(l.priceMicroUsd)} (${l.priceTicks} ticks)` : `${l.priceTicks} ticks`;
+    const unbounded = l.priceTicks === null || (l.side === "BUY" ? BigInt(l.priceTicks) === 18_446_744_073_709_551_615n : BigInt(l.priceTicks) === 0n);
+    facts.push({ label: `${p}${l.side === "BUY" ? "Buy" : "Sell"} size`, value: `${l.sizeBaseLots} base lots` });
+    facts.push({ label: `${p}Worst price accepted`, value: unbounded && l.priceTicks !== null ? `${price}: stops nothing` : price, ...(unbounded ? { attention: true as const } : {}) });
+  }
+  if (o.quoteLotsBudget !== null) facts.push({ label: "Spend at most", value: usd(o.quoteLotsBudget) });
+  if (o.legs.length > 0 && o.action !== "TRIGGER_ORDER") facts.push({ label: "Market price", value: "None to compare with: Presign reads no Phoenix market price, so the limit is not checked", attention: true });
+  for (const t of o.triggers) facts.push({ label: "Trigger", value: `${t.side === "BUY" ? "buy" : "sell"} (${t.orderKind === "IOC" ? "market" : "limit"}) when the price goes ${t.direction.toLowerCase()} ${t.triggerMicroUsd ? usd(t.triggerMicroUsd) : `${t.triggerTicks} ticks`}, at ${t.executionMicroUsd ? usd(t.executionMicroUsd) : `${t.executionTicks} ticks`}` });
+  if (o.amountRaw !== null) facts.push({ label: o.action === "WITHDRAW" ? "Amount out" : "Amount", value: `${formatRawAmount(o.amountRaw, 6)} ${o.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? "USDC" : "Phoenix USD"}` });
+  if (o.tokenAccount) {
+    const whose = o.tokenAccountIsOwnerAta === true ? "the owner's own token account" : o.tokenAccountIsOwnerAta === false ? "NOT the owner's own token account" : "not checked against the owner";
+    facts.push({ label: o.action === "WITHDRAW" ? "Pays out to" : "Taken from", value: `${short(o.tokenAccount)} (${whose})`, ...(o.action === "WITHDRAW" && o.tokenAccountIsOwnerAta === false ? { attention: true as const } : {}) });
+  }
+  if (o.action === "DELEGATE") facts.push({ label: "Receives trading authority", value: o.delegate ? `${short(o.delegate)}${o.delegate === o.owner ? " (the owner itself)" : ""}` : "Could not be read", ...(o.delegate !== o.owner ? { attention: true as const } : {}) });
+  if (o.permissionBits !== null) facts.push({ label: "Permission bits", value: o.permissionBits });
+  facts.push({ label: "Owner", value: short(o.owner) });
+  return facts;
+}
+
 /**
  * One item per decoded order, in instruction order. Empty when the transaction places none that Presign decodes.
  * `orderTimeMs`: the analysis's order time (TransactionAnalysis.orderTimeMs); null or omitted when unknown, and then no
@@ -130,6 +172,7 @@ export function summarizeTrades(trades: readonly TradeIntent[] | undefined, orde
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
       if (t.kind === "perp-order") return { key: `${base}-${n}`, venue: "Jupiter Perps", title: perpTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: perpFacts(t, orderTimeMs) };
+      if (t.kind === "phoenix") return { key: `${base}-${n}`, venue: "Phoenix Perps", title: phoenixTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: phoenixFacts(t) };
       return { key: `${base}-${n}`, venue: "Jupiter Prediction", title: `${t.action === "BUY" ? "Buy" : "Sell"} ${t.side} contracts (${t.orderType.toLowerCase()} order)`, instruction: t.instruction, viaProgram: t.cpi === true, facts: predictionFacts(t) };
     });
 }

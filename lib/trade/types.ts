@@ -142,4 +142,103 @@ export interface PriceReference {
   signer: string | null;
 }
 
-export type TradeIntent = PredictionOrder | PerpOrder;
+/** What a Phoenix Perps instruction asks the exchange to do for a trader. */
+export type PhoenixAction =
+  | "ORDER"
+  | "MULTI_ORDER"
+  | "TRIGGER_ORDER"
+  | "CANCEL"
+  | "DEPOSIT"
+  | "WITHDRAW"
+  | "TRANSFER_COLLATERAL"
+  | "DELEGATE"
+  | "REGISTER";
+
+/** One price level of a Phoenix order: a single order, or one leg of a multi-limit order. */
+export interface PhoenixOrderLeg {
+  side: "BUY" | "SELL";
+  /** Limit price in ticks; null for an immediate-or-cancel order that names none (it fills at any price). */
+  priceTicks: string | null;
+  /** The same limit in micro-USD per unit of the asset; null when the market is not in PHOENIX_MARKETS or no limit. */
+  priceMicroUsd: string | null;
+  /** Size in base lots (0 for an immediate-or-cancel order sized in quote lots only). */
+  sizeBaseLots: string;
+}
+
+/** A trigger (stop-loss / take-profit) a Phoenix instruction places. Prices in ticks and, when known, micro-USD. */
+export interface PhoenixTrigger {
+  /** Fires when the market price goes above or below `triggerTicks`. */
+  direction: "ABOVE" | "BELOW";
+  side: "BUY" | "SELL";
+  orderKind: "IOC" | "LIMIT";
+  triggerTicks: string;
+  executionTicks: string;
+  triggerMicroUsd: string | null;
+  executionMicroUsd: string | null;
+}
+
+/**
+ * A Phoenix Perps instruction a trader signs (lib/trade/phoenix.ts): an order, a cancel, a trigger, a collateral move, a
+ * grant of trading authority. Read from the instruction bytes and the accounts it names; prices and sizes stay in the
+ * exchange's own units, converted only for a market in PHOENIX_MARKETS.
+ */
+export interface PhoenixIntent {
+  kind: "phoenix";
+  venue: "phoenix-perps";
+  /** Top-level instruction index; for a CPI, the top-level instruction that invoked it. */
+  instruction: number;
+  cpi?: boolean;
+  /** The program called: Phoenix (production or beta), or Ember, which swaps USDC and Phoenix's USD token. */
+  program: string;
+  /**
+   * "flight": wrapped in Phoenix's Flight proxy (proxy_instruction), which forwards the Phoenix instruction it carries.
+   * "ember": Ember's own deposit (USDC in) or withdraw (USDC out).
+   */
+  via: "phoenix" | "flight" | "ember";
+  /** Phoenix's instruction name, e.g. "place_market_order". */
+  instructionName: string;
+  action: PhoenixAction;
+  /** The signer the instruction acts for (trader, trader wallet or permission authority). null when unresolved. */
+  owner: string | null;
+  traderAccount: string | null;
+  /**
+   * True when `traderAccount` is the program address ["trader", owner, [pda index, subaccount]] for a small index;
+   * null when not found that way (a delegated authority's, or a larger index). Never false: absence proves nothing.
+   */
+  traderAccountIsOwners: true | null;
+  /** The market's symbol ("ETH"); null when the orderbook is not in PHOENIX_MARKETS or the action names none. */
+  market: string | null;
+  orderbook: string | null;
+  orderType: "MARKET" | "LIMIT" | "POST_ONLY" | null;
+  /** The orders placed: one leg, or several for a multi-limit order. Empty for anything that places none. */
+  legs: PhoenixOrderLeg[];
+  /** An immediate-or-cancel order's quote budget (quote lots = micro-USD); null when it names none. */
+  quoteLotsBudget: string | null;
+  /**
+   * True when a market order cannot be stopped by its price: it names no limit, or a buy limit of u64::MAX / a sell
+   * limit of 0. False when it carries a finite limit; null when it places no market order.
+   */
+  priceLimitUnbounded: boolean | null;
+  reduceOnly: boolean | null;
+  triggers: PhoenixTrigger[];
+  /** Collateral moved, raw units of `mint` (6 decimals). null when none, when unstated or when it could not be read. */
+  amountRaw: string | null;
+  /** Phoenix's USD token for Phoenix itself, USDC for Ember. */
+  mint: string | null;
+  /** The token account a deposit takes from or a withdrawal pays to. */
+  tokenAccount: string | null;
+  /** Whether `tokenAccount` is the owner's associated token account for `mint`. null when unknown. */
+  tokenAccountIsOwnerAta: boolean | null;
+  /** Who receives trading authority (delegate_trader's new position authority, set_permission's user). */
+  delegate: string | null;
+  /** set_permission's permission bits, as a decimal string. */
+  permissionBits: string | null;
+  /** A permission account the instruction acts through (a delegated signer's). */
+  permissionAccount: string | null;
+  /** Where a collateral transfer moves collateral to (transfer_collateral's destination, child_to_parent's parent). */
+  destinationTraderAccount: string | null;
+  /** true when that destination is one of the owner's trader accounts; null when it could not be shown to be. */
+  destinationIsOwners: true | null;
+}
+
+export type TradeIntent = PredictionOrder | PerpOrder | PhoenixIntent;
