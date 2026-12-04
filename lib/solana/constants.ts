@@ -83,7 +83,33 @@ export const KNOWN_PROGRAMS: Record<string, KnownProgram> = {
   ...Object.fromEntries(Object.entries(VECTOR_PROGRAMS).map(([id, scheme]) => [id, { name: `Blueshift Vector (${scheme})`, trust: "known" as const }])),
 };
 
+export interface UndecodedTradingVenue {
+  /** Shown in place of "Unknown program". */
+  name: string;
+  /** Where the address comes from; every entry was also read on mainnet as an executable, upgradeable program. */
+  source: string;
+}
+
+/**
+ * Trading venues Presign recognizes by address but does not decode yet. Recognition is a name only: these programs
+ * keep trust "unknown", so every rule about what simulation cannot prove (durable nonce, CPI Guard, simulation
+ * evasion, IDL-only decoding) still applies, and their calls raise TRADE_VENUE_NOT_DECODED, which an automated signer
+ * may not act on alone (lib/agent/gate.ts). Addresses read 2026-12-04.
+ */
+export const UNDECODED_TRADING_VENUES: Readonly<Record<string, UndecodedTradingVenue>> = {
+  EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih: { name: "Phoenix Perps", source: "PHOENIX_PROGRAM_ADDRESS in Phoenix's SDK (Ellipsis-Labs/rise-public)" },
+  phDEVv4w6BcfkLrLNeXr8HhhgQxnxziVGXpGPcaadMf: { name: "Phoenix Perps (beta)", source: "BETA_PHOENIX_PROGRAM_ADDRESS in Phoenix's SDK (Ellipsis-Labs/rise-public)" },
+  DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH: { name: "DFlow order router", source: "DFlow's router, which World's and Kalshi's prediction-market bets go through; IDL published on chain" },
+  prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM: { name: "World prediction market", source: "third-party research (chainstacklabs/world-xyz-research); World publishes no IDL" },
+};
+
+export function undecodedTradingVenue(programId: string): UndecodedTradingVenue | undefined {
+  return Object.hasOwn(UNDECODED_TRADING_VENUES, programId) ? UNDECODED_TRADING_VENUES[programId] : undefined;
+}
+
 export function programInfo(programId: string): KnownProgram {
   if (programId && programId === guardProgramId()) return { name: "Presign Guard", trust: "known" };
-  return KNOWN_PROGRAMS[programId] ?? { name: "Unknown program", trust: "unknown" };
+  if (Object.hasOwn(KNOWN_PROGRAMS, programId)) return KNOWN_PROGRAMS[programId];
+  const venue = undecodedTradingVenue(programId);
+  return venue ? { name: venue.name, trust: "unknown" } : { name: "Unknown program", trust: "unknown" };
 }

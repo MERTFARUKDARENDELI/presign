@@ -10,13 +10,15 @@ import type { AnalysisStatus } from "@/lib/security/types";
 export type Gate = "block" | "require_human_review" | "no_known_risk";
 
 /**
- * LOW signals an automated signer must not act on alone: an unverified program, SOL paid into new accounts,
+ * LOW signals an automated signer must not act on alone: an unverified program or a trading venue whose orders are
+ * not decoded, SOL paid into new accounts,
  * authority or configuration that moves (even within the multisig or to its own guard), actions scheduled to run
  * later, upgraded program code, hidden amounts, a failed simulation. LOW tells a human "read this"; for a machine
  * it means "a human decides". Codes match by prefix (rules suffix them with an index, mint or address).
  */
 export const LOW_SIGNALS_NEEDING_REVIEW = [
   "TX_UNKNOWN_PROGRAM",
+  "TRADE_VENUE_NOT_DECODED",
   "TX_RENT_DEPOSIT",
   "TX_SIMULATION_FAILED",
   "TX_TOKEN2022_CONFIDENTIAL",
