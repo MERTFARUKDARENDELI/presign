@@ -23,7 +23,7 @@
 //   E2E_INSTANCE   "local" (default, http://localhost:3000) or "production" (devnet requests → presign-devnet.vercel.app)
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,6 +69,20 @@ async function buildTx(kind) {
   return (served[kind] = serialize(t));
 }
 
+// Sign In With Solana (plan A8-02 flow "signIn"): the site's input, and the text the standard says a wallet signs for it
+// (@solana/wallet-standard-util createSignInMessageText), written out here independently of the extension's copy.
+const SIGN_IN = { domain: `localhost:${DAPP_PORT}`, address: wallet.toBase58(), statement: "Sign in to the Presign e2e test dApp", uri: `http://localhost:${DAPP_PORT}/`, version: "1", chainId: "devnet", nonce: "e2e5f3a91c", issuedAt: "2026-12-04T00:00:00.000Z" };
+const SIGN_IN_TEXT = `${SIGN_IN.domain} wants you to sign in with your Solana account:
+${SIGN_IN.address}
+
+${SIGN_IN.statement}
+
+URI: ${SIGN_IN.uri}
+Version: ${SIGN_IN.version}
+Chain ID: ${SIGN_IN.chainId}
+Nonce: ${SIGN_IN.nonce}
+Issued At: ${SIGN_IN.issuedAt}`;
+
 // ---------------------------------------------------------------- test dApp
 const dappHtml = `<!doctype html><meta charset="utf-8"><title>Test dApp</title><script>
 // The first site script: tries to (re)start Presign's handshake and listens for anything that carries a secret.
@@ -99,10 +113,29 @@ class FakeWallet {
   get chains() { return ["solana:devnet"]; }
   get accounts() { return this.#accounts; }
   get features() { return {
-    "standard:connect": { version: "1.0.0", connect: async () => ({ accounts: this.#accounts }) },
+    "standard:connect": { version: "1.0.0", connect: async () => (window.__walletCalls.push({ method: "connect" }), { accounts: this.#accounts }) },
     "solana:signTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signTransaction: this.#signTx },
+    "solana:signAndSendTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signAndSendTransaction: this.#signSend },
     "solana:signMessage": { version: "1.0.0", signMessage: this.#signMsg },
+    "solana:signIn": { version: "1.0.0", signIn: this.#signIn },
   }; }
+  // "Sends" nothing: records the bytes it was given and answers a fixed signature, as a wallet's broadcast would.
+  #signSend = async (...inputs) => { for (const i of inputs) window.__walletCalls.push({ method: "signAndSendTransaction", b64: btoa(String.fromCharCode(...i.transaction)) });
+    return inputs.map(() => ({ signature: new Uint8Array(64).fill(9) })); };
+  // Builds the standard's text from the input it receives (as a real wallet does) and signs it with the test key;
+  // window.__signInTamper makes it sign something else, as a dishonest or buggy wallet could.
+  #signIn = async (...inputs) => { const key = await crypto.subtle.importKey("pkcs8", new Uint8Array([${TEST_PKCS8}]), { name: "Ed25519" }, false, ["sign"]);
+    return Promise.all(inputs.map(async (i) => {
+      window.__walletCalls.push({ method: "signIn" });
+      let t = i.domain + " wants you to sign in with your Solana account:\\n" + (i.address ?? this.#accounts[0].address);
+      if (i.statement) t += "\\n\\n" + i.statement;
+      const f = [["URI", i.uri], ["Version", i.version], ["Chain ID", i.chainId], ["Nonce", i.nonce], ["Issued At", i.issuedAt], ["Expiration Time", i.expirationTime], ["Not Before", i.notBefore], ["Request ID", i.requestId]].filter(([, v]) => v).map(([k, v]) => k + ": " + v);
+      if (f.length) t += "\\n\\n" + f.join("\\n");
+      if (window.__signInTamper) t += "\\nTransfer all funds";
+      const signedMessage = new TextEncoder().encode(t);
+      window.__signedInText = t;
+      return { account: this.#accounts[0], signedMessage, signature: new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, signedMessage)) };
+    })); };
   // Fills the wallet's signature slot (index 1: the fee payer is index 0).
   #signTx = async (...inputs) => { window.__walletCalls.push({ method: "signTransaction", b64: btoa(String.fromCharCode(...inputs[0].transaction)) });
     if (window.__hold) await window.__hold; // the wallet's window stays open while the test needs it to
@@ -216,13 +249,19 @@ window.run = (kind, opts) => {
   const slot = opts.slot || "__result";
   window[slot] = null;
   const w = wallets[0], account = w.accounts[0];
-  const p = kind === "message"
+  const p = kind === "connect"
+    ? w.features["standard:connect"].connect()
+    : kind === "signIn"
+    ? w.features["solana:signIn"].signIn(${JSON.stringify(SIGN_IN)})
+    : kind === "message"
     ? w.features["solana:signMessage"].signMessage({ account, message: new TextEncoder().encode("Sign in to test dApp\\nNonce: 8f3a2c91\\nIssued At: 2026-10-04T00:00:00Z") })
     : (opts.againFrom ? Promise.resolve(window.__txOf[opts.againFrom]) : fetch("/tx/" + kind).then((r) => r.text())).then((tx) => {
         window.__txOf[slot] = tx;
         const bytes = b64(tx);
         const out = opts.via === "injected"
           ? window.solana.signTransaction({ serialize: () => Reflect.apply(__realFrom, Uint8Array, [bytes]) })
+          : opts.send
+          ? w.features["solana:signAndSendTransaction"].signAndSendTransaction({ account, chain: "solana:devnet", transaction: bytes })
           : w.features["solana:signTransaction"].signTransaction({ account, chain: "solana:devnet", transaction: bytes });
         if (opts.mutate) bytes[bytes.length - 1] ^= 1;
         return out;
@@ -306,7 +345,30 @@ const server = createServer((req, res) => {
 
 // ---------------------------------------------------------------- Chrome over the DevTools pipe
 const profile = await mkdtemp(path.join(tmpdir(), "presign-e2e-"));
-const chrome = spawn(CHROME, [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", ...(headed ? [] : ["--headless=new"]), "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+// Isolated run (scripts/e2e/local.mjs): every non-loopback request Chrome makes goes to a proxy that refuses and records
+// it (scripts/e2e/refusing-proxy.mjs); names other than loopback do not resolve; QUIC and non-proxied WebRTC UDP are
+// off; Chrome's own background traffic (updates, sync, metrics, pings) is off. Loopback bypasses the proxy (Chrome's
+// implicit rule), so the dApp, Presign and the mock RPC stay reachable. A canary below proves an outside request lands
+// at the proxy and fails.
+const CHROME_PROXY = process.env.E2E_CHROME_PROXY;
+const CHROME_PROXY_LOG = process.env.E2E_CHROME_PROXY_LOG;
+const isolationFlags = CHROME_PROXY
+  ? [
+      `--proxy-server=http://${CHROME_PROXY}`,
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+      "--disable-quic",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--disable-sync",
+      "--disable-domain-reliability",
+      "--disable-client-side-phishing-detection",
+      "--no-pings",
+      "--metrics-recording-only",
+      "--disable-features=OptimizationHints,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,CertificateTransparencyComponentUpdater",
+    ]
+  : [];
+const chrome = spawn(CHROME, [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", ...isolationFlags, ...(headed ? [] : ["--headless=new"]), "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
 const toChrome = chrome.stdio[3];
 let buf = "";
 let nextId = 0;
@@ -391,6 +453,17 @@ try {
     () => check(true, "uncaught errors and rejections are captured from the page and from isolated worlds, with the script they came from"),
     () => check(false, `uncaught errors and rejections are captured from the page and from isolated worlds, with the script they came from (${JSON.stringify(thrown)})`),
   );
+  if (CHROME_PROXY) {
+    // Canary: an outside request from the page (a name, and an address that needs no name) must fail and be recorded
+    // by the refusing proxy, so "no outside request seen" in the summary rests on a recording shown to work. The
+    // .invalid name and the TEST-NET-1 address (RFC 6761, RFC 5737) reach no one even if the isolation were broken.
+    const outcomes = await evaluate(dapp, `Promise.all(["http://canary.e2e.invalid/", "http://192.0.2.1/"].map((u) => fetch(u, { cache: "no-store" }).then((r) => "status " + r.status, () => "failed")))`);
+    const recorded = CHROME_PROXY_LOG ? await readFile(CHROME_PROXY_LOG, "utf8").catch(() => "") : "";
+    check(
+      Array.isArray(outcomes) && outcomes.every((o) => o === "failed" || o === "status 403") && /canary\.e2e\.invalid/.test(recorded) && /192\.0\.2\.1/.test(recorded),
+      `Chrome's outside requests go only to the refusing proxy, which records and refuses them (${JSON.stringify(outcomes)})`,
+    );
+  }
   check((await evaluate(dapp, "window.__wrapped")) === true, "the site received the wallet only wrapped by Presign");
   check((await evaluate(dapp, "window.__probe.every((d) => !/^[0-9a-f]{32}$/.test(d))")) === true, "a site script that restarts the handshake hears no secret");
   check((await evaluate(dapp, "window.__channelSeen !== 'open' && document.querySelector('presign-channel') === null")) === true, "the secret's element is closed to the page and gone after the handshake");
@@ -472,6 +545,68 @@ try {
   await clickButton(r3.session, /I understand — continue/);
   const res3 = await until(() => evaluate(dapp, "window.__result"), "message result", 60_000);
   check(res3.ok === true, `message approve → the site got the signature (${JSON.stringify(res3)})`);
+
+  // ---- 3b–3f. The A8-02 flows the suite did not drive: connect, signAndSendTransaction, signIn (fake wallet, plan A8-02)
+  const openReviews = async () => (await cdp("Target.getTargets")).targetInfos.filter((x) => x.type === "page" && x.url.includes("/extension/review") && !seen.has(x.targetId)).length;
+  const callsNow = () => evaluate(dapp, "window.__walletCalls.slice()");
+  // 3b. connect: nothing to sign, so no review — the wallet answers the site directly.
+  const before3b = (await callsNow()).length;
+  await evaluate(dapp, `window.run("connect", { slot: "__connect" }), true`);
+  const res3b = await until(() => evaluate(dapp, "window.__connect"), "connect result", 15_000);
+  await sleep(2_000);
+  const calls3b = await callsNow();
+  check(res3b.ok === true && calls3b.length === before3b + 1 && calls3b.at(-1).method === "connect" && (await openReviews()) === 0, `connect → the wallet answered the site, no review opened (${JSON.stringify(res3b)})`);
+
+  // 3c. signAndSendTransaction, approved: reviewed first; the wallet receives exactly the reviewed bytes, once.
+  await pace();
+  const before3c = (await callsNow()).length;
+  await evaluate(dapp, `window.run("transaction", { slot: "__send", send: true }), true`);
+  const r3c = await reviewWindow();
+  check((await callsNow()).length === before3c, "signAndSend: the wallet was NOT asked before the review");
+  await analyzed(r3c.session, "signAndSend analysis");
+  await until(() => clickButton(r3c.session, PRIMARY), "signAndSend primary action");
+  await sleep(500);
+  await clickButton(r3c.session, /I understand — continue/);
+  const res3c = await until(() => evaluate(dapp, "window.__send"), "signAndSend result", 45_000);
+  const calls3c = await callsNow();
+  check(res3c.ok === true && calls3c.length === before3c + 1 && calls3c.at(-1).method === "signAndSendTransaction" && calls3c.at(-1).b64 === served.transaction, `signAndSend approve → the wallet received exactly the reviewed bytes, once, and the site got its signature (${JSON.stringify(res3c)})`);
+
+  // 3d. signAndSendTransaction, cancelled: the wallet is never asked.
+  await pace();
+  const before3d = (await callsNow()).length;
+  await evaluate(dapp, `window.run("transaction", { slot: "__sendCancel", send: true }), true`);
+  const r3d = await reviewWindow();
+  await analyzed(r3d.session, "signAndSend (cancel) analysis");
+  await clickButton(r3d.session, /^\s*Cancel\s*$/);
+  const res3d = await until(() => evaluate(dapp, "window.__sendCancel"), "signAndSend cancel result", 30_000);
+  check(res3d.ok === false && res3d.code === 4001 && (await callsNow()).length === before3d, `signAndSend cancel → user-rejected error, the wallet was never asked (${JSON.stringify(res3d)})`);
+
+  // 3e. signIn, approved: the review shows the exact text the wallet will sign; the site gets it signed.
+  await pace();
+  const before3e = (await callsNow()).length;
+  await evaluate(dapp, `window.__signInTamper = false, window.run("signIn", { slot: "__signIn" }), true`);
+  const r3e = await reviewWindow();
+  check((await callsNow()).length === before3e, "signIn: the wallet was NOT asked before the review");
+  await analyzed(r3e.session, "signIn analysis");
+  const page3e = await text(r3e.session);
+  check(page3e.includes(`${SIGN_IN.domain} wants you to sign in with your Solana account`) && page3e.includes(SIGN_IN.statement) && page3e.includes(`Nonce: ${SIGN_IN.nonce}`), "signIn: the review shows the standard sign-in text (domain, statement, nonce)");
+  await until(() => clickButton(r3e.session, PRIMARY), "signIn primary action");
+  await sleep(500);
+  await clickButton(r3e.session, /I understand — continue/);
+  const res3e = await until(() => evaluate(dapp, "window.__signIn"), "signIn result", 45_000);
+  check(res3e.ok === true && (await callsNow()).length === before3e + 1 && (await evaluate(dapp, "window.__signedInText")) === SIGN_IN_TEXT, `signIn approve → the wallet signed exactly the reviewed text and the site got it (${JSON.stringify(res3e)})`);
+
+  // 3f. signIn, but the wallet signs OTHER text than the one reviewed: the signature is withheld from the site.
+  await pace();
+  await evaluate(dapp, `window.__signInTamper = true, window.run("signIn", { slot: "__signInTampered" }), true`);
+  const r3f = await reviewWindow();
+  await analyzed(r3f.session, "signIn (tampered) analysis");
+  await until(() => clickButton(r3f.session, PRIMARY), "signIn (tampered) primary action");
+  await sleep(500);
+  await clickButton(r3f.session, /I understand — continue/);
+  const res3f = await until(() => evaluate(dapp, "window.__signInTampered"), "signIn (tampered) result", 45_000);
+  await evaluate(dapp, "window.__signInTamper = false, true");
+  check(res3f.ok === false, `signIn, the wallet signed other text → withheld from the site (${JSON.stringify(res3f)})`);
 
   // ---- 4. CRITICAL: valid and analyzable → the user may still override, after one explicit confirmation
   await pace();
