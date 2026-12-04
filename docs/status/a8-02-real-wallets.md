@@ -1,7 +1,7 @@
 # A8-02 — real-wallet end-to-end runs (evidence log)
 
-Owner: Tarık (Lane B). Limits agreed 2026-12-04 (`DEVELOPMENT_ROADMAP.md` §5, PR #24 `docs/a8-02-assignment`, not yet
-merged):
+Owner: Tarık (Lane B). Limits agreed 2026-12-04 (`DEVELOPMENT_ROADMAP.md` §5, PR #24 `docs/a8-02-assignment`, merged
+2026-12-04):
 
 - **Scope:** Phantom (devnet + mainnet), Solflare, Backpack, Phantom + Ledger. Flows: connect, signMessage,
   signTransaction, signAndSendTransaction, signIn. Done = all 5 flows green on at least 3 wallets, plus Ledger.
@@ -27,7 +27,9 @@ produces one on a chain.
 | 2026-12-04 | same | same | same | same, with the hardened isolation (Node TCP/UDP/DNS refused; Chrome through a refusing proxy, canary) | PASS 97/97 | Node: no outside connection; Chrome: 104 outside requests refused at the proxy (2 canary, the rest `clients2.google.com`, `www.gstatic.com`, `www.google.com`, `accounts.google.com`) |
 | 2026-12-04 | same | same | same | same, plus the new flows: connect; signAndSendTransaction approve / cancel; signIn approve / wallet signs other text | PASS 105/105 | Fresh `npm run build` and `build:extension:dev` on this branch. No outside connection from Node; 116 Chrome requests refused at the proxy (2 canary) |
 | 2026-12-04 | — | — | presign-devnet.vercel.app · devnet | all | BLOCKED | `/api/health` reports `approvalSigning: "missing"` (deployed commit `1f21c58`): the extension refuses every approval from this server until the owner configures the key (manual follow-up item 14) |
-| 2026-12-04 | — | — | production · mainnet | all | NOT RUN | Waits for Mert's "key is live" confirmation |
+| 2026-12-04 | — | — | presign-devnet.vercel.app · devnet | all | NOT RUN | Server side unblocked: `/api/health` now reports `approvalSigning: "configured"` (deployed commit `e02c750`, after PR #26 / #27; checked 2026-12-04 17:55 UTC). No real wallet run yet: needs a separate Chrome profile with a test-only wallet |
+| 2026-12-04 | — | — | production · mainnet | all | NOT RUN | `presign-app.vercel.app/api/health` also reports `approvalSigning: "configured"` (`e02c750`), but mainnet runs still wait for Mert's explicit "key is live" confirmation to the tester |
+| 2026-12-04 | none (fake wallets, as above) | Chrome (headless), Presign extension 0.1.0 development build | local production build · mock devnet RPC on 127.0.0.1 | review fixes: 3f now also checks the wallet was asked once and the rejection reason; `*.localhost` no longer counts as loopback | PASS 105/105 | Fresh `npm run build` and `build:extension:dev`. No outside connection from Node; 116 Chrome requests refused at the proxy (2 canary). Isolation unit test: 16 channels, run in parallel, all refused (19/19); negative control: with `*.localhost` allowed again, the new channel fails |
 
 ## Flow coverage (target: 5 flows on at least 3 wallets, plus Ledger)
 
@@ -40,7 +42,7 @@ produces one on a chain.
 | Fake wallet (local harness) | signTransaction | scenarios 1, 2, 4, 5, 9–20 | — | local | PASS |
 | Fake wallet (local harness) | signAndSendTransaction | added on this branch (3c approve, 3d cancel) | real broadcast (the fake wallet sends nothing) | local | PASS |
 | Fake wallet (local harness) | signIn | added on this branch (3e approve, 3f wallet signs other text → withheld) | — | local | PASS |
-| Phantom 26.44.0 | all 5 | earlier partial runs (2026-10-10, 2026-10-17; before signed approvals) | a run under the current build, on a test-only wallet | a separate Chrome profile with a fresh test wallet; devnet Presign with the approval key, or a local server against devnet | NOT RUN — installed only in Tarık's default profile (not to be used: may hold a main wallet); devnet blocked |
+| Phantom 26.44.0 | all 5 | earlier partial runs (2026-10-10, 2026-10-17; before signed approvals) | a run under the current build, on a test-only wallet | a separate Chrome profile with a fresh test wallet; devnet Presign with the approval key, or a local server against devnet | NOT RUN — installed only in a personal browser profile, which is not used for these tests |
 | Solflare | all 5 | none | everything | wallet extension, test wallet, devnet | NOT RUN — not installed on this machine |
 | Backpack | all 5 | none | everything | wallet extension, test wallet, devnet | NOT RUN — not installed on this machine |
 | Phantom + Ledger | all 5 | none | everything | Ledger device with the Solana app; approvals on the device by a human | NOT RUN — device not available to this session |
@@ -51,8 +53,10 @@ produces one on a chain.
 - **Node** (the Presign server, every process it starts, and the e2e driver): `scripts/e2e/no-network.mjs` refuses
   any non-loopback TCP connection at `net.Socket.prototype.connect` (so fetch/undici, http(s), http2, tls and raw
   sockets), UDP sends to a non-loopback address and any DNS lookup of a non-loopback name, and records the host.
-  `tests/unit/e2e-isolation.test.ts` tries 15 channels against a `.invalid` name and TEST-NET-1 addresses; all are
-  refused and loopback still works. Negative control: with the previous `no-network.mjs` 11 of the 15 channels were
+  Only `localhost` and loopback addresses count as loopback: a `*.localhost` name is refused, because the OS resolver
+  could send it out as a DNS query. `tests/unit/e2e-isolation.test.ts` tries 16 channels at the same time (each with
+  its own time limit, so a broken one is named) against a `.invalid` name, a `*.localhost` name and TEST-NET-1
+  addresses; all are refused and loopback still works. Negative control: with the previous `no-network.mjs` 11 of the 15 channels were
   not refused (raw TCP, tls, http2, agent-less http, DNS, UDP).
 - **Chrome**: started with `--proxy-server` pointing at `scripts/e2e/refusing-proxy.mjs` (forwards nothing, answers
   403, records the host), `--host-resolver-rules` that leave only loopback resolvable, QUIC and non-proxied WebRTC UDP

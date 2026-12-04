@@ -598,6 +598,7 @@ try {
 
   // 3f. signIn, but the wallet signs OTHER text than the one reviewed: the signature is withheld from the site.
   await pace();
+  const before3f = (await callsNow()).length;
   await evaluate(dapp, `window.__signInTamper = true, window.run("signIn", { slot: "__signInTampered" }), true`);
   const r3f = await reviewWindow();
   await analyzed(r3f.session, "signIn (tampered) analysis");
@@ -606,7 +607,13 @@ try {
   await clickButton(r3f.session, /I understand — continue/);
   const res3f = await until(() => evaluate(dapp, "window.__signInTampered"), "signIn (tampered) result", 45_000);
   await evaluate(dapp, "window.__signInTamper = false, true");
-  check(res3f.ok === false, `signIn, the wallet signed other text → withheld from the site (${JSON.stringify(res3f)})`);
+  // Fails only for the reason under test: the wallet was asked exactly once (it did sign), and the site got Presign's
+  // "signed different bytes" rejection (code 4001), not some other failure of the flow.
+  const calls3f = await callsNow();
+  check(
+    res3f.ok === false && res3f.code === 4001 && /signed different bytes than the ones Presign reviewed/.test(res3f.message ?? "") && calls3f.length === before3f + 1 && calls3f.at(-1)?.method === "signIn",
+    `signIn, the wallet signed other text → asked once, the signature withheld from the site as "different bytes" (${JSON.stringify(res3f)})`,
+  );
 
   // ---- 4. CRITICAL: valid and analyzable → the user may still override, after one explicit confirmation
   await pace();

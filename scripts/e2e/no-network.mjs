@@ -20,7 +20,9 @@ const LOG = process.env.E2E_BLOCKED_LOG;
 const strip = (host) => String(host ?? "").replace(/^\[|\]$/g, "").replace(/%.*$/, "");
 const loopback = (host) => {
   const h = strip(host).toLowerCase();
-  if (h === "" || h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
+  // Only the bare name: a "*.localhost" name would go to the OS resolver, which on Windows can turn it into an outside
+  // DNS query. Nothing in the e2e uses one, so it is refused like any other outside name.
+  if (h === "" || h === "localhost" || h === "::1" || h === "0:0:0:0:0:0:0:1") return true;
   if (/^127(\.\d{1,3}){3}$/.test(h)) return true;
   return /^::ffff:127(\.\d{1,3}){3}$/.test(h);
 };

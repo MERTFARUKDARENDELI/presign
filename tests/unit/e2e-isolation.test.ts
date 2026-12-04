@@ -37,22 +37,27 @@ const viaSocket = (open) => new Promise((resolve) => {
   s.on("error", (e) => resolve(refused(e)));
 });
 const t = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("TIMEOUT (a connection was attempted)"), 3000).unref())]);
-const results = {};
-results.fetch = await t(fetch("http://" + OUT + "/").then(() => "CONNECTED", refused));
-results.fetchIp = await t(fetch("http://" + IP + "/").then(() => "CONNECTED", refused));
-results.httpRequest = await t(new Promise((r) => { try { http.get("http://" + IP + "/", () => r("CONNECTED")).on("error", (e) => r(refused(e))); } catch (e) { r(refused(e)); } }));
-results.httpsRequest = await t(new Promise((r) => { try { https.get("https://" + OUT + "/", () => r("CONNECTED")).on("error", (e) => r(refused(e))); } catch (e) { r(refused(e)); } }));
-results.httpAgentless = await t(new Promise((r) => { const req = new http.ClientRequest({ host: IP, port: 80, path: "/" }, () => r("CONNECTED")); req.on("error", (e) => r(refused(e))); req.end(); }));
-results.netConnect = await t(viaSocket(() => net.connect(80, IP)));
-results.netConnectName = await t(viaSocket(() => net.connect({ host: OUT, port: 443 })));
-results.netSocket = await t(viaSocket(() => new net.Socket().connect({ host: IP, port: 80 })));
-results.tlsConnect = await t(viaSocket(() => tls.connect({ host: OUT, port: 443 })));
-results.http2 = await t(new Promise((r) => { const c = http2.connect("https://" + IP); c.on("connect", () => (c.close(), r("CONNECTED"))); c.on("error", (e) => r(refused(e))); }));
-results.dnsLookup = await t(new Promise((r) => dns.lookup(OUT, (e) => r(e ? refused(e) : "RESOLVED"))));
-results.dnsResolve = await t(new Promise((r) => dns.resolve4(OUT, (e) => r(e ? refused(e) : "RESOLVED"))));
-results.dnsPromises = await t(dns.promises.lookup(OUT).then(() => "RESOLVED", refused));
-results.dnsResolver = await t(new dns.promises.Resolver().resolveTxt(OUT).then(() => "RESOLVED", refused));
-results.udp = await t(new Promise((r) => { const s = dgram.createSocket("udp4"); s.send(Buffer.from("x"), 53, IP, (e) => (s.close(), r(e ? refused(e) : "SENT"))); }));
+// Every channel runs at the same time, each with its own 3 s limit, so a broken channel shows up as its own
+// "TIMEOUT" result well inside the outer limit instead of the whole probe timing out without saying which one.
+const channels = {
+  fetch: () => fetch("http://" + OUT + "/").then(() => "CONNECTED", refused),
+  fetchIp: () => fetch("http://" + IP + "/").then(() => "CONNECTED", refused),
+  httpRequest: () => new Promise((r) => { try { http.get("http://" + IP + "/", () => r("CONNECTED")).on("error", (e) => r(refused(e))); } catch (e) { r(refused(e)); } }),
+  httpsRequest: () => new Promise((r) => { try { https.get("https://" + OUT + "/", () => r("CONNECTED")).on("error", (e) => r(refused(e))); } catch (e) { r(refused(e)); } }),
+  httpAgentless: () => new Promise((r) => { const req = new http.ClientRequest({ host: IP, port: 80, path: "/" }, () => r("CONNECTED")); req.on("error", (e) => r(refused(e))); req.end(); }),
+  netConnect: () => viaSocket(() => net.connect(80, IP)),
+  netConnectName: () => viaSocket(() => net.connect({ host: OUT, port: 443 })),
+  netSocket: () => viaSocket(() => new net.Socket().connect({ host: IP, port: 80 })),
+  tlsConnect: () => viaSocket(() => tls.connect({ host: OUT, port: 443 })),
+  http2: () => new Promise((r) => { const c = http2.connect("https://" + IP); c.on("connect", () => (c.close(), r("CONNECTED"))); c.on("error", (e) => r(refused(e))); }),
+  dnsLookup: () => new Promise((r) => dns.lookup(OUT, (e) => r(e ? refused(e) : "RESOLVED"))),
+  dnsResolve: () => new Promise((r) => dns.resolve4(OUT, (e) => r(e ? refused(e) : "RESOLVED"))),
+  dnsPromises: () => dns.promises.lookup(OUT).then(() => "RESOLVED", refused),
+  dnsResolver: () => new dns.promises.Resolver().resolveTxt(OUT).then(() => "RESOLVED", refused),
+  udp: () => new Promise((r) => { const s = dgram.createSocket("udp4"); s.send(Buffer.from("x"), 53, IP, (e) => (s.close(), r(e ? refused(e) : "SENT"))); }),
+  dnsLookupDotLocalhost: () => new Promise((r) => dns.lookup("outside.e2e.localhost", (e) => r(e ? refused(e) : "RESOLVED"))),
+};
+const results = Object.fromEntries(await Promise.all(Object.entries(channels).map(async ([name, run]) => [name, await t(Promise.resolve().then(run).catch(refused))])));
 // Loopback still works: a local server, reached by name and by address.
 const server = http.createServer((_q, s) => s.end("ok"));
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -69,7 +74,7 @@ function probe() {
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", PROBE], {
     env: { ...process.env, NODE_OPTIONS: `--import=${isolation}`, E2E_BLOCKED_LOG: log },
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: 60_000,
   });
   return { results: JSON.parse(out.trim().split("\n").at(-1) ?? "{}") as Record<string, string>, log: readFileSync(log, "utf8") };
 }
@@ -93,6 +98,7 @@ describe("isolated e2e: Node processes cannot reach an outside host", () => {
     "dnsPromises",
     "dnsResolver",
     "udp",
+    "dnsLookupDotLocalhost",
   ])("%s to an outside host is refused by the isolation", (channel) => {
     expect(results[channel]).toBe("refused");
   });
