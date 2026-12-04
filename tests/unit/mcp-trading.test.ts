@@ -24,7 +24,8 @@ vi.mock("@/lib/solana/client", async (importOriginal) => ({
 }));
 
 type Order = keyof typeof perps.api;
-const guide = readFileSync(path.join(__dirname, "../../docs/guides/trading-agent-policy.md"), "utf8");
+// A Windows checkout (core.autocrlf) may have CRLF line endings.
+const guide = readFileSync(path.join(__dirname, "../../docs/guides/trading-agent-policy.md"), "utf8").replace(/\r\n/g, "\n");
 const operatorPolicies = parsePolicyFile(guide.match(/```json\n([\s\S]*?)\n```/)![1]);
 const effects: TransactionEffects = { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1_000, slot: 101, preStateSlot: 100, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [], tokenChanges: [], accountChanges: [], notes: [] };
 
