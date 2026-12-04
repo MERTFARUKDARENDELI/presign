@@ -241,7 +241,18 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   }
   // A recognized trading venue is named, not read: its order's leverage, price limit and payout are not checked, so
   // it stays a LOW that an automated signer may not act on alone, and still counts as unverified for the rules below.
-  const venues = decoded.programs.filter((p) => p.trust === "unknown" && undecodedTradingVenue(p.programId));
+  // A venue counts as not decoded while any of its calls, top level or inside another, is not fully read.
+  const unread = new Set([...decoded.instructions, ...decoded.innerInstructions].filter((i) => !i.parsed).map((i) => i.programId));
+  const recognized = decoded.programs.filter((p) => p.trust === "unknown" && undecodedTradingVenue(p.programId));
+  const venues = recognized.filter((p) => unread.has(p.programId));
+  // A venue whose calls are all read (lib/trade/phoenix.ts): the orders are checked, the program still is not.
+  const readVenues = recognized.filter((p) => !unread.has(p.programId));
+  if (readVenues.length > 0) {
+    const names = [...new Set(readVenues.map((p) => undecodedTradingVenue(p.programId)!.name))];
+    const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues decoded, programs not verified", observed: readVenues.map((p) => `${undecodedTradingVenue(p.programId)!.name} (${p.programId})`).join(", "), condition: "every call to the program is decoded; the program's identity is recognized by address, its code is not verified" });
+    unknownProgramEvidence ??= id;
+    signals.push({ code: "TRADE_VENUE_UNVERIFIED", title: "Trading venue read, program not verified", description: `Calls ${names.join(", ")}. Presign reads what these calls ask for (orders, price limits, collateral moves, trading authority) and checks it below, but what the program then does is only visible through the simulation.`, severity: "LOW", evidenceIds: [id] });
+  }
   if (venues.length > 0) {
     const names = venues.map((p) => undecodedTradingVenue(p.programId)!.name);
     const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues Presign does not decode", observed: venues.map((p, i) => `${names[i]} (${p.programId})`).join(", "), condition: "program recognized by address; its instructions are not decoded by Presign" });

@@ -91,14 +91,17 @@ export interface UndecodedTradingVenue {
 }
 
 /**
- * Trading venues Presign recognizes by address but does not decode yet. Recognition is a name only: these programs
- * keep trust "unknown", so every rule about what simulation cannot prove (durable nonce, CPI Guard, simulation
- * evasion, IDL-only decoding) still applies, and their calls raise TRADE_VENUE_NOT_DECODED, which an automated signer
- * may not act on alone (lib/agent/gate.ts). Addresses read 2026-12-04.
+ * Trading venues Presign recognizes by address. Recognition is a name only: these programs keep trust "unknown", so
+ * every rule about what simulation cannot prove (durable nonce, CPI Guard, simulation evasion, IDL-only decoding)
+ * still applies. A call Presign does not decode raises TRADE_VENUE_NOT_DECODED; a venue whose calls are all decoded
+ * (Phoenix and its Ember and Flight programs, lib/trade/phoenix.ts) raises TRADE_VENUE_UNVERIFIED instead. An
+ * automated signer may not act on either alone (lib/agent/gate.ts). Addresses read 2026-12-04.
  */
 export const UNDECODED_TRADING_VENUES: Readonly<Record<string, UndecodedTradingVenue>> = {
   EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih: { name: "Phoenix Perps", source: "PHOENIX_PROGRAM_ADDRESS in Phoenix's SDK (Ellipsis-Labs/rise-public)" },
   phDEVv4w6BcfkLrLNeXr8HhhgQxnxziVGXpGPcaadMf: { name: "Phoenix Perps (beta)", source: "BETA_PHOENIX_PROGRAM_ADDRESS in Phoenix's SDK (Ellipsis-Labs/rise-public)" },
+  EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy: { name: "Phoenix Ember (USDC swap)", source: "EMBER_PROGRAM_ID in Phoenix's SDK (Ellipsis-Labs/rise-public); swaps USDC and Phoenix's USD token" },
+  F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W: { name: "Phoenix Flight (order proxy)", source: "FLIGHT_PROGRAM_ID in Phoenix's SDK (Ellipsis-Labs/rise-public); forwards Phoenix instructions" },
   DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH: { name: "DFlow order router", source: "DFlow's router, which World's and Kalshi's prediction-market bets go through; IDL published on chain" },
   prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM: { name: "World prediction market", source: "third-party research (chainstacklabs/world-xyz-research); World publishes no IDL" },
 };

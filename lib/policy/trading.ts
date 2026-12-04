@@ -2,7 +2,8 @@ import { JUPITER_PERPS_PROGRAM_ID, JUPITER_PREDICTION_PROGRAM_ID, programInfo } 
 import { formatRawAmount } from "@/lib/token/amount";
 import { inputUsdBound, JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
-import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
+import { PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID, PHOENIX_PROGRAM_ID } from "@/lib/trade/phoenix";
+import type { PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import { Check, toRawUnits } from "./check";
 import type { TeamPolicy } from "./schema";
@@ -20,12 +21,19 @@ import type { PolicyCheck } from "./types";
 
 type Trading = NonNullable<TeamPolicy["trading"]>;
 
-export const VENUE_NAME: Record<TradeIntent["venue"], string> = { "jupiter-perps": "Jupiter Perps", "jupiter-prediction": "Jupiter Prediction" };
+export const VENUE_NAME: Record<TradeIntent["venue"], string> = { "jupiter-perps": "Jupiter Perps", "jupiter-prediction": "Jupiter Prediction", "phoenix-perps": "Phoenix Perps" };
 
 const VENUE_PROGRAMS: Record<string, { name: string; prefix: string }> = {
   [JUPITER_PERPS_PROGRAM_ID]: { name: "Jupiter Perps", prefix: "jupiterPerps:" },
   [JUPITER_PREDICTION_PROGRAM_ID]: { name: "Jupiter Prediction", prefix: "jupiterPrediction:" },
+  [PHOENIX_PROGRAM_ID]: { name: "Phoenix Perps", prefix: "phoenix:" },
+  [PHOENIX_BETA_PROGRAM_ID]: { name: "Phoenix Perps (beta)", prefix: "phoenix:" },
+  [PHOENIX_FLIGHT_PROGRAM_ID]: { name: "Phoenix Flight", prefix: "phoenixFlight:" },
+  [PHOENIX_EMBER_PROGRAM_ID]: { name: "Phoenix Ember", prefix: "phoenixEmber:" },
 };
+
+/** Phoenix actions that place or arm an order. */
+const PHOENIX_ORDERS = new Set<PhoenixIntent["action"]>(["ORDER", "MULTI_ORDER", "TRIGGER_ORDER"]);
 
 /** Perps actions that can add exposure: opening or growing a position, placing or changing a limit order. */
 const ADDS_EXPOSURE = new Set<PerpOrder["action"]>(["INCREASE", "LIMIT_ORDER", "UPDATE_LIMIT_ORDER"]);
@@ -41,7 +49,12 @@ const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
  * text anyone can write, and policy findings reach AI agents as they are (mcp/protocol.ts).
  */
 function at(t: TradeIntent): string {
-  const what = t.kind === "perp-order" ? `${t.market ?? "unknown market"} ${t.side?.toLowerCase() ?? "position"} (${t.action.toLowerCase().replaceAll("_", " ")})` : `${t.side} ${t.action.toLowerCase()}`;
+  const what =
+    t.kind === "perp-order"
+      ? `${t.market ?? "unknown market"} ${t.side?.toLowerCase() ?? "position"} (${t.action.toLowerCase().replaceAll("_", " ")})`
+      : t.kind === "phoenix"
+        ? `${t.market ?? "unknown market"} ${t.action.toLowerCase().replaceAll("_", " ")}`
+        : `${t.side} ${t.action.toLowerCase()}`;
   return `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""}, ${what} on ${VENUE_NAME[t.venue]}`;
 }
 
@@ -97,6 +110,16 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
   const checks: PolicyCheck[] = [];
   const perps = trades.filter((t): t is PerpOrder => t.kind === "perp-order");
   const predictions = trades.filter((t): t is PredictionOrder => t.kind === "prediction-order");
+  // Phoenix orders are read (lib/trade/phoenix.ts) but not measured against these limits: their size is in lots of an
+  // asset Presign prices nowhere, and their leverage depends on the account's collateral. Each limit an order could
+  // break is unverifiable for it, never met.
+  const phoenix = trades.filter((t): t is PhoenixIntent => t.kind === "phoenix" && PHOENIX_ORDERS.has(t.action));
+  const phoenixUnknown = (c: Check, why: string) => {
+    for (const t of phoenix) {
+      c.applicable = true;
+      c.unknown(`${at(t)}: ${why}`);
+    }
+  };
   const start = (rule: ConstructorParameters<typeof Check>[0]) => {
     const c = new Check(rule);
     for (const g of gaps) c.unknown(g);
@@ -122,6 +145,7 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.market === null) c.unknown(`${at(t)}: the market could not be identified from the order's accounts.`);
       else if (!allowed.has(t.market)) c.violate(`${at(t)}: ${t.market} is not an allowed market.`);
     }
+    phoenixUnknown(c, "Phoenix markets are not matched against the allowed perps markets.");
     checks.push(c.done());
   }
 
@@ -152,6 +176,7 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (size * 10n > maxTenths * bound.usdMicro) c.violate(`${at(t)}: opens at ${ratio(size, bound.usdMicro)}x or more (${usd(size)} on ${usd(bound.usdMicro)}, ${bound.basis}); the policy allows at most ${max}x.`);
       else if (!bound.exact) c.unknown(`${at(t)}: at least ${ratio(size, bound.usdMicro)}x with the ${bound.basis}; a fill at a lower price means higher leverage, so ${max}x cannot be confirmed.`);
     }
+    phoenixUnknown(c, "a Phoenix order's leverage depends on the trader account's collateral, which is not in this transaction.");
     checks.push(c.done());
   }
 
@@ -164,6 +189,7 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.sizeUsdMicro === null) c.unknown(`${at(t)}: the size it adds could not be read.`);
       else if (BigInt(t.sizeUsdMicro) > limit) c.violate(`${at(t)}: adds ${usd(t.sizeUsdMicro)} of position size; the policy allows at most ${usd(limit)} per order.`);
     }
+    phoenixUnknown(c, "a Phoenix order's size is in lots of the asset, which Presign does not price.");
     checks.push(c.done());
   }
 
@@ -194,6 +220,7 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (!t.settlementMint || !STABLE_6DP.has(t.settlementMint)) c.unknown(`${at(t)}: it is paid in a token Presign does not count in dollars.`);
       else if (BigInt(t.depositAmountRaw) > limit) c.violate(`${at(t)}: pays ${usd(t.depositAmountRaw)}; the policy allows at most ${usd(limit)} per order.`);
     }
+    phoenixUnknown(c, "a Phoenix order draws on the trader account's collateral, not on an amount it states.");
     checks.push(c.done());
   }
 
@@ -216,6 +243,11 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.action === "SELL") c.unknown(`${at(t)}: the program carries a price field on sells, but what it means there is not documented, so a minimum price cannot be confirmed.`);
       else if (BigInt(t.priceLimitMicroUsd) >= ONE_DOLLAR_MICRO) c.violate(`${at(t)}: may pay up to ${usd(t.priceLimitMicroUsd)} per contract, and a contract pays at most $1, so the limit stops nothing.`);
     }
+    for (const t of phoenix) {
+      c.applicable = true;
+      if (t.priceLimitUnbounded === true) c.violate(`${at(t)}: accepts any price (no limit, a buy limit of the largest possible value or a sell limit of zero).`);
+      else c.unknown(`${at(t)}: Presign has no current Phoenix market price to judge its limit against.`);
+    }
     checks.push(c.done());
   }
 
@@ -227,6 +259,11 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.integrator === null && t.integratorFeeBps === null) continue; // no front end takes a cut
       if (t.integratorFeeBps === null) c.unknown(`${at(t)}: names a front end (${t.integrator}) whose fee could not be read.`);
       else if (t.integratorFeeBps > max) c.violate(`${at(t)}: gives ${t.integratorFeeBps / 100}% to front end ${t.integrator ?? "unknown"}; the policy allows at most ${max / 100}%.`);
+    }
+    for (const t of phoenix) {
+      if (t.via !== "flight") continue;
+      c.applicable = true;
+      c.unknown(`${at(t)}: placed through Phoenix's Flight proxy, whose front-end (builder) fee is set outside this transaction.`);
     }
     checks.push(c.done());
   }
