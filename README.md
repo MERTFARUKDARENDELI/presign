@@ -47,7 +47,70 @@ npm run demo:trade-guard -- --json    # the inputs, to paste into /transaction
 | A 100x long built by Jupiter's API | LOW · `require_human_review`: unknown program | HIGH · `block`: very high leverage |
 | An agent's $15 bet under a $10-per-order policy (executed on mainnet) | HIGH · `block`, like every bet (unexplained outflows); no way to write the limit | Rules alone: LOW · `no_known_risk`; with the policy: HIGH · `block` (`POLICY_tradingMaxStakeUsd`) |
 
-The second scenario appends one approval instruction to a real order; it is not an attack seen on chain. Scenarios 2 and 3 are unsigned orders rated without simulation (status "insufficient data"); 1 and 4 are rated from their executed results. `tests/unit/trade-guard-demo.test.ts` checks that the demo says exactly what the analysis API says about the same inputs. The pre-sign review card and the transaction report list what each order asks for (size, leverage floor, worst price next to the market price, trigger, where proceeds go); the summary rates nothing. Not built: other venues, which stay unknown programs.
+The second scenario appends one approval instruction to a real order; it is not an attack seen on chain. Scenarios 2 and 3 are unsigned orders rated without simulation (status "insufficient data"); 1 and 4 are rated from their executed results. `tests/unit/trade-guard-demo.test.ts` checks that the demo says exactly what the analysis API says about the same inputs. The pre-sign review card and the transaction report list what each order asks for (size, leverage floor, worst price next to the market price, trigger, where proceeds go); the summary rates nothing.
+
+Later in the hackathon: decoders for Phoenix Perps orders and DFlow router swaps (World trades included), read from the bytes but with their programs flagged as unverified builds; World's own program is recognized, not decoded. The [`/trade-guard`](app/trade-guard/page.tsx) page shows the four scenarios above plus two more (an agent's Phoenix order on a venue its policy does not allow; a World buy through DFlow with its slippage set to 100%), and `npm run demo:mcp-agent` runs an agent against the MCP server under a $10 policy.
+
+### Wallet integration example
+
+A wallet can call Presign before its own confirm screen: send the unsigned transaction it is about to ask the user to sign, then show the gate, the signals and the order Presign read. Presign never signs for the wallet and never asks for a key. Two real requests and their responses (2026-12-05, a local instance on this branch, mainnet reads; the hosted API answers the same way once Trade Guard is deployed). They use the signatures of executed orders so anyone can repeat them; a wallet sends the serialized unsigned transaction as `input` instead, with the signer as `walletAddress`.
+
+```bash
+curl -s -X POST http://localhost:3000/api/v1/transaction/analyze \
+  -H 'content-type: application/json' \
+  -d '{"input":"3Vpw4AmiBMByrLDgd3TfTMFFYPTtDkQYhkaDTj7H8Mn3B1XGpSVyrzQeRhUaGGdGWXXMvK4fBoutqhCPJ2tQ8Ld9"}' \
+  | jq '.data | {gate, level: .risk.level, status: .risk.status, signals: [.risk.signals[] | {code, severity, title}], trades: [.decoded.trades[] | {venue, instructionName, market, orderType, legs}]}'
+```
+
+A Phoenix Perps limit order (read, not blocked; a person looks at it):
+
+```json
+{
+  "gate": "require_human_review",
+  "level": "LOW",
+  "status": "COMPLETE",
+  "signals": [
+    { "code": "PHOENIX_PRICE_LIMIT_UNVERIFIED:2", "severity": "LOW", "title": "Price limit not checked against the market" },
+    { "code": "TRADE_VENUE_UNVERIFIED", "severity": "LOW", "title": "Trading venue read, program not verified" }
+  ],
+  "trades": [
+    { "venue": "phoenix-perps", "instructionName": "place_limit_order", "market": "META", "orderType": "POST_ONLY",
+      "legs": [{ "side": "BUY", "priceTicks": "62397", "priceMicroUsd": "623970000", "sizeBaseLots": "8" }] }
+  ]
+}
+```
+
+A World prediction-market buy through DFlow (`"input":"tdr5rCUSzhR5sEMefCcLmc9rbAznjex5QUy2sE13w36TPHy3j6XbaMCDnQCTzQrwGmSmoQrDhzf14srSMJxoX1G"`, trades filtered to `{venue, instructionName, slippageBps, platformFeeBps, destination, destinationAuthority, prediction}`):
+
+```json
+{
+  "gate": "block",
+  "level": "HIGH",
+  "status": "PARTIAL",
+  "signals": [
+    { "code": "TX_UNEXPECTED_TOKEN_OUTFLOW:CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH", "severity": "HIGH", "title": "Unexpected token outflow" },
+    { "code": "DFLOW_OUTPUT_TO_OTHER:2", "severity": "MEDIUM", "title": "Swap output goes to another address" },
+    { "code": "TRADE_VENUE_NOT_DECODED", "severity": "LOW", "title": "Trading venue Presign cannot read yet" },
+    { "code": "TRADE_VENUE_UNVERIFIED", "severity": "LOW", "title": "Trading venue read, program not verified" },
+    { "code": "TX_RENT_DEPOSIT", "severity": "LOW", "title": "SOL deposited as account rent" },
+    { "code": "TX_UNKNOWN_PROGRAM", "severity": "LOW", "title": "Unverified program" }
+  ],
+  "trades": [
+    { "venue": "dflow", "instructionName": "swap_with_destination", "slippageBps": 800, "platformFeeBps": 0,
+      "destination": "token-account", "destinationAuthority": "2dEnHeEEqdA4EY5B7xXikVKCXraCMyxMsmJm1q6zbtZD",
+      "prediction": { "market": "world", "amountInRaw": "10005246", "candidates": ["JanusFi"] } }
+  ]
+}
+```
+
+The second one is an executed, ordinary buy, and it is blocked for automation on purpose: the signer's 10.005246 CASH leaves, and the outcome tokens go to a different wallet (`2dEnHe…`). Three of the four World buys in `tests/fixtures/dflow-2026-12-05.json` send their output to another wallet this way. Presign cannot tell whether both wallets belong to the same person, and the same bytes would drain a wallet if that address were an attacker's. A person can still sign after one explicit confirmation. World's own program is not decoded, so the analysis is `PARTIAL`.
+
+What a wallet should do with the response:
+
+- Never sign automatically unless `gate` is `no_known_risk`. On `block` or `require_human_review`, show the signals and let the person decide; an automated signer stops.
+- Show each signal's `title` and `description` as text, and the evidence behind it (`risk.evidence`); do not reduce them to a colour.
+- For a serialized input, compare `messageHash` (SHA-256 of the analyzed message) with the bytes about to be signed. If the transaction changed after analysis, analyze it again.
+- Treat a failed request, a timeout or a missing `gate` as "not checked", never as "no risk".
 
 ## Why
 
