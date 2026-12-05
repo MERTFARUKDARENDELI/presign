@@ -34,6 +34,7 @@ const POLICY_RULES: Array<[string, string]> = [
   ["outflowLimits", 'Maximum net outflow per proposal from the vaults, in UI units, keyed by "SOL" or a mint. Batches add up; scheduled transfers count too.'],
   ["requireVerifiedUpgrades", "Program upgrades must deploy exactly a build verified in the OtterSec registry."],
   ["forbidDurableNonce", "Signatures must not use a durable nonce or one of the programs replacing them (Anza's programmatic signer, Blueshift Vector): checked on the transaction you sign, and on the votes already cast on a proposal."],
+  ["trading", "Per-order limits for a wallet that trades on its own, such as an AI agent: venues (jupiter-perps, jupiter-prediction), perpMarkets (SOL, ETH, BTC), maxLeverage, maxPerpSizeUsd, maxStakeUsd (in USD, stablecoins at $1), requirePriceLimit and maxIntegratorFeeBps. Read from each order's own bytes; leverage is the floor those bytes prove, before fees. A number the bytes do not give, or an order that could be hidden from the decoder (an undecoded venue call, calls that were not simulated), makes the rule unverifiable, never a pass. Other venues are not orders to these rules."],
 ];
 
 const ENDPOINTS = [

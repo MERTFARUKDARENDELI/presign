@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Trading agent",
+  "trading": {
+    "venues": ["jupiter-perps", "jupiter-prediction"],
+    "maxStakeUsd": "10",
+    "maxLeverage": 5,
+    "requirePriceLimit": true
+  }
+}

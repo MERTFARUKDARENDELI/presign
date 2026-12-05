@@ -1,4 +1,5 @@
 import { describeTransactionError } from "@/lib/cleanup/reclaim";
+import { tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import type { DecodedInstruction, TransactionAnalysis } from "./types";
 
@@ -181,7 +182,11 @@ export function describeInstruction(i: DecodedInstruction, symbols: Record<strin
         return `Withdraw excess SOL from ${short(f.source)} to ${short(f.destination)}.`;
     }
   }
-  if (!i.parsed) return `Call ${i.programTrust === "unknown" ? "an unverified program" : i.programName} (${short(i.programId)}) — its intent cannot be decoded; only simulation shows its effect.`;
+  if (!i.parsed) {
+    const venue = undecodedTradingVenue(i.programId);
+    if (venue) return `Call ${venue.name} (${short(i.programId)}), a trading venue Presign recognizes but does not decode yet: the order itself is not checked; only simulation shows its effect.`;
+    return `Call ${i.programTrust === "unknown" ? "an unverified program" : i.programName} (${short(i.programId)}) — its intent cannot be decoded; only simulation shows its effect.`;
+  }
   return `${i.programName}: ${i.type}.`;
 }
 
@@ -240,7 +245,9 @@ export function explainTransaction(a: TransactionAnalysis, symbols: Record<strin
     return `Account ${short(c.address)} owner program changes.`;
   });
 
-  const programs = a.decoded.programs.map((p) => `${p.name}${p.trust === "unknown" ? " (unverified — not necessarily malicious)" : ""}`);
+  const calls = [...a.decoded.instructions, ...a.decoded.innerInstructions];
+  const venueNote = (programId: string) => (tradingVenueRead(programId, calls) ? " (trading venue — orders read, program not verified)" : " (recognized trading venue — orders not decoded yet)");
+  const programs = a.decoded.programs.map((p) => `${p.name}${undecodedTradingVenue(p.programId) ? venueNote(p.programId) : p.trust === "unknown" ? " (unverified — not necessarily malicious)" : ""}`);
   const whyRisky = a.risk.signals.map((s) => `${s.severity}: ${s.title} — ${s.description}`);
 
   let simulation: string;

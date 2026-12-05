@@ -5,6 +5,7 @@ import type { MultisigAnalysis } from "@/lib/multisig/types";
 import type { PolicyReport } from "@/lib/policy/types";
 import type { RiskAssessment } from "@/lib/security/risk";
 import type { AnalysisStatus } from "@/lib/security/types";
+import type { PriceReference, TradeIntent } from "@/lib/trade/types";
 import type { OfflineSignerEnvelope } from "./offline-signers";
 
 /** All lamport/token amounts are raw u64 decimal strings. */
@@ -146,6 +147,13 @@ export interface DecodedTransaction {
   approvals: TokenApproval[];
   authorityChanges: AuthorityChange[];
   closes: AccountClose[];
+  /** Trading orders read from instruction bytes (Trade Guard, lib/trade/). Absent where nothing decoded them. */
+  trades?: TradeIntent[];
+  /**
+   * Market prices for judging perps price limits: those the transaction carries signed by Pyth's trusted key, plus,
+   * for a transaction about to be signed, Jupiter's oracle prices read at analysis (lib/trade/doves-price.ts).
+   */
+  priceReferences?: PriceReference[];
   /**
    * The authorizing signature does not expire with a blockhash: a System durable nonce (first
    * instruction AdvanceNonceAccount) or an offline-signer envelope (`offlineSigner`).
@@ -279,6 +287,12 @@ export interface TransactionAnalysis {
   gate: Gate;
   /** Team policy check, when a policy was supplied (its signals are already in `risk`). */
   policy?: PolicyReport | null;
+  /**
+   * When the orders execute, ms since the epoch, as the rules judged their price limits: the block time of an executed
+   * transaction, the time of analysis for one about to be signed; null when unknown (durable nonce, no block time).
+   * Absent where no analysis ran (demo data).
+   */
+  orderTimeMs?: number | null;
   demo: boolean;
 }
 

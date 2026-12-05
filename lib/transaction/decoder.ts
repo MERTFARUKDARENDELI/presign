@@ -16,6 +16,10 @@ import {
   BPF_LOADER_UPGRADEABLE_ID,
   BUBBLEGUM_PROGRAM_ID,
   COMPUTE_BUDGET_PROGRAM_ID,
+  ED25519_PROGRAM_ID,
+  JUPITER_DOVES_PROGRAM_ID,
+  JUPITER_PERPS_PROGRAM_ID,
+  JUPITER_PREDICTION_PROGRAM_ID,
   MEMO_PROGRAM_ID,
   MEMO_V1_PROGRAM_ID,
   programInfo,
@@ -28,12 +32,19 @@ import { decodeGuardInstruction } from "@/lib/guard/codec";
 import { GUARD_IX_ACCOUNTS, guardProgramId } from "@/lib/guard/constants";
 import { SQUADS_IX_ACCOUNTS, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
+import { decodeDFlow, DFLOW_PROGRAM_ID } from "@/lib/trade/dflow";
+import { decodeJupiterDoves } from "@/lib/trade/jupiter-doves";
+import { decodeJupiterPerps, linkPreSwaps } from "@/lib/trade/jupiter-perps";
+import { lazerReferences, referenceFor } from "@/lib/trade/pyth-lazer";
+import { decodeJupiterPrediction } from "@/lib/trade/jupiter-prediction";
+import { decodeEmber, decodeFlight, decodePhoenix, FLIGHT_SUFFIX_MAX, PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID, PHOENIX_PROGRAM_ID } from "@/lib/trade/phoenix";
 import type {
   DecodedAccountMeta,
   DecodedInstruction,
   DecodedTransaction,
   InstructionAccountRef,
 } from "./types";
+import { decodeEd25519 } from "./ed25519";
 import { detectOfflineSigner, envelopeLabel, isVectorProgram, PROGRAMMATIC_SIGNER_PROGRAM_ID } from "./offline-signers";
 import { authorityTypeName, decodeToken2022Extension, TOKEN_2022_FIRST_EXTENSION_IX } from "./token2022";
 
@@ -73,6 +84,13 @@ export function formatTxVersion(version: DecodedTransaction["version"]): string 
 export interface DecodeOptions {
   /** Resolved lookup-table addresses (e.g. from getTransaction meta.loadedAddresses). */
   loadedAddresses?: { writable: string[]; readonly: string[] };
+  /**
+   * True only for a transaction's own message, signed or executed: the runtime verifies its precompile instructions
+   * and fails the whole transaction on a bad signature, so a Pyth-signed price an Ed25519 check covers is genuine
+   * whenever the transaction can execute. False (the default) for a message another program runs, such as a Squads
+   * vault transaction, where nothing verifies those checks: no signed price is taken from it.
+   */
+  verifiedPrecompiles?: boolean;
 }
 
 const TOKEN_IX_NAMES: Partial<Record<TokenInstruction, string>> = {
@@ -162,6 +180,8 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
     approvals: [],
     authorityChanges: [],
     closes: [],
+    trades: [],
+    priceReferences: [],
     usesDurableNonce: false,
     lookupTablesResolved: resolved,
     undecodedInstructions: [],
@@ -225,6 +245,17 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === BPF_LOADER_UPGRADEABLE_ID) decoded = decodeBpfLoader(cix.data, accountKeys, index, out, base);
       else if (programId === SQUADS_V4_PROGRAM_ID) decoded = decodeSquads(cix.data, accountKeys, base);
       else if (programId === guardProgramId()) decoded = decodeGuard(cix.data, base);
+      else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(cix.data, accountKeys, index, out, base);
+      else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(cix.data, accountKeys, index, out, base);
+      else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(cix.data, accountKeys, base);
+      else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, cix.data, accountKeys, index, out, base, null);
+      else if (programId === DFLOW_PROGRAM_ID) decoded = decodeDFlowIx(cix.data, accountKeys, index, out, base);
+      else if (programId === ED25519_PROGRAM_ID) {
+        const e = decodeEd25519(cix.data, index, (i) => msg.compiledInstructions[i]?.data ?? null, (bytes) => new PublicKey(bytes).toBase58());
+        // A signed oracle price this check covers becomes the reference perps price limits are judged against.
+        if (options.verifiedPrecompiles === true) for (const c of e.checks) (out.priceReferences ??= []).push(...lazerReferences({ instruction: index, publicKey: c.publicKey, message: c.message }));
+        decoded = base(e.type, e.parsed, [], e.info);
+      }
       else if (programId === PROGRAMMATIC_SIGNER_PROGRAM_ID || isVectorProgram(programId)) decoded = decodeOfflineSigner(programId, cix.data, accountKeys, base);
       else if (programId === MEMO_PROGRAM_ID || programId === MEMO_V1_PROGRAM_ID) {
         // The whole memo (a transaction bounds it): links after the first 200 characters must be scanned too.
@@ -259,6 +290,9 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
     out.usesDurableNonce = true;
   }
 
+  if (out.trades?.length) linkPreSwaps(out.trades, out.instructions);
+  for (const t of out.trades ?? []) if (t.kind === "perp-order") t.priceReference = referenceFor(t.market, out.priceReferences);
+
   const seen = new Set<string>();
   for (const ixn of out.instructions) {
     if (seen.has(ixn.programId)) continue;
@@ -269,7 +303,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
 }
 
 function emptyEffects(from: DecodedTransaction): DecodedTransaction {
-  return { ...from, instructions: [], programs: [], solTransfers: [], tokenTransfers: [], approvals: [], authorityChanges: [], closes: [], undecodedInstructions: [], innerInstructions: [] };
+  return { ...from, instructions: [], programs: [], solTransfers: [], tokenTransfers: [], approvals: [], authorityChanges: [], closes: [], trades: [], undecodedInstructions: [], innerInstructions: [] };
 }
 
 /**
@@ -316,6 +350,11 @@ export function decodeInnerRaw(
     else if (programId === BPF_LOADER_UPGRADEABLE_ID) decoded = decodeBpfLoader(data, accounts, parentIndex, scratch, base);
     else if (programId === SQUADS_V4_PROGRAM_ID) decoded = decodeSquads(data, accounts, base);
     else if (programId === guardProgramId()) decoded = decodeGuard(data, base);
+    else if (programId === JUPITER_PREDICTION_PROGRAM_ID) decoded = decodePrediction(data, accounts, parentIndex, scratch, base);
+    else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(data, accounts, parentIndex, scratch, base);
+    else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(data, accounts, base);
+    else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, data, accounts, parentIndex, scratch, base, out.instructions.find((i) => i.index === parentIndex) ?? null);
+    else if (programId === DFLOW_PROGRAM_ID) decoded = decodeDFlowIx(data, accounts, parentIndex, scratch, base);
   } catch {
     decoded = null;
   }
@@ -327,8 +366,10 @@ export function decodeInnerRaw(
 }
 
 /** Copies effect records from `from` into `out`, flagged as CPI. */
-export function mergeCpiEffects(out: DecodedTransaction, from: Pick<DecodedTransaction, "solTransfers" | "tokenTransfers" | "approvals" | "authorityChanges" | "closes">) {
+export function mergeCpiEffects(out: DecodedTransaction, from: Pick<DecodedTransaction, "solTransfers" | "tokenTransfers" | "approvals" | "authorityChanges" | "closes" | "trades">) {
   out.solTransfers.push(...from.solTransfers.map((x) => ({ ...x, cpi: true })));
+  // An order a program places through CPI is judged against the prices the transaction's own top-level checks prove.
+  if (from.trades?.length) (out.trades ??= []).push(...from.trades.map((x) => (x.kind === "perp-order" ? { ...x, cpi: true, priceReference: referenceFor(x.market, out.priceReferences) } : { ...x, cpi: true })));
   out.tokenTransfers.push(...from.tokenTransfers.map((x) => ({ ...x, cpi: true })));
   out.approvals.push(...from.approvals.map((x) => ({ ...x, cpi: true })));
   out.authorityChanges.push(...from.authorityChanges.map((x) => ({ ...x, cpi: true })));
@@ -682,6 +723,61 @@ function decodeOfflineSigner(programId: string, data: Uint8Array, accounts: Arra
  * Presign Guard. A schedule carries the instructions that will run later; they
  * are kept (hidden `_scheduled`) for the Guard analysis, not executed here.
  */
+/** Jupiter Prediction Market: names every known instruction; an order also becomes a Trade Guard record. */
+function decodePrediction(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
+  const d = decodeJupiterPrediction(data, accounts, (bytes) => new PublicKey(bytes).toBase58());
+  if (!d) return null;
+  if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+/** Jupiter Perpetuals: names every instruction; a position order also becomes a Trade Guard record. */
+function decodePerps(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
+  const d = decodeJupiterPerps(data, accounts);
+  if (!d) return null;
+  if (d.order) (out.trades ??= []).push({ ...d.order, instruction: index, inputInstruction: d.order.input ? index : null });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+const PHOENIX_FAMILY = new Set([PHOENIX_PROGRAM_ID, PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID]);
+
+/**
+ * Phoenix Perps and the programs its retail flow uses (Ember, Flight): names every known instruction; what a trader
+ * asks for becomes a Trade Guard record. `proxiedBy`: for a call recorded inside a top-level instruction, that
+ * instruction. When it is Flight and this call carries the bytes Flight forwards (plus the few Flight adds), the
+ * record is already there from Flight's own bytes, and the added bytes are shown, not read.
+ */
+function decodePhoenixFamily(programId: string, data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn, proxiedBy: DecodedInstruction | null): DecodedInstruction | null {
+  const fromFlight = proxiedBy?.programId === PHOENIX_FLIGHT_PROGRAM_ID && (programId === PHOENIX_PROGRAM_ID || programId === PHOENIX_BETA_PROGRAM_ID);
+  const carried = fromFlight ? proxiedBy.info._phoenixData : undefined;
+  const carriedAccounts = fromFlight ? proxiedBy.info._phoenixAccounts : undefined;
+  const hex = Buffer.from(data).toString("hex");
+  // The same call only when both the bytes and the accounts are the ones Flight's own instruction names: a call with
+  // other accounts (another delegate, another destination) is decoded and rated on its own.
+  const sameAccounts = typeof carriedAccounts === "string" && accounts.every((a) => a) && accounts.join(",") === carriedAccounts;
+  const forwarded = sameAccounts && typeof carried === "string" && carried.length > 0 && hex.startsWith(carried) && hex.length - carried.length <= FLIGHT_SUFFIX_MAX * 2;
+  const read = forwarded ? data.subarray(0, carried.length / 2) : data;
+  const d = programId === PHOENIX_EMBER_PROGRAM_ID ? decodeEmber(read, accounts) : programId === PHOENIX_FLIGHT_PROGRAM_ID ? decodeFlight(read, accounts) : decodePhoenix(programId, read, accounts);
+  if (!d) return null;
+  if (forwarded && hex.length > carried.length) d.info.flightAppended = hex.slice(carried.length);
+  if (d.intent && !forwarded) (out.trades ??= []).push({ ...d.intent, instruction: index });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+/** DFlow's order router: names every instruction its pinned IDL lists; a fully read swap becomes a Trade Guard record. */
+function decodeDFlowIx(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
+  const d = decodeDFlow(data, accounts, (bytes) => new PublicKey(bytes).toBase58());
+  if (!d) return null;
+  if (d.swap) (out.trades ??= []).push({ ...d.swap, instruction: index });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+/** Jupiter's Doves oracle: the price updates Perps orders carry. */
+function decodeDoves(data: Uint8Array, accounts: Array<string | null>, base: BaseFn): DecodedInstruction | null {
+  const d = decodeJupiterDoves(data, accounts);
+  return d ? base(d.type, d.parsed, d.accountNames, d.info) : null;
+}
+
 function decodeGuard(data: Uint8Array, base: BaseFn): DecodedInstruction | null {
   const g = decodeGuardInstruction(data);
   if (!g) return null;
