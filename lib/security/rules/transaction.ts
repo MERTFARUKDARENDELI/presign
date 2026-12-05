@@ -14,6 +14,7 @@ import { hasLink, scanText } from "../text-signals";
 import type { AnalysisStatus, DataSourceStatus, Evidence } from "../types";
 import { assessLinksInText, urlEvidenceText, worstUrlLevel } from "../url-reputation";
 import { actionEvidence, multisigSignals } from "./multisig";
+import { phoenixConsumedApproval, phoenixTemporaryClose } from "./phoenix-flows";
 import { depositSignal, tradeAccounts, tradeDeposits, tradeSignals, tradeWrappedSol } from "./trade";
 import { extraTransactionSignals } from "./transaction-extra";
 
@@ -217,6 +218,13 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
 
   for (const ap of decoded.approvals) {
     if (ap.delegate === wallet || (ap.owner !== wallet && !ownedByWallet(ap.account))) continue;
+    const consumed = phoenixConsumedApproval(decoded, wallet, ap);
+    if (consumed) {
+      // CLAUDE.md rule 5 stays: the level comes from this deterministic check, which only lowers the exact Phoenix pattern.
+      const id = ev({ source: decoded.innerInstructionsSource === "EXECUTED" ? "ONCHAIN_RPC" : "SIMULATION", label: `Instruction #${ap.instruction}${ap.cpi ? " (inside Ember's call)" : ""} token approval, used by Ember withdraw #${consumed.emberWithdraw}`, observed: `delegate ${ap.delegate} (Ember's state account), amount ${ap.amountRaw}; no delegation left on ${ap.account} after the transaction`, condition: "approval of the wallet's Phoenix USD account to Ember for exactly the amount its withdraw takes, used up in the same transaction" });
+      signals.push({ code: "TX_TOKEN_APPROVAL_CONSUMED", title: "Spending approval used up in this transaction", description: `Lets Phoenix's Ember swap take exactly ${ap.amountRaw} (raw units) of Phoenix USD from your account for this withdrawal. The transaction uses all of it, so no approval remains afterwards.`, severity: "LOW", evidenceIds: [id] });
+      continue;
+    }
     const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${ap.instruction} token approval`, observed: `delegate ${ap.delegate}, amount ${ap.unlimited ? "UNLIMITED (u64 max)" : ap.amountRaw}`, condition: "delegate is not the wallet" });
     signals.push(
       ap.unlimited
@@ -227,6 +235,12 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
 
   for (const c of decoded.closes) {
     if (c.authority === wallet && c.destination !== wallet) {
+      const temporary = phoenixTemporaryClose(decoded, wallet, c);
+      if (temporary) {
+        const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${c.instruction} CloseAccount`, observed: `rent → fee payer ${c.destination}; ${c.account} (your Phoenix USD account) opened by it at #${temporary.opened}; ${temporary.amountRaw} moved in and out at #${temporary.moves.join(", #")}`, condition: "the fee payer opened this Phoenix USD account in this transaction and it closes empty" });
+        signals.push({ code: "TX_CLOSE_RENT_TO_FEE_PAYER", title: "Temporary account closed, rent back to the fee payer", description: "Closes the Phoenix USD account the fee payer opened for this deposit or withdrawal; its SOL rent goes back to the fee payer. If you had already opened that account yourself, the rent you paid for it goes to the fee payer.", severity: "LOW", evidenceIds: [id] });
+        continue;
+      }
       const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${c.instruction} CloseAccount`, observed: `rent → ${c.destination}`, condition: "rent destination is not the wallet" });
       signals.push({ code: "TX_CLOSE_RENT_TO_OTHER", title: "Account rent sent elsewhere", description: "Closes your token account and sends its SOL rent to another address.", severity: "HIGH", evidenceIds: [id] });
     }
