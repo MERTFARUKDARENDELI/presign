@@ -44,7 +44,6 @@ function trade(kind: Kind, source: "EXECUTED" | "SIMULATION" = "EXECUTED"): Trad
   return { decoded, effects: eff, owners: tokenAccountOwners, wallet: decoded.accounts.find((a) => a.signer)!.address!, swap };
 }
 const rate = (t: Trade, effectsStatus: "COMPLETE" | "PARTIAL" = "COMPLETE") => evaluateTransactionRisk({ decoded: t.decoded, effects: t.effects, wallet: t.wallet, effectsStatus, tokenAccountOwners: t.owners });
-const find = (t: Trade, prefix: string) => rate(t).signals.find((s) => s.code.startsWith(prefix));
 const walletTransfers = (t: Trade, mint: string) => t.decoded.tokenTransfers.filter((x) => x.cpi && x.authority === t.wallet && (x.mint === mint || x.mint === null) && t.effects.tokenChanges.some((c) => c.tokenAccount === x.source && c.mint === mint));
 /** Back to HIGH: the general rule rates the outflow, the World rule does not. */
 const unexplained = (t: Trade, mint = CASH, effectsStatus: "COMPLETE" | "PARTIAL" = "COMPLETE") => {
