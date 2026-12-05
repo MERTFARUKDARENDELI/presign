@@ -1,6 +1,6 @@
 import { findPrivilegedActions } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
@@ -232,12 +232,21 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
     }
   }
 
-  const unknownPrograms = decoded.programs.filter((p) => p.trust === "unknown");
+  const unknownPrograms = decoded.programs.filter((p) => p.trust === "unknown" && !undecodedTradingVenue(p.programId));
   let unknownProgramEvidence: string | null = null;
   if (unknownPrograms.length > 0) {
     const id = ev({ source: "TRANSACTION_DECODER", label: "Unverified programs", observed: unknownPrograms.map((p) => p.programId).join(", "), condition: "program identity not in known list" });
     unknownProgramEvidence = id;
     signals.push({ code: "TX_UNKNOWN_PROGRAM", title: "Unverified program", description: "Calls a program this tool cannot identify. Unknown does not mean malicious, but its behavior is only visible through simulation.", severity: "LOW", evidenceIds: [id] });
+  }
+  // A recognized trading venue is named, not read: its order's leverage, price limit and payout are not checked, so
+  // it stays a LOW that an automated signer may not act on alone, and still counts as unverified for the rules below.
+  const venues = decoded.programs.filter((p) => p.trust === "unknown" && undecodedTradingVenue(p.programId));
+  if (venues.length > 0) {
+    const names = venues.map((p) => undecodedTradingVenue(p.programId)!.name);
+    const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues Presign does not decode", observed: venues.map((p, i) => `${names[i]} (${p.programId})`).join(", "), condition: "program recognized by address; its instructions are not decoded by Presign" });
+    unknownProgramEvidence ??= id;
+    signals.push({ code: "TRADE_VENUE_NOT_DECODED", title: "Trading venue Presign cannot read yet", description: `Calls ${[...new Set(names)].join(", ")}. Presign recognizes the program but does not decode its orders yet, so leverage, price limits and where proceeds go are not checked. Only the simulation shows its effect.`, severity: "LOW", evidenceIds: [id] });
   }
 
   idlCompletenessCheck(decoded, ev, statuses);

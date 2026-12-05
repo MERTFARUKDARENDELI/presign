@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { logger } from "@/lib/api/logger";
 import { TtlCache } from "@/lib/cache";
 import { rpcCall } from "@/lib/solana/client";
-import { programInfo } from "@/lib/solana/constants";
+import { programInfo, undecodedTradingVenue } from "@/lib/solana/constants";
 import type { DecodedInstruction, DecodedTransaction } from "@/lib/transaction/types";
 import { decodeAnchorInstruction, idlName, indexIdl, type AnchorIdl, type IdlInstruction } from "./idl";
 
@@ -127,7 +127,7 @@ function enrichOne(ix: DecodedInstruction, loaded: LoadedIdl): boolean {
   const known = programInfo(ix.programId);
   ix.type = `anchor:${d.name}`;
   ix.parsed = true;
-  if (known.trust === "unknown") ix.programName = `${idlName(loaded.idl)} (from IDL)`;
+  if (known.trust === "unknown" && !undecodedTradingVenue(ix.programId)) ix.programName = `${idlName(loaded.idl)} (from IDL)`;
   ix.accounts = ix.accounts.map((a, i) => ({ ...a, name: d.accountNames[i] ?? a.name }));
   ix.info = {
     ...Object.fromEntries(d.args.map((a) => [a.name, a.value])),
