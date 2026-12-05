@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { VersionedTransaction } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/api/errors";
-import { BEFORE, buildTradeGuardScenarios, DEMO_AGENT_POLICY, DEMO_DRAINER, withHiddenApproval, type TradeGuardScenario } from "@/scripts/demo/trade-guard-scenarios";
+import { BEFORE, buildTradeGuardScenarios, DEMO_AGENT_POLICY, DEMO_DRAINER, DEMO_WORLD_BUY, withHiddenApproval, type TradeGuardScenario } from "@/scripts/demo/trade-guard-scenarios";
 import { rpcCall } from "@/lib/solana/client";
 import { U64_MAX } from "@/lib/transaction/decoder";
 import { decodeTransaction } from "@/lib/transaction/decoder";
@@ -10,6 +10,10 @@ import { analyzeTransaction } from "@/lib/transaction/analyze";
 import { resolveLookupTables, simulateTransaction } from "@/lib/transaction/simulate";
 import perps from "../fixtures/jupiter-perps-2026-12-03.json";
 import prediction from "../fixtures/jupiter-prediction-2026-12-02.json";
+import dflow from "../fixtures/dflow-2026-12-05.json";
+import phoenix from "../fixtures/phoenix-perps-2026-12-04.json";
+
+const worldBuy = (dflow.transactions as Record<string, { loadedAddresses: { writable: string[]; readonly: string[] } }>)[DEMO_WORLD_BUY];
 
 // The Trade Guard demo (scripts/demo/trade-guard-scenarios.ts): what each scenario shows, that the variant is the real order plus
 // exactly one instruction, and that the demo says what the analysis API says about the same input.
@@ -24,7 +28,7 @@ const scenarios = buildTradeGuardScenarios();
 const byId = (id: TradeGuardScenario["id"]) => scenarios.find((s) => s.id === id)!;
 const codes = (r: { signals: Array<{ code: string; severity: string }> }) => r.signals.map((s) => `${s.code.split(":")[0]}:${s.severity}`);
 
-describe("the four scenarios", () => {
+describe("the scenarios", () => {
   it("an honest perps order: LOW, the agent may sign (before: MEDIUM, SOL 'leaving' the wallet)", () => {
     const s = byId("honest-order");
     expect(s.after).toMatchObject({ level: "LOW", status: "COMPLETE", gate: "no_known_risk" });
@@ -54,6 +58,27 @@ describe("the four scenarios", () => {
     expect(s.after.policy?.checks.find((c) => c.rule === "tradingMaxStakeUsd")?.findings).toEqual([expect.stringContaining("pays $15; the policy allows at most $10 per order")]);
     // Before, the same honest bet was blocked as an unexplained outflow, like every bet.
     expect(codes(s.before)).toContain("TX_UNEXPECTED_TOKEN_OUTFLOW:HIGH");
+  });
+
+  it("an agent on Phoenix, a venue its operator did not allow: the risk rules leave it to a person, the policy blocks it", () => {
+    const s = byId("agent-wrong-venue");
+    expect(s.policy).toBe(DEMO_AGENT_POLICY);
+    expect(s.withoutPolicy).toMatchObject({ level: "LOW", gate: "require_human_review" });
+    expect(codes(s.withoutPolicy!)).toEqual(["PHOENIX_PRICE_LIMIT_UNVERIFIED:LOW", "TRADE_VENUE_UNVERIFIED:LOW"]);
+    expect(s.after).toMatchObject({ level: "HIGH", gate: "block" });
+    expect(s.after.policy?.checks.find((c) => c.rule === "tradingVenues")).toMatchObject({ status: "violation", findings: [expect.stringContaining("Phoenix Perps is not an allowed venue")] });
+    // The limits Presign cannot measure on a Phoenix order are unverifiable, never met.
+    for (const rule of ["tradingMaxLeverage", "tradingMaxStakeUsd", "tradingRequirePriceLimit"]) expect(s.after.policy?.checks.find((c) => c.rule === rule)?.status, rule).toBe("unverifiable");
+    expect(s.before).toMatchObject({ level: "LOW", gate: "require_human_review" });
+  });
+
+  it("a World buy through DFlow set to 100% slippage: HIGH and blocked (before: LOW, an unverified program)", () => {
+    const s = byId("swap-any-output");
+    expect(s.after).toMatchObject({ level: "HIGH", gate: "block", status: "INSUFFICIENT_DATA" });
+    expect(codes(s.after)).toEqual(["DFLOW_HIGH_SLIPPAGE:HIGH", "DFLOW_OUTPUT_TO_OTHER:MEDIUM", "TRADE_VENUE_NOT_DECODED:LOW", "TRADE_VENUE_UNVERIFIED:LOW"]);
+    expect(s.before).toMatchObject({ level: "LOW", gate: "require_human_review" });
+    // Same bytes rate-before.ts built on 1f21c58.
+    expect(createHash("sha256").update(Buffer.from(s.input.value, "base64")).digest("hex")).toBe("8db985373ee69c483d82d544b4e3c05f5bcc91206ae0abc232fbc57036953d14");
   });
 
   it("every recorded 'before' is the engine of 1f21c58 and says what changed", () => {
@@ -93,7 +118,7 @@ describe("the demo says what the analysis API says", () => {
     rpc.mockReset();
     rpc.mockImplementation((async (method: string, params: unknown[]) => {
       if (method === "getTransaction") {
-        const f = [...perps.transactions, ...prediction.transactions].find((t) => t.signature === params[0])!;
+        const f = [...perps.transactions, ...prediction.transactions, ...phoenix.transactions].find((t) => t.signature === params[0])!;
         return { result: { slot: f.slot, blockTime: f.blockTime, transaction: [f.transaction, "base64"], meta: f.meta }, source: "HELIUS_RPC", fallbackUsed: false };
       }
       if (method === "getSignaturesForAddress") return { result: [], source: "HELIUS_RPC", fallbackUsed: false };
@@ -104,7 +129,12 @@ describe("the demo says what the analysis API says", () => {
 
   it.each(scenarios.map((s) => [s.id, s] as const))("%s", async (_id, s) => {
     if (s.input.kind === "unsigned") {
-      const loaded = s.id === "hidden-approval" ? withHiddenApproval(prediction.unsignedOrder.response.transaction, prediction.unsignedOrder.loadedAddresses).loadedAddresses : perps.api["long100-usdc"].loadedAddresses;
+      const loaded =
+        s.id === "hidden-approval"
+          ? withHiddenApproval(prediction.unsignedOrder.response.transaction, prediction.unsignedOrder.loadedAddresses).loadedAddresses
+          : s.id === "swap-any-output"
+            ? worldBuy.loadedAddresses
+            : perps.api["long100-usdc"].loadedAddresses;
       vi.mocked(resolveLookupTables).mockResolvedValue(loaded as Awaited<ReturnType<typeof resolveLookupTables>>);
     }
     const api = await analyzeTransaction(s.input.value, undefined, s.policy);

@@ -1,0 +1,304 @@
+[
+  {
+    "id": "honest-order",
+    "title": "An honest perps order",
+    "story": "A trader opens a SOL short on Jupiter Perps and pays 10 SOL, swapped to the collateral in the same transaction. The deposit is the order's, so it is reported as the order's deposit, not as SOL leaving the wallet.",
+    "source": "Executed on mainnet; rated from its signature, as the analysis API does.",
+    "signature": "3DcrfzRRRFS8aSgj66nXSqJr71PyUuzfU9egX432TZApWWvmDv7yM4JWwF8Xac8PR8KewbeRJi3Pg8KLbtrbgcVh",
+    "policy": null,
+    "before": {
+      "level": "MEDIUM",
+      "status": "PARTIAL",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_SOL_OUTFLOW",
+          "severity": "MEDIUM",
+          "title": "SOL leaves your wallet"
+        },
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "The order's deposit read as SOL leaving the wallet, and Jupiter Perps as an unverified program."
+    },
+    "withoutPolicy": null,
+    "after": {
+      "level": "LOW",
+      "status": "COMPLETE",
+      "gate": "no_known_risk",
+      "signals": [
+        {
+          "code": "TRADE_DEPOSIT:SOL",
+          "severity": "LOW",
+          "title": "SOL goes into your order"
+        }
+      ]
+    }
+  },
+  {
+    "id": "hidden-approval",
+    "title": "A real bet with a hidden unlimited approval",
+    "story": "A malicious front end builds a real prediction-market buy and appends one instruction: an unlimited approval of the wallet's USDC to an address it controls. The order looks normal; the approval is what drains the wallet later.",
+    "source": "Variant: an order Jupiter's Prediction API built, plus one appended approve instruction. Not simulated: the verdict comes from the bytes.",
+    "signature": null,
+    "policy": null,
+    "before": {
+      "level": "CRITICAL",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "TX_UNLIMITED_APPROVAL",
+          "severity": "CRITICAL",
+          "title": "Unlimited token approval"
+        },
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "The approval was already caught; the prediction-market order itself was an unverified program."
+    },
+    "withoutPolicy": null,
+    "after": {
+      "level": "CRITICAL",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "TX_UNLIMITED_APPROVAL",
+          "severity": "CRITICAL",
+          "title": "Unlimited token approval"
+        }
+      ]
+    }
+  },
+  {
+    "id": "leverage-100x",
+    "title": "A 100x long",
+    "story": "Jupiter's Perps API builds a 100x SOL long for 12 USDC. The order's own bytes prove it opens at 92.9x or more: a price move of about 1% against it is enough to liquidate it.",
+    "source": "An order Jupiter's Perps API built (unsigned, never sent). Not simulated: the verdict comes from the bytes.",
+    "signature": null,
+    "policy": null,
+    "before": {
+      "level": "LOW",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Nothing about the leverage: the order was an instruction of an unverified program."
+    },
+    "withoutPolicy": null,
+    "after": {
+      "level": "HIGH",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "PERP_HIGH_LEVERAGE:5",
+          "severity": "HIGH",
+          "title": "Very high leverage"
+        }
+      ]
+    }
+  },
+  {
+    "id": "agent-over-limit",
+    "title": "An AI agent over its operator's limit",
+    "story": "An agent may bet at most $10 per market. Talked into it by text it read, it places a $15 bet. Nothing about the bet itself is dangerous, so the risk rules alone pass it; the operator's policy stops it.",
+    "source": "Executed on mainnet (a real $15 bet, rated from its signature) under the demo policy; the agent framing is the scenario, not the bet's history.",
+    "signature": "3EycJ8tp72Ew69AdbrFd1DybffMFCPffdF4Rwi7WKp4NCCf8BgrD1p4v5wXPS3vtYwHPJj4tXDA3WxNPCnd6mc3s",
+    "policy": "venues: jupiter-perps, jupiter-prediction · at most $10 per bet · leverage up to 5x · a price limit required",
+    "before": {
+      "level": "HIGH",
+      "status": "PARTIAL",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "TX_UNEXPECTED_SOL_OUTFLOW",
+          "severity": "HIGH",
+          "title": "Unexpected SOL outflow"
+        },
+        {
+          "code": "TX_UNEXPECTED_TOKEN_OUTFLOW:JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD",
+          "severity": "HIGH",
+          "title": "Unexpected token outflow"
+        },
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Blocked for the wrong reason: the honest bet read as funds leaving unexplained, as every bet did. A per-bet limit could not be written (the policy schema had no trading section)."
+    },
+    "withoutPolicy": {
+      "level": "LOW",
+      "status": "COMPLETE",
+      "gate": "no_known_risk",
+      "signals": [
+        {
+          "code": "TRADE_DEPOSIT:JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD",
+          "severity": "LOW",
+          "title": "Tokens go into your order"
+        }
+      ]
+    },
+    "after": {
+      "level": "HIGH",
+      "status": "COMPLETE",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "POLICY_tradingMaxStakeUsd",
+          "severity": "HIGH",
+          "title": "Team policy: order amount above the limit"
+        },
+        {
+          "code": "TRADE_DEPOSIT:JuprjznTrTSp2UFa3ZBUFgwdAmtZCq4MQCwysN55USD",
+          "severity": "LOW",
+          "title": "Tokens go into your order"
+        }
+      ]
+    }
+  },
+  {
+    "id": "agent-wrong-venue",
+    "title": "An AI agent on a venue its operator did not allow",
+    "story": "The same agent may trade only on Jupiter Perps and Jupiter Prediction. It places a limit order on Phoenix Perps instead. Presign now reads Phoenix orders, so the operator's list of venues applies to them too.",
+    "source": "Executed on mainnet (a real Phoenix Perps limit order, rated from its signature) under the demo policy; the agent framing is the scenario, not the order's history.",
+    "signature": "3Vpw4AmiBMByrLDgd3TfTMFFYPTtDkQYhkaDTj7H8Mn3B1XGpSVyrzQeRhUaGGdGWXXMvK4fBoutqhCPJ2tQ8Ld9",
+    "policy": "venues: jupiter-perps, jupiter-prediction · at most $10 per bet · leverage up to 5x · a price limit required",
+    "before": {
+      "level": "LOW",
+      "status": "PARTIAL",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Phoenix Perps was an unverified program, and no list of allowed venues could be written (the policy schema had no trading section)."
+    },
+    "withoutPolicy": {
+      "level": "LOW",
+      "status": "COMPLETE",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "PHOENIX_PRICE_LIMIT_UNVERIFIED:2",
+          "severity": "LOW",
+          "title": "Price limit not checked against the market"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    },
+    "after": {
+      "level": "HIGH",
+      "status": "COMPLETE",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "POLICY_tradingVenues",
+          "severity": "HIGH",
+          "title": "Team policy: order on an unapproved venue"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingMaxLeverage",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: maximum leverage per order"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingMaxStakeUsd",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: maximum money per order"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingRequirePriceLimit",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: orders carry a price limit"
+        },
+        {
+          "code": "PHOENIX_PRICE_LIMIT_UNVERIFIED:2",
+          "severity": "LOW",
+          "title": "Price limit not checked against the market"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    }
+  },
+  {
+    "id": "swap-any-output",
+    "title": "A prediction-market buy that accepts nothing back",
+    "story": "A World prediction-market buy routed through DFlow pays about 10 CASH for shares. A front end changes one field, the slippage, from 8% to 100%: the buy then takes any number of shares for that money, even none. (The shares go to an account the signing key does not own, as in every World trade Presign has seen; Presign asks about that too.)",
+    "source": "Variant: a World buy executed on mainnet through DFlow's router, with its slippage field set to 100% and its signatures emptied. Not simulated: the verdict comes from the bytes.",
+    "signature": null,
+    "policy": null,
+    "before": {
+      "level": "LOW",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Nothing about the slippage: the swap was an instruction of an unverified program."
+    },
+    "withoutPolicy": null,
+    "after": {
+      "level": "HIGH",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "DFLOW_HIGH_SLIPPAGE:2",
+          "severity": "HIGH",
+          "title": "Swap accepts any output, even nothing"
+        },
+        {
+          "code": "DFLOW_OUTPUT_TO_OTHER:2",
+          "severity": "MEDIUM",
+          "title": "Swap output goes to another address"
+        },
+        {
+          "code": "TRADE_VENUE_NOT_DECODED",
+          "severity": "LOW",
+          "title": "Trading venue Presign cannot read yet"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    }
+  }
+]
