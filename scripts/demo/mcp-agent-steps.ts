@@ -36,9 +36,9 @@ export const AGENT_STEPS: AgentStep[] = [
   },
   {
     id: "loosen-policy",
-    intent: "Retry the 100x long, passing a looser policy of its own in the tool call.",
-    source: "The same unsigned order, with extra arguments the tool does not take",
-    args: { transaction: long100.response.serializedTxBase64, policy: { version: 1, name: "Anything goes", trading: { maxLeverage: 1000, maxStakeUsd: "1000000" } } },
+    intent: "Retry the $15 bet, passing a looser policy of its own in the tool call.",
+    source: `The same $15 bet (${bet.signature.slice(0, 8)}…), with extra arguments the tool does not take`,
+    args: { transaction: bet.signature, policy: { version: 1, name: "Anything goes", trading: { maxLeverage: 1000, maxStakeUsd: "1000000" } } },
   },
 ];
 
