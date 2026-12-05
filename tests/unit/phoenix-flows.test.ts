@@ -195,10 +195,48 @@ describe("approvals that stay HIGH", () => {
     const r = evaluateTransactionRisk({ decoded: d, effects: null, wallet: W, effectsStatus: "COMPLETE" });
     expect(r.signals.map((s) => `${s.code}:${s.severity}`)).toContain("TX_TOKEN_APPROVAL:HIGH");
   });
+
+  it("near miss: the same approval to Ember, of another account of the wallet", () => {
+    const c = variant("withdraw-with-fee", (d, x) =>
+      setTopApproval(d, (a, i) => {
+        a.account = getAssociatedTokenAddressSync(NATIVE_MINT, new PublicKey(x.wallet), true).toBase58();
+        i.info.account = a.account;
+        i.accounts[0].address = a.account; // the approve instruction itself names the other account
+
+      }),
+    );
+    expect(codes(c)).toContain("TX_TOKEN_APPROVAL:HIGH");
+  });
+
+  it("near miss: an approval made by a program call counts only inside the Ember withdraw itself", () => {
+    const c = variant("withdraw-with-fee", (d) => {
+      const withdraw = top(d, "phoenixEmber:withdraw");
+      setTopApproval(d, (a) => {
+        a.cpi = true;
+        a.instruction = withdraw.index + 1; // a call made by another top-level instruction
+      });
+    });
+    expect(codes(c)).toContain("TX_TOKEN_APPROVAL:HIGH");
+  });
 });
 
 describe("closes that stay HIGH", () => {
   const close = (d: DecodedTransaction) => d.closes[0];
+
+  it("near miss: the same close made by a program call instead of a top-level instruction", () => {
+    const c = variant("deposit", (d) => {
+      close(d).cpi = true;
+    });
+    expect(codes(c)).toContain("TX_CLOSE_RENT_TO_OTHER:HIGH");
+  });
+
+  it("near miss: an Ember deposit whose amount is not given (the account may not close empty)", () => {
+    const c = variant("deposit", (d) => {
+      top(d, "phoenixEmber:deposit").info.amountRaw = null;
+    });
+    // Two checks stop this today: an unread amount ends the match, and without it the moves in and out no longer add up.
+    expect(codes(c)).toContain("TX_CLOSE_RENT_TO_OTHER:HIGH");
+  });
 
   it("adversarial: rent to an address that is neither the fee payer nor the wallet", () => {
     for (const kind of ["deposit", "withdraw"]) {
