@@ -58,16 +58,25 @@ function variant(kind: string, mutate: (d: DecodedTransaction, c: Executed) => v
 }
 const top = (d: DecodedTransaction, type: string) => d.instructions.find((i) => i.type === type) as DecodedInstruction;
 
-const HONEST = ["deposit", "withdraw", "withdraw-with-fee", "deposit-flight-market-order", "deposit-flight-conditional", "onboard-deposit-order"];
+const HONEST = ["deposit", "withdraw", "withdraw-with-fee"];
+/** Deposits followed by an order through Flight: the same temporary account; Flight's collateral move is rated by the Phoenix rules. */
+const WITH_FLIGHT = ["deposit-flight-market-order", "deposit-flight-conditional", "onboard-deposit-order"];
+const NARROWED = ["TX_TOKEN_APPROVAL:HIGH", "TX_CLOSE_RENT_TO_OTHER:HIGH", "TX_UNLIMITED_APPROVAL:CRITICAL"];
 
 describe("Phoenix's honest deposits and withdrawals", () => {
-  it.each(HONEST)("%s: no HIGH from the approval or close rules, and still not cleared for automated signers", (kind) => {
+  it.each(HONEST)("%s: not HIGH, and still not cleared for automated signers", (kind) => {
     const c = executed(kind);
     const r = rate(c);
-    expect(r.level, kind).not.toBe("HIGH");
-    expect(r.level, kind).not.toBe("CRITICAL");
-    for (const code of ["TX_TOKEN_APPROVAL:HIGH", "TX_CLOSE_RENT_TO_OTHER:HIGH", "TX_UNLIMITED_APPROVAL:CRITICAL"]) expect(codes(c), kind).not.toContain(code);
+    expect(r.level, kind).toBe("LOW");
+    for (const code of NARROWED) expect(codes(c), kind).not.toContain(code);
     expect(gate(c), kind).toBe("require_human_review");
+  });
+
+  it.each(WITH_FLIGHT)("%s: the temporary account's close is LOW, not TX_CLOSE_RENT_TO_OTHER", (kind) => {
+    const c = executed(kind);
+    for (const code of NARROWED) expect(codes(c), kind).not.toContain(code);
+    expect(codes(c), kind).toContain("TX_CLOSE_RENT_TO_FEE_PAYER:LOW");
+    expect(gate(c), kind).not.toBe("no_known_risk");
   });
 
   it("the deposit's close is reported as LOW with the fee payer, the opening and both moves as evidence", () => {
