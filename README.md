@@ -59,7 +59,7 @@ A wallet can call Presign before its own confirm screen: send the unsigned trans
 curl -s -X POST http://localhost:3000/api/v1/transaction/analyze \
   -H 'content-type: application/json' \
   -d '{"input":"3Vpw4AmiBMByrLDgd3TfTMFFYPTtDkQYhkaDTj7H8Mn3B1XGpSVyrzQeRhUaGGdGWXXMvK4fBoutqhCPJ2tQ8Ld9"}' \
-  | jq '.data | {gate, level: .risk.level, status: .risk.status, signals: [.risk.signals[] | {code, severity, title}], trades: [.decoded.trades[] | {venue, instructionName, market, orderType, legs}]}'
+  | jq '.data | {gate, level: .risk.level, status: .risk.status, signals: [.risk.signals[] | {code, severity, title}], trades: [(.decoded.trades // [])[] | {venue, instructionName, market, orderType, legs}]}'
 ```
 
 A Phoenix Perps limit order (read, not blocked; a person looks at it):
@@ -103,7 +103,7 @@ A World prediction-market buy through DFlow (`"input":"tdr5rCUSzhR5sEMefCcLmc9rb
 }
 ```
 
-The second one is an executed, ordinary buy, and it is blocked for automation on purpose: the signer's 10.005246 CASH leaves, and the outcome tokens go to a different wallet (`2dEnHe…`). Three of the four World buys in `tests/fixtures/dflow-2026-12-05.json` send their output to another wallet this way. Presign cannot tell whether both wallets belong to the same person, and the same bytes would drain a wallet if that address were an attacker's. A person can still sign after one explicit confirmation. World's own program is not decoded, so the analysis is `PARTIAL`.
+The second one is an executed, ordinary buy, and it is blocked for automation. The HIGH comes from `TX_UNEXPECTED_TOKEN_OUTFLOW`: the signer's 10.005246 CASH leaves through a call to DFlow's router. Presign reads that call, but the router is not a verified build, so Presign does not count tokens leaving through it as a swap, and a token outflow it cannot attribute is HIGH. `DFLOW_OUTPUT_TO_OTHER` (MEDIUM) adds that the shares go to a different wallet (`2dEnHe…`). All four World trades in `tests/fixtures/dflow-2026-12-05.json` are HIGH · `block` today, including the buy that pays out to the signer's own wallet (other effects of that transaction are HIGH). A person can still sign after one explicit confirmation. World's own program is not decoded, so the analysis is `PARTIAL`.
 
 What a wallet should do with the response:
 
