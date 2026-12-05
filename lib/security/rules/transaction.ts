@@ -13,6 +13,7 @@ import type { RiskAssessment, RiskSignal } from "../risk";
 import { hasLink, scanText } from "../text-signals";
 import type { AnalysisStatus, DataSourceStatus, Evidence } from "../types";
 import { assessLinksInText, urlEvidenceText, worstUrlLevel } from "../url-reputation";
+import { dflowWorldOrderInput } from "./dflow-flows";
 import { actionEvidence, multisigSignals } from "./multisig";
 import { depositSignal, tradeAccounts, tradeDeposits, tradeSignals, tradeWrappedSol } from "./trade";
 import { extraTransactionSignals } from "./transaction-extra";
@@ -443,6 +444,7 @@ function evaluateEffects(
     othersByMint.set(c.token.mint, cur);
   }
   const outMints: string[] = [];
+  const tokensLeaving = [...tokenDeltas.values()].filter((d) => d.delta < 0n).length;
   for (const mint of new Set([...tokenDeltas.keys(), ...othersByMint.keys()])) {
     const conc = othersByMint.get(mint);
     let delta = tokenDeltas.get(mint)?.delta ?? 0n;
@@ -488,6 +490,14 @@ function evaluateEffects(
     const swapProgramsTrusted = cpiParents.length > 0 && cpiParents.every((ix) => ix !== undefined && ix.programTrust !== "unknown");
     const receivedOther = [...tokenDeltas].filter(([m, d]) => m !== mint && d.delta > 0n).map(([m]) => m);
     const receivesSol = solDelta + fee > 0n;
+    // A World trade through DFlow's router whose stated amount is exactly what leaves (lib/security/rules/dflow-flows.ts);
+    // not when other transactions changed any of the wallet's token balances during the simulation, and only on complete,
+    // current effects: "no other token leaves" is read from them, so an untracked account must not hide a second outflow.
+    const effectsComplete = input.effectsStatus === "COMPLETE" && !effects.stale && effects.preStateConsistency?.kind !== "UNVERIFIED";
+    const world =
+      effectsComplete && othersByMint.size === 0 && transfers.length === 0 && burns.length === 0
+        ? dflowWorldOrderInput({ decoded, wallet, mint, outflowRaw: -delta, cpiTransfers, walletAccountOf: (a, m) => effects.tokenChanges.some((c) => c.tokenAccount === a && c.owner === wallet && c.mint === m), tokensLeaving })
+        : null;
     if ((transfers.length > 0 || burns.length > 0) && unexplained <= 0n) {
       signals.push({ code: `TX_TOKEN_OUTFLOW:${mint}`, title: burns.length && !transfers.length ? "Tokens burned" : "Tokens leave your wallet", description: burns.length && !transfers.length ? `${amount} tokens are permanently burned.` : `${amount} tokens are sent to ${destOwners.join(", ")}. Unlabeled destinations are unverified — confirm the recipient.`, severity: "MEDIUM", evidenceIds });
     } else if (transfers.length === 0 && burns.length === 0 && swapProgramsTrusted && (receivedOther.length > 0 || receivesSol)) {
@@ -495,6 +505,10 @@ function evaluateEffects(
       const got = [...receivedOther.map((m) => `${formatRawAmount(tokenDeltas.get(m)!.delta.toString(), tokenDeltas.get(m)!.decimals)} of ${m}`), ...(receivesSol ? [`${formatLamports((solDelta + fee).toString())} SOL`] : [])].join(", ");
       const id2 = ev({ source: effSource, label: `Swap through ${via}`, observed: `you receive ${got}`, condition: "tokens leave through calls of identified programs and the wallet receives another asset" });
       signals.push({ code: `TX_TOKEN_SWAP_OUTFLOW:${mint}`, title: "Tokens leave in a swap", description: `${amount} tokens leave through ${via}, and your wallet receives ${got}. Check both amounts against what you expect before signing.`, severity: "MEDIUM", evidenceIds: [...evidenceIds, id2] });
+    } else if (world) {
+      // CLAUDE.md rule 5 stays: the level comes from this deterministic check, which only rates the exact World pattern.
+      const id2 = ev({ source: effSource, label: `World trade through DFlow (instruction #${world.swap.instruction})`, observed: `${amount} stated by the call's World action and moved by ${world.transfers.length} transfer${world.transfers.length === 1 ? "" : "s"} inside it; no other token leaves your wallet`, condition: "the only token leaving goes through the router call's own transfers, in exactly the World amount the call states" });
+      signals.push({ code: `DFLOW_WORLD_ORDER_INPUT:${mint}`, title: "Tokens go into a World trade", description: `${amount} tokens leave your wallet into the World prediction-market trade this DFlow request states: the amount it names, moved inside that call. DFlow's router is not a verified build, so Presign shows what leaves, not what the program does with it. Check the amount and where the trade pays out.`, severity: "MEDIUM", evidenceIds: [...evidenceIds, id2] });
     } else {
       const part = transfers.length > 0 || burns.length > 0 ? ` Visible instructions account for ${formatRawAmount(visibleOut.toString(), decimals)}; ${formatRawAmount(unexplained.toString(), decimals)} more leaves through a program call.` : "";
       signals.push({ code: `TX_UNEXPECTED_TOKEN_OUTFLOW:${mint}`, title: "Unexpected token outflow", description: `Tokens leave your wallet through a program call that is not a visible transfer instruction.${part}`, severity: "HIGH", evidenceIds });
