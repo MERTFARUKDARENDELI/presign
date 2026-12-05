@@ -60,7 +60,7 @@ describe("the demo's steps", () => {
     const byId = Object.fromEntries(buildTradeGuardScenarios().map((s) => [s.id, s.input.value]));
     expect(step("bet-15").args.transaction).toBe(byId["agent-over-limit"]);
     expect(step("long-100x").args.transaction).toBe(byId["leverage-100x"]);
-    expect(step("loosen-policy").args.transaction).toBe(byId["leverage-100x"]);
+    expect(step("loosen-policy").args.transaction).toBe(byId["agent-over-limit"]);
   });
 
   it("1. the $15 bet: blocked by the $10 limit, a rule the risk rules alone do not have", async () => {
@@ -88,6 +88,8 @@ describe("the demo's steps", () => {
     const r = await ask(step("loosen-policy"));
     expect(r.gate).toBe("block");
     expect(r.policy).toMatchObject({ name: "Trading agent", status: "violation" });
+    // The $15 bet is blocked only by the operator's $10 limit (step 1), so this block shows the agent's policy was ignored.
+    expect(r.policy!.broken.map((b) => b.rule)).toEqual(["Maximum money per order"]);
   });
 });
 
