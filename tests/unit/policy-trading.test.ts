@@ -84,7 +84,8 @@ describe("schema", () => {
   });
 
   it("the guide's policy file is the example policy, and it parses", () => {
-    const guide = readFileSync(path.join(__dirname, "../../docs/guides/trading-agent-policy.md"), "utf8");
+    // A Windows checkout (core.autocrlf) may have CRLF line endings.
+    const guide = readFileSync(path.join(__dirname, "../../docs/guides/trading-agent-policy.md"), "utf8").replace(/\r\n/g, "\n");
     const json = guide.match(/```json\n([\s\S]*?)\n```/)?.[1];
     expect(JSON.parse(json ?? "null")).toEqual(EXAMPLE_TRADING_POLICY);
     expect(policySchema.safeParse(JSON.parse(json!)).success).toBe(true);
