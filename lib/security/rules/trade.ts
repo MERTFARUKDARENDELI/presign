@@ -2,7 +2,7 @@ import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
 import { assetAmount } from "@/lib/trade/summary";
-import { dflowAmount, dflowLabel } from "@/lib/trade/dflow";
+import { dflowAmount, dflowLabel, dflowSlippageBps } from "@/lib/trade/dflow";
 import { unboundedPrice } from "@/lib/trade/phoenix";
 import type { DFlowSwap, PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction, SolTransfer, TokenTransfer } from "@/lib/transaction/types";
@@ -283,7 +283,6 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
   }
 }
 
-/** Rules on the orders themselves (decoder facts; no simulation needed). Only orders the wallet owns are rated. */
 // ---------------------------------------------------------------------------------------------------------------
 // DFlow order router (lib/trade/dflow.ts)
 // ---------------------------------------------------------------------------------------------------------------
@@ -291,18 +290,36 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
 /** Slippage a DFlow swap allows (its quoted output less this share is the least it accepts), basis points. */
 export const DFLOW_SLIPPAGE_MEDIUM_BPS = 1_000;
 
-function dflowSignals(t: DFlowSwap, at: string, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[]) {
+/**
+ * Who owns the token account a DFlow swap pays into: the owner simulation or the executed transaction reports for that
+ * account when there is one, else the authority the instruction names (an unconfirmed claim: the program is not
+ * verified, so the account it pays may belong to someone else; commit security review, 2026-12-05).
+ */
+function dflowDestinationOwner(t: DFlowSwap, ownerOf: (a: string) => string | null): { owner: string | null; confirmed: boolean } {
+  if (t.destination === "token-account" && t.destinationAccount) {
+    const real = ownerOf(t.destinationAccount);
+    if (real) return { owner: real, confirmed: true };
+  }
+  return { owner: t.destinationAuthority, confirmed: false };
+}
+
+function dflowSignals(t: DFlowSwap, at: string, wallet: string, ownerOf: (a: string) => string | null, ev: EvFn, signals: RiskSignal[]) {
   const label = dflowLabel(t);
   const legs = t.legMinimums ? " The route also sets minimum prices for its individual legs, which Presign does not check." : "";
-  if (t.slippageBps >= DFLOW_SLIPPAGE_MEDIUM_BPS) {
-    const anyOutput = t.slippageBps >= 10_000;
-    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} slippage`, observed: `${t.slippageBps / 100}% of the quoted ${dflowAmount(t.destinationMint, t.quotedOutRaw)}: at least ${dflowAmount(t.destinationMint, t.minOutRaw)}${t.legMinimums ? "; per-leg minimums set" : ""}`, condition: anyOutput ? "slippage of 100% or more: no minimum output" : `slippage ≥ ${DFLOW_SLIPPAGE_MEDIUM_BPS / 100}%` });
+  const slip = dflowSlippageBps(t);
+  if (slip.bps >= DFLOW_SLIPPAGE_MEDIUM_BPS) {
+    const anyOutput = slip.bps >= 10_000;
+    const quoted = slip.kalshi && t.prediction?.market === "kalshi" ? `${t.prediction.quotedOutRaw} raw units quoted by the Kalshi order` : `the quoted ${dflowAmount(t.destinationMint, t.quotedOutRaw)}`;
+    const least = slip.kalshi ? "" : `: at least ${dflowAmount(t.destinationMint, t.minOutRaw)}`;
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} slippage`, observed: `${slip.bps / 100}% of ${quoted}${least}${t.legMinimums ? "; per-leg minimums set" : ""}`, condition: anyOutput ? "slippage of 100% or more: no minimum output" : `slippage ≥ ${DFLOW_SLIPPAGE_MEDIUM_BPS / 100}%` });
     signals.push({
       code: `DFLOW_HIGH_SLIPPAGE:${t.instruction}`,
       title: anyOutput ? "Swap accepts any output, even nothing" : "Swap accepts a much worse price than quoted",
       description: anyOutput
-        ? `This ${label} sets no minimum output: it can fill at any price.${legs}`
-        : `This ${label} accepts up to ${t.slippageBps / 100}% less than quoted: as little as ${dflowAmount(t.destinationMint, t.minOutRaw)}.${legs}`,
+        ? `This ${label} sets no minimum output${slip.kalshi ? " on its Kalshi order" : ""}: it can fill at any price.${legs}`
+        : slip.kalshi
+          ? `The Kalshi order in this ${label} accepts up to ${slip.bps / 100}% less than its quote.${legs}`
+          : `This ${label} accepts up to ${slip.bps / 100}% less than quoted: as little as ${dflowAmount(t.destinationMint, t.minOutRaw)}.${legs}`,
       severity: anyOutput && !t.legMinimums ? "HIGH" : "MEDIUM",
       evidenceIds: [id],
     });
@@ -311,15 +328,22 @@ function dflowSignals(t: DFlowSwap, at: string, wallet: string, ownedByWallet: (
     const id = ev({ source: "TRANSACTION_DECODER", label: `${at} platform fee`, observed: `${t.platformFeeBps / 100}% of the output`, condition: `platform fee ≥ ${TRADE_THRESHOLDS.integratorFeeMediumBps / 100}%` });
     signals.push({ code: `DFLOW_HIGH_PLATFORM_FEE:${t.instruction}`, title: "The app takes a large cut of this swap", description: `${t.platformFeeBps / 100}% of what this ${label} returns goes to the app that built it, as a platform fee.`, severity: t.platformFeeBps >= TRADE_THRESHOLDS.integratorFeeHighBps ? "HIGH" : "MEDIUM", evidenceIds: [id] });
   }
-  const to = t.destinationAuthority;
-  const toOther = t.destination !== "user" && to !== null && to !== wallet && to !== t.owner && !(t.destinationAccount && ownedByWallet(t.destinationAccount));
-  if (toOther || (t.destination !== "user" && to === null)) {
-    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} output destination`, observed: `${t.destination === "native" ? "SOL to" : "token account"} ${t.destinationAccount ?? "unresolved"}${t.destination === "token-account" ? ` owned by ${to ?? "an unresolved address"}` : ""}`, condition: "the swap's output goes to an address other than the signing wallet" });
+  if (t.destination === "user") return;
+  // Rated only for the wallet's own swaps (tradeSignals), so the signer is the wallet: output anywhere else is "other".
+  const { owner: to, confirmed } = dflowDestinationOwner(t, ownerOf);
+  if (to === null || to !== wallet) {
+    const ownedBy = confirmed ? ` owned by ${to} (the owner the simulation or the executed transaction reports for it)` : ` owned by ${to ?? "an unresolved address"} (as the instruction names it; not confirmed by a simulation)`;
+    const id = ev({ source: confirmed ? "SIMULATION" : "TRANSACTION_DECODER", label: `${at} output destination`, observed: `${t.destination === "native" ? "SOL to" : "token account"} ${t.destinationAccount ?? "unresolved"}${t.destination === "token-account" ? ownedBy : ""}`, condition: "the swap's output goes to an address other than the signing wallet" });
     signals.push({ code: `DFLOW_OUTPUT_TO_OTHER:${t.instruction}`, title: "Swap output goes to another address", description: `What this ${label} returns is paid to ${to ? short(to) : "an address Presign could not resolve"}, not to your wallet. Sign only if that address is yours (in every World trade Presign has seen, the key that signs and the account that receives differ).`, severity: "MEDIUM", evidenceIds: [id] });
   }
 }
 
-export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null): void {
+/**
+ * Rules on the orders themselves (decoder facts; the DFlow destination also uses the reported owner of its token
+ * account). Only orders the wallet owns are rated. `ownedByWallet`: whether a token account is the wallet's; `ownerOf`: the owner the
+ * simulation or the executed transaction reports for a token account, null when neither does.
+ */
+export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ownerOf: (a: string) => string | null, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null): void {
   for (const t of decoded.trades ?? []) {
     // A Phoenix grant whose signer could not be read is rated anyway: missing data never clears a delegation.
     const unattributedGrant = t.kind === "phoenix" && t.action === "DELEGATE" && t.owner === null;
@@ -328,7 +352,7 @@ export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedB
     const at = `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""} ${venue} ${t.instructionName}`;
     if (t.kind === "perp-order") perpSignals(t, at, ownedByWallet, ev, signals, orderTimeMs);
     else if (t.kind === "phoenix") phoenixSignals(t, at, ownedByWallet, decoded.usesDurableNonce === true, ev, signals);
-    else if (t.kind === "dflow-swap") dflowSignals(t, at, wallet, ownedByWallet, ev, signals);
+    else if (t.kind === "dflow-swap") dflowSignals(t, at, wallet, ownerOf, ev, signals);
     else predictionSignals(t, at, ev, signals);
   }
 }

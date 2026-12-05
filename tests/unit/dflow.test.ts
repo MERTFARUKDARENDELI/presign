@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { gateFor, needsHumanReview } from "@/lib/agent/gate";
@@ -7,7 +8,7 @@ import { evaluateTrading, tradeCoverage } from "@/lib/policy/trading";
 import { RULE_CATALOG } from "@/lib/security/catalog";
 import { evaluateTransactionRisk } from "@/lib/security/rules/transaction";
 import { tradingVenueRead } from "@/lib/solana/constants";
-import { decodeDFlow, DFLOW_LIMITS, DFLOW_PROGRAM_ID, dflowEventAuthority } from "@/lib/trade/dflow";
+import { decodeDFlow, DFLOW_LIMITS, DFLOW_PROGRAM_ID, dflowEventAuthority, WORLD_PREDICTION_PROGRAM_ID } from "@/lib/trade/dflow";
 import pinned from "@/lib/trade/dflow-idl.json";
 import { summarizeTrades } from "@/lib/trade/summary";
 import type { DFlowSwap } from "@/lib/trade/types";
@@ -339,5 +340,80 @@ describe("DFlow in the trading policy and the order summary", () => {
         expect.objectContaining({ label: "Output goes to", attention: true }),
       ]),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Commit security review of the DFlow decoder (2026-12-05): each finding, its fix, and a near miss
+// ---------------------------------------------------------------------------------------------------------------
+
+describe("DFlow security review (2026-12-05)", () => {
+  const P = (trading: Record<string, unknown>) => policySchema.parse({ version: 1, name: "Agent", trading }).trading!;
+  const WSOL = new PublicKey("So11111111111111111111111111111111111111112");
+  const WORLD = new PublicKey(WORLD_PREDICTION_PROGRAM_ID);
+  const wsolAta = (owner: PublicKey) => getAssociatedTokenAddressSync(WSOL, owner, true, TOKEN);
+  /** OpenPredictionsOrder (Kalshi): nonce, order_outcome, quoted_out_amount, slippage_bps, fee vault, fee scale. */
+  const kalshi = (quoted: number, slippageBps: number) => Buffer.concat([Buffer.from([43]), u64(1), Buffer.from([1]), u64(quoted), u16(slippageBps), Buffer.alloc(32, 3), u16(0)]);
+  const helper = (name: string, keys: ReturnType<typeof meta>[], args: Buffer = Buffer.alloc(0)) => new TransactionInstruction({ programId: DFLOW, keys, data: Buffer.concat([disc(name), args]) });
+  const wrapSol = (from: PublicKey, account: PublicKey) => helper("wrap_sol", [meta(from, true, true), meta(account, false, true), meta(WSOL), meta(TOKEN), meta(ATA), meta(SYSTEM)], u64(1_000_000));
+  const unwrapSol = (owner: PublicKey, account: PublicKey) => helper("unwrap_sol", [meta(owner, true, true), meta(account, false, true), meta(TOKEN)]);
+  const transferSol = (from: PublicKey, to: PublicKey) => helper("transfer_sol", [meta(from, true, true), meta(to, false, true), meta(SYSTEM)], u64(5_000_000_000));
+  const status = (trading: Record<string, unknown>, d: DecodedTransaction) => evaluateTrading(P(trading), d.trades ?? [], tradeCoverage(d), null)[0].status;
+
+  it("1. an unread DFlow call, or any call to World's program, is a gap in the trading policy's coverage", () => {
+    expect(tradeCoverage(decode(swapIx({ slippageBps: 50 })))).toEqual([]);
+    expect(tradeCoverage(decode(swapIx({ data: swapData({ actions: [Buffer.from([90])] }) })))).toEqual([expect.stringMatching(/calls DFlow, but Presign could not decode it/)]);
+    const world = decode(swapIx({ slippageBps: 50 }), new TransactionInstruction({ programId: WORLD, keys: [meta(WALLET, true, true)], data: Buffer.alloc(9, 1) }));
+    expect(tradeCoverage(world)).toEqual(expect.arrayContaining([expect.stringMatching(/calls World prediction market, but Presign could not decode it/)]));
+    expect(status({ maxIntegratorFeeBps: 100 }, world)).toBe("unverifiable");
+  });
+
+  it("2. a price limit is required of every DFlow swap: no bound breaks it, any other bound is unverifiable; stake is unverifiable", () => {
+    const spot = (slippageBps: number, actions = [act.recordId()]) => decode(swapIx({ name: "swap", slippageBps, actions }));
+    expect(status({ requirePriceLimit: true }, spot(10_000))).toBe("violation");
+    expect(status({ requirePriceLimit: true }, spot(10_000, [act.legPrices()]))).toBe("unverifiable");
+    expect(status({ requirePriceLimit: true }, spot(50))).toBe("unverifiable");
+    expect(status({ maxStakeUsd: "10" }, spot(50))).toBe("unverifiable");
+    // A Kalshi order with no bound of its own breaks the rule even when the swap around it is tight.
+    expect(status({ requirePriceLimit: true }, spot(50, [kalshi(1_000_000, 10_000)]))).toBe("violation");
+  });
+
+  it("3. the output's owner is the one the simulation reports, not the authority the instruction names", () => {
+    const d = decode(swapIx({ destAuthority: WALLET }));
+    const owners = { [DEST_ACCOUNT.toBase58()]: ATTACKER.toBase58() };
+    expect(signal(d, "DFLOW_OUTPUT_TO_OTHER")).toBeUndefined(); // no reported owner: the named authority is used
+    const r = risk(d, W, owners);
+    const s = r.signals.find((x) => x.code.startsWith("DFLOW_OUTPUT_TO_OTHER"));
+    expect(s?.severity).toBe("MEDIUM");
+    expect(r.evidence.find((e) => s!.evidenceIds.includes(e.id))?.observed).toMatch(new RegExp(`owned by ${ATTACKER.toBase58()} \\(the owner the simulation`));
+    // Near miss: the reported owner is the wallet.
+    expect(signal(d, "DFLOW_OUTPUT_TO_OTHER", W, { [DEST_ACCOUNT.toBase58()]: W })).toBeUndefined();
+  });
+
+  it("4. fixed fee transfers make the front-end fee limit unverifiable; a swap with neither fee is not applicable", () => {
+    const withFee = decode(swapIx({ name: "swap", feeBps: 0, actions: [act.transferFee(5_000)] }));
+    expect(swapOf(withFee)!.feeTransfersRaw).toEqual(["5000"]);
+    expect(status({ maxIntegratorFeeBps: 100 }, withFee)).toBe("unverifiable");
+    expect(status({ maxIntegratorFeeBps: 100 }, decode(swapIx({ name: "swap", feeBps: 0, actions: [act.recordId()] })))).toBe("not-applicable");
+  });
+
+  it("5. a Kalshi order's own slippage is rated, not only the swap's", () => {
+    const any = decode(swapIx({ name: "swap", slippageBps: 50, actions: [kalshi(1_000_000, 10_000)] }));
+    expect(swapOf(any)!.prediction).toMatchObject({ market: "kalshi", slippageBps: 10_000 });
+    expect(signal(any, "DFLOW_HIGH_SLIPPAGE")).toMatchObject({ severity: "HIGH", description: expect.stringMatching(/on its Kalshi order/) });
+    expect(signal(decode(swapIx({ name: "swap", slippageBps: 50, actions: [kalshi(1_000_000, 2_000)] })), "DFLOW_HIGH_SLIPPAGE")?.severity).toBe("MEDIUM");
+    expect(signal(decode(swapIx({ name: "swap", slippageBps: 50, actions: [kalshi(1_000_000, 500)] })), "DFLOW_HIGH_SLIPPAGE")).toBeUndefined();
+  });
+
+  it("6. only swaps, events and wrapping the signer's own SOL count as read; other helpers are named, not read", () => {
+    const own = decode(wrapSol(WALLET, wsolAta(WALLET)), unwrapSol(WALLET, wsolAta(WALLET)));
+    expect(own.instructions.map((i) => [i.type, i.parsed])).toEqual([["dflow:wrap_sol", true], ["dflow:unwrap_sol", true]]);
+    const other = decode(wrapSol(WALLET, wsolAta(ATTACKER)), unwrapSol(WALLET, wsolAta(ATTACKER)), transferSol(WALLET, ATTACKER));
+    expect(other.instructions.map((i) => [i.type, i.parsed])).toEqual([["dflow:wrap_sol", false], ["dflow:unwrap_sol", false], ["dflow:transfer_sol", false]]);
+    expect(other.instructions[2].info.lamports).toBe("5000000000"); // the argument is still shown
+    const d = decode(swapIx({ slippageBps: 50 }), transferSol(WALLET, ATTACKER));
+    expect(tradingVenueRead(DFLOW_PROGRAM_ID, [...d.instructions, ...d.innerInstructions])).toBe(false);
+    expect(risk(d).signals.map((s) => s.code)).toContain("TRADE_VENUE_NOT_DECODED");
+    expect(tradeCoverage(d)).toEqual([expect.stringMatching(/Instruction #1 calls DFlow/)]);
   });
 });

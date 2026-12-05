@@ -1,3 +1,4 @@
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
 import { formatRawAmount } from "@/lib/token/amount";
 import pinned from "./dflow-idl.json";
@@ -18,6 +19,8 @@ import type { DFlowSwap } from "./types";
  */
 
 export const DFLOW_PROGRAM_ID = "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH";
+/** World's own prediction-market program, which DFlow's World trades call. Presign does not decode it. */
+export const WORLD_PREDICTION_PROGRAM_ID = "prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM";
 
 let eventAuthority: string | null = null;
 /** DFlow's event authority, PDA of ["__event_authority"] (Anchor's emit_cpi! convention). */
@@ -27,6 +30,7 @@ export function dflowEventAuthority(): string {
 }
 
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
+const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 /**
  * Tokens whose decimals Presign states for DFlow amounts. CASH is the token World's bets paid in, in every World bet
@@ -168,6 +172,15 @@ export function dflowLabel(t: Pick<DFlowSwap, "prediction">): string {
   return "token swap through DFlow";
 }
 
+/**
+ * The widest slippage a DFlow swap allows anywhere: the swap's own, or the one a Kalshi order inside it carries (that
+ * order fills against its own quote, so a tight outer slippage does not bound it; commit security review, 2026-12-05).
+ */
+export function dflowSlippageBps(t: Pick<DFlowSwap, "slippageBps" | "prediction">): { bps: number; kalshi: boolean } {
+  const inner = t.prediction?.market === "kalshi" ? t.prediction.slippageBps : -1;
+  return inner > t.slippageBps ? { bps: inner, kalshi: true } : { bps: t.slippageBps, kalshi: false };
+}
+
 function readSwap(ix: IdlInstruction, params: Rec, accounts: Array<string | null>): Omit<DFlowSwap, "instruction" | "cpi"> {
   const at = (role: string) => {
     const i = ix.accounts.indexOf(role);
@@ -220,6 +233,26 @@ function readSwap(ix: IdlInstruction, params: Rec, accounts: Array<string | null
 }
 
 /**
+ * wrap_sol / unwrap_sol on the signer's own wrapped-SOL account: the account is the associated token account of `from`
+ * (wrap) or `owner` (unwrap) for the native mint under the classic Token program. Anything else is not read.
+ */
+function ownWsolAccount(name: string, accounts: Array<string | null>): boolean {
+  const isAtaOf = (owner: string | null | undefined, account: string | null | undefined) => {
+    if (!owner || !account) return false;
+    try {
+      return getAssociatedTokenAddressSync(new PublicKey(WSOL_MINT), new PublicKey(owner), true, new PublicKey(TOKEN_PROGRAM_ID)).toBase58() === account;
+    } catch {
+      return false;
+    }
+  };
+  // wrap_sol: from, wrapped_sol_associated_token_account, native_mint, token_program, …
+  if (name === "wrap_sol") return accounts[2] === WSOL_MINT && accounts[3] === TOKEN_PROGRAM_ID && isAtaOf(accounts[0], accounts[1]);
+  // unwrap_sol: owner, wrapped_sol_associated_token_account, token_program
+  if (name === "unwrap_sol") return accounts[2] === TOKEN_PROGRAM_ID && isAtaOf(accounts[0], accounts[1]);
+  return false;
+}
+
+/**
  * Decodes one instruction of DFlow's router. Returns null for a discriminator the pinned IDL does not list (the caller
  * lists it as undecoded). `encodePubkey` turns 32 bytes into an address (the decoder passes web3.js's).
  */
@@ -242,7 +275,10 @@ export function decodeDFlow(data: Uint8Array, accounts: Array<string | null>, en
     if (w.remaining > 0) info.trailingBytes = String(w.remaining);
     if (!SWAPS.has(ix.name)) {
       for (const [k, v] of Object.entries(args)) info[k] = typeof v === "string" || v === null ? v : JSON.stringify(v);
-      return { type, parsed: true, accountNames: ix.accounts, info, swap: null };
+      // Only wrapping and unwrapping the signer's own SOL counts as read: the other helpers move lamports, tokens or
+      // fees between accounts their arguments do not bound (transfer_sol, transfer_fee, transfer_to_sponsor,
+      // withdraw_fees…), so they stay named but `parsed: false` (commit security review, 2026-12-05).
+      return { type, parsed: ownWsolAccount(ix.name, accounts), accountNames: ix.accounts, info, swap: null };
     }
     if (!isRecord(args.params)) throw new RangeError("params");
     const swap = readSwap(ix, args.params, accounts);

@@ -155,6 +155,8 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   const ownedByWallet = (tokenAccount: string) =>
     owners[tokenAccount] === wallet ||
     effects?.tokenChanges.some((t) => t.tokenAccount === tokenAccount && t.owner === wallet) === true;
+  const ownerOf = (tokenAccount: string): string | null =>
+    (Object.hasOwn(owners, tokenAccount) ? owners[tokenAccount] : undefined) ?? effects?.tokenChanges.find((t) => t.tokenAccount === tokenAccount && t.owner)?.owner ?? null;
 
   // ---------- Decoder facts ----------
   sources.push({ source: input.demo ? "DEMO" : "TRANSACTION_DECODER", status: "OK", detail: `${decoded.instructions.length} instruction(s), ${formatTxVersion(decoded.version)}` });
@@ -267,7 +269,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
-  tradeSignals(decoded, wallet, ownedByWallet, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
+  tradeSignals(decoded, wallet, ownedByWallet, ownerOf, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
   memoLinkSignals(decoded, ev, signals);
   if (input.multisig) {
     const nonce = envelope
