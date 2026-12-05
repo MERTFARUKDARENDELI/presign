@@ -37,7 +37,7 @@ describe("the page", () => {
     const note = screen.getByText(/Orders are decoded for/).textContent;
     expect(note).toMatch(/Orders on Phoenix Perps, Phoenix Perps \(beta\), Phoenix Ember \(USDC swap\), Phoenix Flight \(order proxy\) and DFlow order router are read too, but those programs are not verified/);
     expect(note).toMatch(/World prediction market is recognized by address but not decoded yet/);
-    expect(screen.getByRole("heading", { name: `${TRADE_GUARD_DEMO.length} real requests, before and after` })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: `${TRADE_GUARD_DEMO.length} requests from mainnet data, before and after` })).toBeTruthy();
   });
 });
 

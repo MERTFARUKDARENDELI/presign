@@ -38,7 +38,7 @@ export const NAV_GROUPS: NavGroup[] = [
     summary: "See what a transaction or message does before your wallet signs it.",
     items: [
       { href: "/transaction", label: "Check a transaction", description: "Paste a signature or an unsigned transaction. Presign decodes it, simulates it and lists each risk with its evidence.", wallet: "none" },
-      { href: "/trade-guard", label: "Perps and prediction orders", description: "Trade Guard reads leverage, price limits and payouts from a perps or prediction-market order. Four real requests, before and after, and a box for your own.", wallet: "none" },
+      { href: "/trade-guard", label: "Perps and prediction orders", description: "Trade Guard reads leverage, price limits and payouts from a perps or prediction-market order. Requests built from mainnet data, before and after, and a box for your own.", wallet: "none" },
       { href: "/demo/sign", label: "Pre-sign review with your wallet", description: "A demo dApp sends safe, risky, critical and unverifiable requests through the review your wallet would get.", wallet: "required" },
       { href: "/docs#extension", label: "Browser extension", description: "Shows Presign's review of a signing request on another site before the wallet opens.", note: "Developer preview" },
     ],
