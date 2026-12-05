@@ -21,6 +21,7 @@ import dflow from "../../tests/fixtures/dflow-2026-12-05.json" with { type: "jso
 import perps from "../../tests/fixtures/jupiter-perps-2026-12-03.json" with { type: "json" };
 import phoenix from "../../tests/fixtures/phoenix-perps-2026-12-04.json" with { type: "json" };
 import prediction from "../../tests/fixtures/jupiter-prediction-2026-12-02.json" with { type: "json" };
+import agentPolicy from "./agent-policy.json" with { type: "json" };
 
 /**
  * Trade Guard demo: six signing requests made from real mainnet data — transactions executed on mainnet (Jupiter Perps and
@@ -163,8 +164,8 @@ export function withDFlowSlippage(base64: string, slippageBps: number): string {
 /** A World prediction-market buy executed through DFlow's router (8% slippage, no per-leg minimums; v0). */
 export const DEMO_WORLD_BUY = "tdr5rCUSzhR5sEMefCcLmc9rbAznjex5QUy2sE13w36TPHy3j6XbaMCDnQCTzQrwGmSmoQrDhzf14srSMJxoX1G";
 
-/** The agent's operator allows $10 per bet. */
-export const DEMO_AGENT_POLICY: TeamPolicy = policySchema.parse({ version: 1, name: "Trading agent", trading: { venues: ["jupiter-perps", "jupiter-prediction"], maxStakeUsd: "10", maxLeverage: 5, requirePriceLimit: true } });
+/** The agent's operator allows $10 per bet. The same file is the MCP agent demo's PRESIGN_POLICY_FILE (scripts/demo/mcp-agent.ts). */
+export const DEMO_AGENT_POLICY: TeamPolicy = policySchema.parse(agentPolicy);
 
 const BEFORE_ENGINE = "origin/main 1f21c58";
 
