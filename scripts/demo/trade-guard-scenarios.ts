@@ -14,6 +14,7 @@ import { applyInnerInstructions, noteIncompleteInner } from "@/lib/transaction/i
 import { bytesToBase64 } from "@/lib/transaction/input";
 import { effectsFromMeta } from "@/lib/transaction/simulate";
 import type { DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
+import type { DemoScenarioView, DemoVerdict } from "@/lib/trade/demo-results";
 import perps from "../../tests/fixtures/jupiter-perps-2026-12-03.json" with { type: "json" };
 import prediction from "../../tests/fixtures/jupiter-prediction-2026-12-02.json" with { type: "json" };
 
@@ -228,4 +229,28 @@ export function buildTradeGuardScenarios(): TradeGuardScenario[] {
       before: { ...BEFORE["agent-over-limit"], engine: BEFORE_ENGINE },
     },
   ];
+}
+
+/** What the /trade-guard page shows of a rated request. */
+const verdictView = (r: RatedRequest): DemoVerdict => ({ level: r.level, status: r.status, gate: r.gate, signals: r.signals.map(({ code, severity, title }) => ({ code, severity, title })) });
+
+/**
+ * The scenarios as the /trade-guard page shows them (lib/trade/demo-results.json). The page cannot run them: they read
+ * recorded fixtures from tests/, which the deployed app does not ship. tests/unit/trade-guard-results.test.ts fails when
+ * the file and this function disagree; regenerate with UPDATE_TRADE_GUARD_DEMO=1 npx vitest run tests/unit/trade-guard-results.test.ts
+ */
+export function toDemoView(s: TradeGuardScenario): DemoScenarioView {
+  const t = s.policy?.trading;
+  const policy = t ? [t.venues ? `venues: ${t.venues.join(", ")}` : null, t.maxStakeUsd ? `at most $${t.maxStakeUsd} per bet` : null, t.maxLeverage ? `leverage up to ${t.maxLeverage}x` : null, t.requirePriceLimit ? "a price limit required" : null] : [];
+  return {
+    id: s.id,
+    title: s.title,
+    story: s.story,
+    source: s.source,
+    signature: s.input.kind === "signature" ? s.input.value : null,
+    policy: t ? policy.filter((p): p is string => p !== null).join(" · ") : null,
+    before: { ...verdictView(s.before), engine: s.before.engine, note: s.before.note },
+    withoutPolicy: s.withoutPolicy ? verdictView(s.withoutPolicy) : null,
+    after: verdictView(s.after),
+  };
 }
