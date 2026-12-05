@@ -32,10 +32,10 @@ describe("demo scripts run by node", () => {
   it("npm run demo:trade-guard prints the six scenarios", () => {
     const out = execFileSync(process.execPath, ["--no-warnings", "--experimental-transform-types", "--import", "./scripts/devnet/register.mjs", "scripts/demo/trade-guard.ts", "--json"], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
     expect((JSON.parse(out) as unknown[]).length).toBe(6);
-  });
+  }, 120_000); // the child process has its own timeout; vitest's default of 5 s is too short under full-suite load
 
   it("the MCP agent demo's steps load under node's type stripping", () => {
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", `const m = await import("./scripts/demo/mcp-agent-steps.ts"); console.log(m.AGENT_STEPS.length)`], { encoding: "utf8", timeout: 60_000 });
     expect(out.trim()).toBe("3");
-  });
+  }, 60_000);
 });

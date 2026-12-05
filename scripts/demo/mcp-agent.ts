@@ -34,7 +34,12 @@ const cut = (s: string) => (s.length > 240 ? `${s.slice(0, 240)}… (${s.length}
 
 createInterface({ input: server.stdout! }).on("line", (line) => {
   if (raw) console.log(`      ← ${cut(line)}`);
-  const msg = JSON.parse(line) as RpcResponse;
+  let msg: RpcResponse;
+  try {
+    msg = JSON.parse(line) as RpcResponse;
+  } catch {
+    return; // not a JSON-RPC line: ignored, so the call it belongs to times out and the agent does not sign
+  }
   waiting.get(msg.id)?.(msg);
   waiting.delete(msg.id);
 });
