@@ -1,7 +1,8 @@
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
 import { formatRawAmount } from "@/lib/token/amount";
-import pinned from "./dflow-idl.json";
+// The import attribute lets plain Node load this module too (npm run demo:trade-guard, scripts/demo/rate-before.ts).
+import pinned from "./dflow-idl.json" with { type: "json" };
 import { ANCHOR_EVENT_TAG } from "./jupiter-perps";
 import type { DFlowSwap } from "./types";
 

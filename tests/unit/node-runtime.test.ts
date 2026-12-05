@@ -25,3 +25,17 @@ describe("services run by plain node load without a build step", () => {
     expect(message).toContain("Set TELEGRAM_BOT_TOKEN");
   });
 });
+
+// The demo scripts run with node as package.json starts them. A JSON import without `with { type: "json" }` passes tsc,
+// the bundler and every unit test, but stops node: lib/trade/dflow.ts broke `npm run demo:trade-guard` that way (2026-12-05).
+describe("demo scripts run by node", () => {
+  it("npm run demo:trade-guard prints the six scenarios", () => {
+    const out = execFileSync(process.execPath, ["--no-warnings", "--experimental-transform-types", "--import", "./scripts/devnet/register.mjs", "scripts/demo/trade-guard.ts", "--json"], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+    expect((JSON.parse(out) as unknown[]).length).toBe(6);
+  });
+
+  it("the MCP agent demo's steps load under node's type stripping", () => {
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", `const m = await import("./scripts/demo/mcp-agent-steps.ts"); console.log(m.AGENT_STEPS.length)`], { encoding: "utf8", timeout: 60_000 });
+    expect(out.trim()).toBe("3");
+  });
+});
