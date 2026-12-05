@@ -491,9 +491,11 @@ function evaluateEffects(
     const receivedOther = [...tokenDeltas].filter(([m, d]) => m !== mint && d.delta > 0n).map(([m]) => m);
     const receivesSol = solDelta + fee > 0n;
     // A World trade through DFlow's router whose stated amount is exactly what leaves (lib/security/rules/dflow-flows.ts);
-    // not when other transactions changed any of the wallet's token balances during the simulation.
+    // not when other transactions changed any of the wallet's token balances during the simulation, and only on complete,
+    // current effects: "no other token leaves" is read from them, so an untracked account must not hide a second outflow.
+    const effectsComplete = input.effectsStatus === "COMPLETE" && !effects.stale && effects.preStateConsistency?.kind !== "UNVERIFIED";
     const world =
-      othersByMint.size === 0 && transfers.length === 0 && burns.length === 0
+      effectsComplete && othersByMint.size === 0 && transfers.length === 0 && burns.length === 0
         ? dflowWorldOrderInput({ decoded, wallet, mint, outflowRaw: -delta, cpiTransfers, walletAccountOf: (a, m) => effects.tokenChanges.some((c) => c.tokenAccount === a && c.owner === wallet && c.mint === m), tokensLeaving })
         : null;
     if ((transfers.length > 0 || burns.length > 0) && unexplained <= 0n) {

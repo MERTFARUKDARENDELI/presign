@@ -334,7 +334,7 @@ function dflowSignals(t: DFlowSwap, at: string, wallet: string, ownerOf: (a: str
   if (to === null || to !== wallet) {
     const ownedBy = confirmed ? ` owned by ${to} (the owner the simulation or the executed transaction reports for it)` : ` owned by ${to ?? "an unresolved address"} (as the instruction names it; not confirmed by a simulation)`;
     const id = ev({ source: confirmed ? "SIMULATION" : "TRANSACTION_DECODER", label: `${at} output destination`, observed: `${t.destination === "native" ? "SOL to" : "token account"} ${t.destinationAccount ?? "unresolved"}${t.destination === "token-account" ? ownedBy : ""}`, condition: "the swap's output goes to an address other than the signing wallet" });
-    signals.push({ code: `DFLOW_OUTPUT_TO_OTHER:${t.instruction}`, title: "Swap output goes to another address", description: `What this ${label} returns is paid to ${to ? short(to) : "an address Presign could not resolve"}, not to your wallet. Sign only if that address is yours (in three of the four World trades Presign has checked, the key that signs and the account that receives differ).`, severity: "MEDIUM", evidenceIds: [id] });
+    signals.push({ code: `DFLOW_OUTPUT_TO_OTHER:${t.instruction}`, title: "Swap output goes to another address", description: `What this ${label} returns is paid to ${to ? short(to) : "an address Presign could not resolve"}, not to your wallet. Sign only if that address is yours (in three of the four World trades Presign has checked, the output goes to an account other than the fee payer; in the two buys among them, that account signs the transaction too).`, severity: "MEDIUM", evidenceIds: [id] });
   }
 }
 
