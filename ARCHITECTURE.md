@@ -103,9 +103,9 @@ wallet keys anywhere.
 | Watchtower (Railway) | project `presign-watchtower`, `Dockerfile.watchtower` | asks `PRESIGN_API_URL` (last seen: devnet instance) | Telegram bot `@presign_watchtower_bot`; redeploys from `main` |
 | Staging | planned Vercel project `presign-staging` (`PRESIGN_ENVIRONMENT=staging`) | — | Not created yet (owner, A3-01) |
 
-Live `/api/health` on 2026-12-02 (both sites, commit `e5bed08`): helius true, AI `CONFIGURED`, `aiBackup` false
+Live `/api/health` on 2026-12-04 (both sites, commit `cc309d9`): helius true, AI `CONFIGURED`, `aiBackup` false
 (held back: `GEMINI_PAID_TIER` not set), session secret set, shared store configured and reachable,
-`singleUse: "shared"`, **`approvalSigning: "missing"`**, `canonicalOrigin: null`. See `PROJECT_STATUS.md`.
+`singleUse: "shared"`, `approvalSigning: "configured"`, `canonicalOrigin: null`. See `PROJECT_STATUS.md`.
 
 Configuration is environment variables only (`.env.example` lists every name; never commit values):
 cluster (`SOLANA_CLUSTER`, `NEXT_PUBLIC_SOLANA_CLUSTER`: `mainnet` | `mainnet-beta` | `devnet`), RPC (`HELIUS_API_KEY`,
