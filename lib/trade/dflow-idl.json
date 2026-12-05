@@ -1,0 +1,3715 @@
+{
+ "source": {
+  "program": "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH",
+  "idlAccount": "Cp2dCjxCWdktak2JiSrh87X6sz31EnDVKoTGtsHJvhYq",
+  "name": "swap_orchestrator",
+  "version": "0.1.0",
+  "readAt": "2026-12-05",
+  "idlSha256": "c84b52597a01177e686a4bfd692901686eef4f713a086c5dc6c581025b566c0f"
+ },
+ "instructions": [
+  {
+   "name": "close_empty_token_account",
+   "discriminator": [
+    232,
+    75,
+    140,
+    136,
+    250,
+    78,
+    224,
+    188
+   ],
+   "accounts": [
+    "token_account",
+    "authority",
+    "destination",
+    "token_program"
+   ],
+   "args": []
+  },
+  {
+   "name": "create_referral_token_account_idempotent",
+   "discriminator": [
+    46,
+    232,
+    41,
+    144,
+    85,
+    37,
+    170,
+    175
+   ],
+   "accounts": [
+    "payer",
+    "project",
+    "referral_account",
+    "referral_token_account",
+    "mint",
+    "system_program",
+    "token_program",
+    "referral_program"
+   ],
+   "args": []
+  },
+  {
+   "name": "init_market_ledger_idempotent",
+   "discriminator": [
+    183,
+    43,
+    139,
+    79,
+    125,
+    225,
+    35,
+    159
+   ],
+   "accounts": [
+    "predictions_program",
+    "market_ledger",
+    "market_ledger_redemption_vault",
+    "market_ledger_order_vault",
+    "market_ledger_reduce_yes_vault",
+    "market_ledger_reduce_no_vault",
+    "settlement_escrow",
+    "escrow_mint",
+    "market_yes_outcome_mint",
+    "market_no_outcome_mint",
+    "payer",
+    "outcome_token_program",
+    "escrow_token_program",
+    "system_program"
+   ],
+   "args": [
+    {
+     "name": "market_id",
+     "type": {
+      "array": [
+       "u8",
+       32
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap",
+   "discriminator": [
+    248,
+    198,
+    158,
+    145,
+    225,
+    117,
+    135,
+    200
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "SwapParams"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap2",
+   "discriminator": [
+    65,
+    75,
+    63,
+    76,
+    235,
+    91,
+    91,
+    136
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "Swap2Params"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap2_with_destination",
+   "discriminator": [
+    95,
+    123,
+    213,
+    246,
+    122,
+    1,
+    86,
+    231
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "destination_token_account",
+    "destination_token_authority",
+    "destination_mint",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "Swap2Params"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap2_with_destination_native",
+   "discriminator": [
+    222,
+    100,
+    184,
+    146,
+    186,
+    196,
+    105,
+    165
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "destination_account",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "Swap2Params"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap_with_destination",
+   "discriminator": [
+    168,
+    172,
+    24,
+    77,
+    197,
+    156,
+    135,
+    101
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "destination_token_account",
+    "destination_token_authority",
+    "destination_mint",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "SwapParams"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "swap_with_destination_native",
+   "discriminator": [
+    205,
+    77,
+    127,
+    108,
+    241,
+    32,
+    196,
+    195
+   ],
+   "accounts": [
+    "token_program",
+    "associated_token_program",
+    "system_program",
+    "user_token_authority",
+    "destination_account",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "params",
+     "type": {
+      "defined": {
+       "name": "SwapParams"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "transfer_fee",
+   "discriminator": [
+    129,
+    164,
+    196,
+    21,
+    177,
+    48,
+    180,
+    162
+   ],
+   "accounts": [
+    "from",
+    "to",
+    "authority",
+    "token_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    }
+   ]
+  },
+  {
+   "name": "transfer_sol",
+   "discriminator": [
+    78,
+    10,
+    236,
+    247,
+    109,
+    117,
+    21,
+    76
+   ],
+   "accounts": [
+    "from",
+    "to",
+    "system_program"
+   ],
+   "args": [
+    {
+     "name": "lamports",
+     "type": "u64"
+    }
+   ]
+  },
+  {
+   "name": "transfer_to_sponsor",
+   "discriminator": [
+    155,
+    179,
+    130,
+    151,
+    196,
+    139,
+    253,
+    163
+   ],
+   "accounts": [
+    "user_token_authority",
+    "user_token_account",
+    "sponsor",
+    "sponsor_token_account",
+    "mint",
+    "token_program",
+    "associated_token_program",
+    "system_program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": "u64"
+    }
+   ]
+  },
+  {
+   "name": "unwrap_sol",
+   "discriminator": [
+    99,
+    40,
+    14,
+    105,
+    45,
+    107,
+    172,
+    201
+   ],
+   "accounts": [
+    "owner",
+    "wrapped_sol_associated_token_account",
+    "token_program"
+   ],
+   "args": []
+  },
+  {
+   "name": "withdraw_fees",
+   "discriminator": [
+    198,
+    212,
+    171,
+    109,
+    144,
+    215,
+    174,
+    89
+   ],
+   "accounts": [
+    "withdrawer",
+    "fee_vault",
+    "destination",
+    "mint",
+    "program_authority",
+    "token_program",
+    "event_authority",
+    "program"
+   ],
+   "args": [
+    {
+     "name": "amount",
+     "type": {
+      "option": "u64"
+     }
+    }
+   ]
+  },
+  {
+   "name": "wrap_sol",
+   "discriminator": [
+    47,
+    62,
+    155,
+    172,
+    131,
+    205,
+    37,
+    201
+   ],
+   "accounts": [
+    "from",
+    "wrapped_sol_associated_token_account",
+    "native_mint",
+    "token_program",
+    "associated_token_program",
+    "system_program"
+   ],
+   "args": [
+    {
+     "name": "lamports",
+     "type": "u64"
+    }
+   ]
+  }
+ ],
+ "types": [
+  {
+   "name": "Action",
+   "type": {
+    "kind": "enum",
+    "variants": [
+     {
+      "name": "WhirlpoolsSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "WhirlpoolsSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ClearpoolsSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ClearpoolsSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RaydiumAmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "RaydiumAmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "LifinityV2Swap",
+      "fields": [
+       {
+        "defined": {
+         "name": "LifinityV2SwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDlmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDlmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RaydiumClmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "RaydiumClmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RaydiumClmmSwapV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "RaydiumClmmSwapV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PhoenixSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "PhoenixSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunBuy",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunBuyOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunSell",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunSellOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "GammaSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "GammaSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ObricV2Swap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ObricV2SwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmBuy",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmBuyOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmSell",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmSellOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SolFiSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "SolFiSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RubiconSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "RubiconSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDammV1Swap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDammV1SwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RaydiumCpSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "RaydiumCpSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "StabbleStableSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "StabbleStableSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TesseraVSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "TesseraVSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDammV2Swap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDammV2SwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RaydiumLaunchlabSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "RaydiumLaunchlabSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDbcSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDbcSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "HumidiFiSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "HumidiFiSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "WhirlpoolsSwapV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "WhirlpoolsSwapV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDlmmSwapV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDlmmSwapV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ZeroFiSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ZeroFiSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "AlphaQSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "AlphaQSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TokenSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "TokenSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SolFiV2Swap",
+      "fields": [
+       {
+        "defined": {
+         "name": "SolFiV2SwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MozartSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MozartSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DFlowDynamicRouteV1",
+      "fields": [
+       {
+        "defined": {
+         "name": "DFlowDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "HeavenSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "HeavenSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "NexusSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "NexusSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SarosDlmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "SarosDlmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TransferFee",
+      "fields": [
+       {
+        "defined": {
+         "name": "TransferFeeOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TransferFeeWithMint",
+      "fields": [
+       {
+        "defined": {
+         "name": "TransferFeeOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RecordId",
+      "fields": [
+       {
+        "defined": {
+         "name": "RecordIdOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "RecordId2",
+      "fields": [
+       {
+        "defined": {
+         "name": "RecordId2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ManifestSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ManifestSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "BisonFiSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "BisonFiSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumInfinitySwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumInfinitySwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumInfinityLiquidity",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumInfinityLiquidityOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "OpenPredictionsOrder",
+      "fields": [
+       {
+        "defined": {
+         "name": "OpenPredictionsOrderOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ScorchSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ScorchSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "IncludeAccount"
+     },
+     {
+      "name": "StabbleWeightedSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "StabbleWeightedSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "VertigoSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "VertigoSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SetMinimumLegOutputs",
+      "fields": [
+       {
+        "defined": {
+         "name": "SetMinimumLegOutputsOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SetMinimumLegPrices",
+      "fields": [
+       {
+        "defined": {
+         "name": "SetMinimumLegPricesOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SetSponsor"
+     },
+     {
+      "name": "WrapSol",
+      "fields": [
+       {
+        "defined": {
+         "name": "WrapSolOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "UnwrapSol"
+     },
+     {
+      "name": "KDEXSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "KDEXSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DeriverseSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "DeriverseSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "VaultSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "VaultSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MetaDaoSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MetaDaoSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "WorldPredictionMarketSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "WorldPredictionMarketSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "XoCashExchangeSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "XoCashExchangeSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "LemmingsFiSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "LemmingsFiSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "InitAtaIdempotent"
+     },
+     {
+      "name": "SetMaxUnderconsumptionBps",
+      "fields": [
+       {
+        "defined": {
+         "name": "SetMaxUnderconsumptionBpsOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "GhostSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "GhostSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TransferFeeV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "TransferFeeOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TransferFeeWithMintV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "TransferFeeOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunBuyV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunBuyV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunSellV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunSellV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DopplerLaunchSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "DopplerLaunchSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DopplerCpmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "DopplerCpmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ByrealClmmSwapV3Dyn",
+      "fields": [
+       {
+        "defined": {
+         "name": "ByrealClmmSwapV3DynOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumStakedexStakeWSOL",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumStakedexStakeWSOLOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumStakedexWithdrawWSOL",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumStakedexWithdrawWSOLOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumStakedexPrefund",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumStakedexPrefundOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SanctumStakedexReserve",
+      "fields": [
+       {
+        "defined": {
+         "name": "SanctumStakedexReserveOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SuperisSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "SuperisSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "GatorSwapSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "GatorSwapSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "JupLendAmmSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "JupLendAmmSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "C",
+      "fields": [
+       {
+        "defined": {
+         "name": "COptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SetSponsorIntermediateCloseAuthority"
+     },
+     {
+      "name": "MeteoraDbcSwapWithHook",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDbcSwapWithHookOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunBuyV3",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunBuyV3Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunSellV3",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunSellV3Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmBuyV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmBuyV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmSellV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmSellV2Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TransferHookAccounts",
+      "fields": [
+       {
+        "defined": {
+         "name": "TransferHookAccountsOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "MeteoraDlmmProSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "MeteoraDlmmProSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ArcherSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "ArcherSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DenaliSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "DenaliSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "OcelotSwap",
+      "fields": [
+       {
+        "defined": {
+         "name": "OcelotSwapOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "DFlowDynamicRouteV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "DFlowDynamicRouteV2Options"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "AlphaQDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "AlphaQSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ArcherDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "num_maker_books",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ArcherSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_maker_books",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "BisonFiDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "BisonFiPredictionsOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "_padding",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "BisonFiSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ByrealClmmSwapV3DynOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_remaining_accounts",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "COptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "x",
+      "type": "u64"
+     },
+     {
+      "name": "amount",
+      "type": "u64"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ClearpoolsSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "a_to_b",
+      "type": "bool"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DFlowDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "candidate_actions",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "DynamicRouteV1CandidateAction"
+        }
+       }
+      }
+     },
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DFlowDynamicRouteV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "candidate_actions",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "DynamicRouteV2CandidateAction"
+        }
+       }
+      }
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DenaliDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "DenaliSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DeriverseSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DopplerCpmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DopplerLaunchSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "DynamicRouteV1CandidateAction",
+   "type": {
+    "kind": "enum",
+    "variants": [
+     {
+      "name": "SolFi",
+      "fields": [
+       {
+        "defined": {
+         "name": "SolFiDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Rubicon",
+      "fields": [
+       {
+        "defined": {
+         "name": "RubiconDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "TesseraV",
+      "fields": [
+       {
+        "defined": {
+         "name": "TesseraVDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "HumidiFi",
+      "fields": [
+       {
+        "defined": {
+         "name": "HumidiFiDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "SolFiV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "SolFiV2DynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Mozart",
+      "fields": [
+       {
+        "defined": {
+         "name": "MozartDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ObricV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "ObricV2DynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Nexus",
+      "fields": [
+       {
+        "defined": {
+         "name": "NexusDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "BisonFi",
+      "fields": [
+       {
+        "defined": {
+         "name": "BisonFiDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "ZeroFi",
+      "fields": [
+       {
+        "defined": {
+         "name": "ZeroFiDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Manifest",
+      "fields": [
+       {
+        "defined": {
+         "name": "ManifestDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "AlphaQ",
+      "fields": [
+       {
+        "defined": {
+         "name": "AlphaQDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Scorch",
+      "fields": [
+       {
+        "defined": {
+         "name": "ScorchDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmBuy",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmBuyDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmSell",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmSellDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmBuyV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmBuyV2DynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "PumpFunAmmSellV2",
+      "fields": [
+       {
+        "defined": {
+         "name": "PumpFunAmmSellV2DynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Archer",
+      "fields": [
+       {
+        "defined": {
+         "name": "ArcherDynamicRouteV1Options"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Denali",
+      "fields": [
+       {
+        "defined": {
+         "name": "DenaliDynamicRouteV1Options"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "DynamicRouteV2CandidateAction",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "action",
+      "type": {
+       "defined": {
+        "name": "DynamicRouteV1CandidateAction"
+       }
+      }
+     },
+     {
+      "name": "amount",
+      "type": {
+       "option": "u64"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "FeeHookAccountCounts",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "fee_transfer",
+      "type": "u8"
+     },
+     {
+      "name": "dflow_forward",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "GammaSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "endorsed",
+      "type": "bool"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "GatorSwapSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "seq",
+      "type": "u64"
+     },
+     {
+      "name": "signature",
+      "type": {
+       "array": [
+        "u8",
+        64
+       ]
+      }
+     },
+     {
+      "name": "num_accounts",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "GhostSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "HeavenSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "HumidiFiDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "swap_id",
+      "type": "u64"
+     }
+    ]
+   }
+  },
+  {
+   "name": "HumidiFiSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "swap_id",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "JanusFiOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "flags",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "JupLendAmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_oracle_sources",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "KDEXSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "LegPrice",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "output_atoms_per_input_token",
+      "type": "u64"
+     },
+     {
+      "name": "input_mint_decimals",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "LemmingsFiSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "LifinityV2SwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ManifestDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "include_global",
+      "type": "bool"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ManifestSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MetaDaoSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDammV1SwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDammV2SwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDbcSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "is_rate_limiter_applied",
+      "type": "bool"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDbcSwapWithHookOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "is_rate_limiter_applied",
+      "type": "bool"
+     },
+     {
+      "name": "num_hook_accounts",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDlmmProHookAccountCounts",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "token_x",
+      "type": "u8"
+     },
+     {
+      "name": "token_y",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDlmmProSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "tick_array_count",
+      "type": "u8"
+     },
+     {
+      "name": "hook_account_counts",
+      "type": {
+       "defined": {
+        "name": "MeteoraDlmmProHookAccountCounts"
+       }
+      }
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDlmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_bin_arrays",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MeteoraDlmmSwapV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_bin_arrays",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "MozartDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "MozartSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "NexusDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "NexusSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ObricV2DynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "ObricV2SwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "OcelotSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     },
+     {
+      "name": "asset_map_index",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "OpenPredictionsOrderOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "nonce",
+      "type": "u64"
+     },
+     {
+      "name": "order_outcome",
+      "type": "u8"
+     },
+     {
+      "name": "quoted_out_amount",
+      "type": "u64"
+     },
+     {
+      "name": "slippage_bps",
+      "type": "u16"
+     },
+     {
+      "name": "platform_fee_recipient_vault",
+      "type": "pubkey"
+     },
+     {
+      "name": "platform_fee_scale",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "OrchestratorFlags",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "flags",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "PhoenixSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "side",
+      "type": {
+       "defined": {
+        "name": "Side"
+       }
+      }
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunAmmBuyDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "PumpFunAmmBuyOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunAmmBuyV2DynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "PumpFunAmmBuyV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunAmmSellDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "PumpFunAmmSellOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunAmmSellV2DynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "PumpFunAmmSellV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunBuyOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunBuyV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunBuyV3Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunSellOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunSellV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "PumpFunSellV3Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RaydiumAmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RaydiumClmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_remaining_accounts",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RaydiumClmmSwapV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "num_remaining_accounts",
+      "type": "u8"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RaydiumCpSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RaydiumLaunchlabSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RecordId2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "id",
+      "type": {
+       "array": [
+        "u8",
+        4
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RecordIdOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "id",
+      "type": {
+       "array": [
+        "u8",
+        76
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "RubiconDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "RubiconSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumInfinityLiquidityOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "lst_value_calc_accs",
+      "type": "u8"
+     },
+     {
+      "name": "lst_index",
+      "type": "u32"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumInfinitySwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "src_lst_value_calc_accs",
+      "type": "u8"
+     },
+     {
+      "name": "dst_lst_value_calc_accs",
+      "type": "u8"
+     },
+     {
+      "name": "src_lst_index",
+      "type": "u32"
+     },
+     {
+      "name": "dst_lst_index",
+      "type": "u32"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumStakedexPrefundOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "bridge_stake_seed",
+      "type": "u32"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumStakedexReserveOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "bridge_stake_seed",
+      "type": "u32"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumStakedexStakeWSOLOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SanctumStakedexWithdrawWSOLOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SarosDlmmSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ScorchDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "is_token_2022",
+      "type": "bool"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ScorchSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "id",
+      "type": "u128"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SetMaxUnderconsumptionBpsOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "max_underconsumption_bps",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "SetMinimumLegOutputsOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "minimum_outputs",
+      "type": {
+       "vec": "u64"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SetMinimumLegPricesOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "minimum_prices",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "LegPrice"
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "Side",
+   "type": {
+    "kind": "enum",
+    "variants": [
+     {
+      "name": "Bid"
+     },
+     {
+      "name": "Ask"
+     }
+    ]
+   }
+  },
+  {
+   "name": "SolFiDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "SolFiSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SolFiV2DynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "SolFiV2SwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "StabbleStableSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "StabbleWeightedSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "SuperisSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "Swap2Params",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "actions",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "Action"
+        }
+       }
+      }
+     },
+     {
+      "name": "quoted_out_amount",
+      "type": "u64"
+     },
+     {
+      "name": "slippage_bps",
+      "type": "u16"
+     },
+     {
+      "name": "platform_fee_bps",
+      "type": "u16"
+     },
+     {
+      "name": "positive_slippage_fee_limit_pct",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "SwapParams",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "actions",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "Action"
+        }
+       }
+      }
+     },
+     {
+      "name": "quoted_out_amount",
+      "type": "u64"
+     },
+     {
+      "name": "slippage_bps",
+      "type": "u16"
+     },
+     {
+      "name": "platform_fee_bps",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "TesseraVDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": []
+   }
+  },
+  {
+   "name": "TesseraVSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "TokenSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "TransferFeeOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     }
+    ]
+   }
+  },
+  {
+   "name": "TransferHookAccountsOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "input_fee",
+      "type": {
+       "defined": {
+        "name": "FeeHookAccountCounts"
+       }
+      }
+     },
+     {
+      "name": "output_fee",
+      "type": {
+       "defined": {
+        "name": "FeeHookAccountCounts"
+       }
+      }
+     },
+     {
+      "name": "destination",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "TriangleOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "index",
+      "type": "u8"
+     }
+    ]
+   }
+  },
+  {
+   "name": "VaultSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "VertigoSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "WhirlpoolsSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "a_to_b",
+      "type": "bool"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "WhirlpoolsSwapV2Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "a_to_b",
+      "type": "bool"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "WorldPredictionMarketSwapCandidateAction",
+   "type": {
+    "kind": "enum",
+    "variants": [
+     {
+      "name": "BisonFiPredictions",
+      "fields": [
+       {
+        "defined": {
+         "name": "BisonFiPredictionsOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "JanusFi",
+      "fields": [
+       {
+        "defined": {
+         "name": "JanusFiOptions"
+        }
+       }
+      ]
+     },
+     {
+      "name": "Triangle",
+      "fields": [
+       {
+        "defined": {
+         "name": "TriangleOptions"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "WorldPredictionMarketSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "candidate_actions",
+      "type": {
+       "vec": {
+        "defined": {
+         "name": "WorldPredictionMarketSwapCandidateAction"
+        }
+       }
+      }
+     },
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     },
+     {
+      "name": "platform_fee_scale",
+      "type": "u16"
+     },
+     {
+      "name": "dflow_fee_scale",
+      "type": "u16"
+     }
+    ]
+   }
+  },
+  {
+   "name": "WrapSolOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "lamports",
+      "type": "u64"
+     }
+    ]
+   }
+  },
+  {
+   "name": "XoCashExchangeSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ZeroFiDynamicRouteV1Options",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "swap_auth",
+      "type": {
+       "array": [
+        "u8",
+        40
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "ZeroFiSwapOptions",
+   "type": {
+    "kind": "struct",
+    "fields": [
+     {
+      "name": "amount",
+      "type": "u64"
+     },
+     {
+      "name": "orchestrator_flags",
+      "type": {
+       "defined": {
+        "name": "OrchestratorFlags"
+       }
+      }
+     },
+     {
+      "name": "swap_auth",
+      "type": {
+       "array": [
+        "u8",
+        40
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

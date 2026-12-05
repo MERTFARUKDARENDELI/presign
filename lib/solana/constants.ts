@@ -94,7 +94,8 @@ export interface UndecodedTradingVenue {
  * Trading venues Presign recognizes by address. Recognition is a name only: these programs keep trust "unknown", so
  * every rule about what simulation cannot prove (durable nonce, CPI Guard, simulation evasion, IDL-only decoding)
  * still applies. A call Presign does not decode raises TRADE_VENUE_NOT_DECODED; a venue whose calls are all decoded
- * (Phoenix and its Ember and Flight programs, lib/trade/phoenix.ts) raises TRADE_VENUE_UNVERIFIED instead. An
+ * (Phoenix and its Ember and Flight programs, lib/trade/phoenix.ts; DFlow's router, lib/trade/dflow.ts) raises
+ * TRADE_VENUE_UNVERIFIED instead. An
  * automated signer may not act on either alone (lib/agent/gate.ts). Addresses read 2026-12-04.
  */
 export const UNDECODED_TRADING_VENUES: Readonly<Record<string, UndecodedTradingVenue>> = {
@@ -108,6 +109,16 @@ export const UNDECODED_TRADING_VENUES: Readonly<Record<string, UndecodedTradingV
 
 export function undecodedTradingVenue(programId: string): UndecodedTradingVenue | undefined {
   return Object.hasOwn(UNDECODED_TRADING_VENUES, programId) ? UNDECODED_TRADING_VENUES[programId] : undefined;
+}
+
+/**
+ * Whether Presign read every call to `programId` among `calls` (top-level and inner instructions) with its own
+ * decoder. A call left unparsed, or parsed only for display from the program's on-chain IDL (lib/anchor/source.ts),
+ * is not read. The risk rules (TRADE_VENUE_UNVERIFIED vs TRADE_VENUE_NOT_DECODED), the explanation and the report use
+ * this one test, so they never disagree.
+ */
+export function tradingVenueRead(programId: string, calls: ReadonlyArray<{ programId: string; parsed: boolean; info: Record<string, string | null> }>): boolean {
+  return calls.every((c) => c.programId !== programId || (c.parsed && c.info._decodedBy !== "on-chain Anchor IDL"));
 }
 
 export function programInfo(programId: string): KnownProgram {

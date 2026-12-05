@@ -1,6 +1,6 @@
 import { findPrivilegedActions } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, undecodedTradingVenue } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
@@ -155,6 +155,8 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   const ownedByWallet = (tokenAccount: string) =>
     owners[tokenAccount] === wallet ||
     effects?.tokenChanges.some((t) => t.tokenAccount === tokenAccount && t.owner === wallet) === true;
+  const ownerOf = (tokenAccount: string): string | null =>
+    (Object.hasOwn(owners, tokenAccount) ? owners[tokenAccount] : undefined) ?? effects?.tokenChanges.find((t) => t.tokenAccount === tokenAccount && t.owner)?.owner ?? null;
 
   // ---------- Decoder facts ----------
   sources.push({ source: input.demo ? "DEMO" : "TRANSACTION_DECODER", status: "OK", detail: `${decoded.instructions.length} instruction(s), ${formatTxVersion(decoded.version)}` });
@@ -241,12 +243,15 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   }
   // A recognized trading venue is named, not read: its order's leverage, price limit and payout are not checked, so
   // it stays a LOW that an automated signer may not act on alone, and still counts as unverified for the rules below.
-  // A venue counts as not decoded while any of its calls, top level or inside another, is not fully read.
-  const unread = new Set([...decoded.instructions, ...decoded.innerInstructions].filter((i) => !i.parsed).map((i) => i.programId));
+  // A venue counts as not decoded while any of its calls, top level or inside another, is not fully read. A call only
+  // the program's own on-chain IDL could name (lib/anchor/source.ts: display, no rules) is not read either: DFlow
+  // publishes one, and a swap its dedicated decoder refused must not count as checked (tradingVenueRead).
+  const calls = [...decoded.instructions, ...decoded.innerInstructions];
   const recognized = decoded.programs.filter((p) => p.trust === "unknown" && undecodedTradingVenue(p.programId));
-  const venues = recognized.filter((p) => unread.has(p.programId));
-  // A venue whose calls are all read (lib/trade/phoenix.ts): the orders are checked, the program still is not.
-  const readVenues = recognized.filter((p) => !unread.has(p.programId));
+  const venues = recognized.filter((p) => !tradingVenueRead(p.programId, calls));
+  // A venue whose calls are all read (lib/trade/phoenix.ts, lib/trade/dflow.ts): the orders are checked, the program
+  // still is not.
+  const readVenues = recognized.filter((p) => tradingVenueRead(p.programId, calls));
   if (readVenues.length > 0) {
     const names = [...new Set(readVenues.map((p) => undecodedTradingVenue(p.programId)!.name))];
     const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues decoded, programs not verified", observed: readVenues.map((p) => `${undecodedTradingVenue(p.programId)!.name} (${p.programId})`).join(", "), condition: "every call to the program is decoded; the program's identity is recognized by address, its code is not verified" });
@@ -264,7 +269,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
-  tradeSignals(decoded, wallet, ownedByWallet, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
+  tradeSignals(decoded, wallet, ownedByWallet, ownerOf, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
   memoLinkSignals(decoded, ev, signals);
   if (input.multisig) {
     const nonce = envelope

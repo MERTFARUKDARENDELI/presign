@@ -1,7 +1,8 @@
 import { formatRawAmount } from "@/lib/token/amount";
+import { dflowAmount } from "./dflow";
 import { JLP_ASSETS_BY_MINT } from "./jupiter-perps";
 import { judgePriceLimit, percentOf } from "./price-limit";
-import type { PerpOrder, PhoenixIntent, PredictionOrder, PriceReference, TradeIntent } from "./types";
+import type { DFlowSwap, PerpOrder, PhoenixIntent, PredictionOrder, PriceReference, TradeIntent } from "./types";
 
 /**
  * Trade Guard's order summary for the review card and the transaction report: what each decoded order asks for, in
@@ -23,7 +24,7 @@ export interface TradeFact {
 export interface TradeSummaryItem {
   /** Stable React key: venue, instruction and position among that instruction's orders. */
   key: string;
-  venue: "Jupiter Perps" | "Jupiter Prediction" | "Phoenix Perps";
+  venue: "Jupiter Perps" | "Jupiter Prediction" | "Phoenix Perps" | "DFlow";
   /** "Open or add to: SOL long", "Buy YES contracts (market order)". */
   title: string;
   /** Top-level instruction (for a CPI, the one that made the call). */
@@ -132,6 +133,34 @@ function phoenixTitle(o: PhoenixIntent): string {
   }
 }
 
+function dflowTitle(o: DFlowSwap): string {
+  if (o.prediction?.market === "world") return o.destinationMint === "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH" ? "Trade on a World prediction market (paid out in CASH)" : "Trade on a World prediction market";
+  if (o.prediction?.market === "kalshi") return "Order on a Kalshi prediction market";
+  return "Token swap";
+}
+
+function dflowFacts(o: DFlowSwap): TradeFact[] {
+  const facts: TradeFact[] = [];
+  if (o.prediction?.market === "world") {
+    facts.push({ label: "Market", value: "Not named in the instruction: World's own program call is not decoded" });
+    facts.push({ label: "Amount in", value: `${o.prediction.amountInRaw} raw units of the input token (the instruction does not name the token; the simulation shows what leaves your wallet)` });
+  }
+  if (o.prediction?.market === "kalshi") facts.push({ label: "Kalshi order", value: `outcome byte ${o.prediction.orderOutcome} (its meaning is not documented), quoted ${o.prediction.quotedOutRaw}, slippage ${o.prediction.slippageBps / 100}%` });
+  facts.push({ label: "Quoted output", value: dflowAmount(o.destinationMint, o.quotedOutRaw) });
+  const any = o.slippageBps >= 10_000;
+  facts.push({ label: "Least output accepted", value: any ? "Nothing: the swap sets no minimum" : `${dflowAmount(o.destinationMint, o.minOutRaw)} (${o.slippageBps / 100}% slippage)`, ...(any || o.slippageBps >= 1_000 ? { attention: true as const } : {}) });
+  if (o.legMinimums) facts.push({ label: "Per-leg minimums", value: "Set by the route; not checked by Presign" });
+  if (o.platformFeeBps > 0) facts.push({ label: "Platform fee", value: `${o.platformFeeBps / 100}% of the output` });
+  if (o.feeTransfersRaw.length > 0) facts.push({ label: "Fee taken from the input", value: `${o.feeTransfersRaw.join(" + ")} raw units` });
+  if (o.destination !== "user") {
+    const own = o.destinationAuthority !== null && o.destinationAuthority === o.owner;
+    facts.push({ label: "Output goes to", value: `${short(o.destinationAuthority)}${own ? " (the signer itself)" : " (not the signer)"}`, ...(own ? {} : { attention: true as const }) });
+  }
+  facts.push({ label: "Route", value: o.actions.join(" → ") || "none" });
+  facts.push({ label: "Owner", value: short(o.owner) });
+  return facts;
+}
+
 /** One unit of the asset is 10^baseLotsDecimals lots; shown in lots when the market is not known. */
 function phoenixFacts(o: PhoenixIntent): TradeFact[] {
   const facts: TradeFact[] = [];
@@ -173,6 +202,7 @@ export function summarizeTrades(trades: readonly TradeIntent[] | undefined, orde
       seen.set(base, n + 1);
       if (t.kind === "perp-order") return { key: `${base}-${n}`, venue: "Jupiter Perps", title: perpTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: perpFacts(t, orderTimeMs) };
       if (t.kind === "phoenix") return { key: `${base}-${n}`, venue: "Phoenix Perps", title: phoenixTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: phoenixFacts(t) };
+      if (t.kind === "dflow-swap") return { key: `${base}-${n}`, venue: "DFlow", title: dflowTitle(t), instruction: t.instruction, viaProgram: t.cpi === true, facts: dflowFacts(t) };
       return { key: `${base}-${n}`, venue: "Jupiter Prediction", title: `${t.action === "BUY" ? "Buy" : "Sell"} ${t.side} contracts (${t.orderType.toLowerCase()} order)`, instruction: t.instruction, viaProgram: t.cpi === true, facts: predictionFacts(t) };
     });
 }

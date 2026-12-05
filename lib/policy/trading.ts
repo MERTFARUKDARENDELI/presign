@@ -1,9 +1,10 @@
 import { JUPITER_PERPS_PROGRAM_ID, JUPITER_PREDICTION_PROGRAM_ID, programInfo } from "@/lib/solana/constants";
 import { formatRawAmount } from "@/lib/token/amount";
+import { DFLOW_PROGRAM_ID, dflowLabel, dflowSlippageBps, WORLD_PREDICTION_PROGRAM_ID } from "@/lib/trade/dflow";
 import { inputUsdBound, JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
 import { PHOENIX_BETA_PROGRAM_ID, PHOENIX_EMBER_PROGRAM_ID, PHOENIX_FLIGHT_PROGRAM_ID, PHOENIX_PROGRAM_ID } from "@/lib/trade/phoenix";
-import type { PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
+import type { DFlowSwap, PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import { Check, toRawUnits } from "./check";
 import type { TeamPolicy } from "./schema";
@@ -21,7 +22,7 @@ import type { PolicyCheck } from "./types";
 
 type Trading = NonNullable<TeamPolicy["trading"]>;
 
-export const VENUE_NAME: Record<TradeIntent["venue"], string> = { "jupiter-perps": "Jupiter Perps", "jupiter-prediction": "Jupiter Prediction", "phoenix-perps": "Phoenix Perps" };
+export const VENUE_NAME: Record<TradeIntent["venue"], string> = { "jupiter-perps": "Jupiter Perps", "jupiter-prediction": "Jupiter Prediction", "phoenix-perps": "Phoenix Perps", dflow: "DFlow" };
 
 const VENUE_PROGRAMS: Record<string, { name: string; prefix: string }> = {
   [JUPITER_PERPS_PROGRAM_ID]: { name: "Jupiter Perps", prefix: "jupiterPerps:" },
@@ -30,6 +31,10 @@ const VENUE_PROGRAMS: Record<string, { name: string; prefix: string }> = {
   [PHOENIX_BETA_PROGRAM_ID]: { name: "Phoenix Perps (beta)", prefix: "phoenix:" },
   [PHOENIX_FLIGHT_PROGRAM_ID]: { name: "Phoenix Flight", prefix: "phoenixFlight:" },
   [PHOENIX_EMBER_PROGRAM_ID]: { name: "Phoenix Ember", prefix: "phoenixEmber:" },
+  // A DFlow call that is not read (an unknown action, a fee or transfer helper, IDL-named only) could carry an order.
+  [DFLOW_PROGRAM_ID]: { name: "DFlow", prefix: "dflow:" },
+  // World's own program is never decoded, so every call to it is a gap (commit security review, 2026-12-05).
+  [WORLD_PREDICTION_PROGRAM_ID]: { name: "World prediction market", prefix: "world:" },
 };
 
 /** Phoenix actions that place or arm an order. */
@@ -54,7 +59,9 @@ function at(t: TradeIntent): string {
       ? `${t.market ?? "unknown market"} ${t.side?.toLowerCase() ?? "position"} (${t.action.toLowerCase().replaceAll("_", " ")})`
       : t.kind === "phoenix"
         ? `${t.market ?? "unknown market"} ${t.action.toLowerCase().replaceAll("_", " ")}`
-        : `${t.side} ${t.action.toLowerCase()}`;
+        : t.kind === "dflow-swap"
+          ? dflowLabel(t).replace(/ through DFlow$/, "")
+          : `${t.side} ${t.action.toLowerCase()}`;
   return `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""}, ${what} on ${VENUE_NAME[t.venue]}`;
 }
 
@@ -116,6 +123,15 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
   const phoenix = trades.filter((t): t is PhoenixIntent => t.kind === "phoenix" && PHOENIX_ORDERS.has(t.action));
   const phoenixUnknown = (c: Check, why: string) => {
     for (const t of phoenix) {
+      c.applicable = true;
+      c.unknown(`${at(t)}: ${why}`);
+    }
+  };
+  // DFlow swaps (World and Kalshi bets, token swaps) are read up to the least output, never a price per share, a market
+  // price or the input token's dollar value. Each limit they could break is unverifiable for them, never met.
+  const dflow = trades.filter((t): t is DFlowSwap => t.kind === "dflow-swap");
+  const dflowUnknown = (c: Check, why: string) => {
+    for (const t of dflow) {
       c.applicable = true;
       c.unknown(`${at(t)}: ${why}`);
     }
@@ -221,6 +237,7 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       else if (BigInt(t.depositAmountRaw) > limit) c.violate(`${at(t)}: pays ${usd(t.depositAmountRaw)}; the policy allows at most ${usd(limit)} per order.`);
     }
     phoenixUnknown(c, "a Phoenix order draws on the trader account's collateral, not on an amount it states.");
+    dflowUnknown(c, "it is paid in a token Presign does not count in dollars, and the instruction does not name that token.");
     checks.push(c.done());
   }
 
@@ -248,6 +265,14 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.priceLimitUnbounded === true) c.violate(`${at(t)}: accepts any price (no limit, a buy limit of the largest possible value or a sell limit of zero).`);
       else c.unknown(`${at(t)}: Presign has no current Phoenix market price to judge its limit against.`);
     }
+    // The least output is the builder's own quote less the slippage: no market price to judge it against, so a bound
+    // is never confirmed. No bound at all (100% slippage, no per-leg minimums) breaks the rule outright.
+    for (const t of dflow) {
+      c.applicable = true;
+      const slip = dflowSlippageBps(t);
+      if (slip.bps >= 10_000 && !t.legMinimums) c.violate(`${at(t)}: accepts any output${slip.kalshi ? " on its Kalshi order" : ""} (slippage of ${slip.bps / 100}%, no per-leg minimums).`);
+      else c.unknown(`${at(t)}: its least output comes from the app's own quote, and Presign has no market price to judge it against${t.prediction ? " (nor a price per share or what a winning share pays)" : ""}.`);
+    }
     checks.push(c.done());
   }
 
@@ -264,6 +289,13 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
       if (t.via !== "flight") continue;
       c.applicable = true;
       c.unknown(`${at(t)}: placed through Phoenix's Flight proxy, whose front-end (builder) fee is set outside this transaction.`);
+    }
+    for (const t of dflow) {
+      if (t.platformFeeBps === 0 && t.feeTransfersRaw.length === 0) continue;
+      c.applicable = true;
+      if (t.platformFeeBps > max) c.violate(`${at(t)}: gives ${t.platformFeeBps / 100}% of the output to the app that built it; the policy allows at most ${max / 100}%.`);
+      // Fixed fee transfers are raw amounts of a token the instruction does not name: not a share Presign can compare.
+      if (t.feeTransfersRaw.length > 0) c.unknown(`${at(t)}: also pays ${t.feeTransfersRaw.length === 1 ? "a fixed fee" : `${t.feeTransfersRaw.length} fixed fees`} (${t.feeTransfersRaw.join(", ")} raw units) out of its input, which cannot be compared with a percentage.`);
     }
     checks.push(c.done());
   }
