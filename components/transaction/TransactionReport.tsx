@@ -10,6 +10,8 @@ import { Address, DemoBadge, RiskBadge, RISK_STYLES, StatusBadge } from "@/compo
 import { RiskDetails } from "@/components/security/RiskDetails";
 import { SignerBrief } from "@/components/multisig/SignerBrief";
 import { PolicyReportCard } from "@/components/policy/PolicyReportCard";
+import { TradeSummary } from "@/components/trade/TradeSummary";
+import { summarizeTrades } from "@/lib/trade/summary";
 import { InnerInstructionList, InstructionList } from "./InstructionList";
 import { clusterLabel } from "@/lib/solana/cluster";
 
@@ -50,6 +52,7 @@ const SECTIONS = [
 export function TransactionReport({ analysis, symbols = {} }: { analysis: TransactionAnalysis; symbols?: Record<string, string> }) {
   const { decoded, effects, risk } = analysis;
   const x = explainTransaction(analysis, symbols);
+  const trades = summarizeTrades(decoded.trades, analysis.orderTimeMs ?? null);
   const ids = Object.fromEntries(SECTIONS.map(([key]) => [key, `report-${key}`])) as Record<(typeof SECTIONS)[number][0], string>;
 
   return (
@@ -71,6 +74,12 @@ export function TransactionReport({ analysis, symbols = {} }: { analysis: Transa
       </nav>
 
       <RiskSummary id={ids.risk} analysis={analysis} headline={x.headline} />
+
+      {trades.length > 0 && (
+        <Panel id="report-trades" title={`Trading order${trades.length === 1 ? "" : "s"}`} description="What each order asks the venue to do (Jupiter Perps, Jupiter Prediction).">
+          <TradeSummary items={trades} />
+        </Panel>
+      )}
 
       <div className="grid gap-5 lg:grid-cols-2">
         <WhatHappens id={ids.what} x={x} />

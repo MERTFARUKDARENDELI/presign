@@ -5,7 +5,7 @@
  * this list in sync with the rule sources.
  */
 
-export type RuleFamily = "proposal" | "setup" | "upgrade" | "guard" | "policy" | "transaction" | "signing";
+export type RuleFamily = "proposal" | "setup" | "upgrade" | "guard" | "policy" | "transaction" | "trading" | "signing";
 
 export interface RuleEntry {
   code: string;
@@ -22,6 +22,7 @@ export const FAMILY_INFO: Record<RuleFamily, { title: string; about: string }> =
   guard: { title: "Presign Guard", about: "Actions scheduled through the on-chain guard (delay + single-guardian veto) and the guard's own setup." },
   policy: { title: "Team policy", about: "Your own rules, when a policy is supplied. A policy only adds signals." },
   transaction: { title: "Transactions", about: "Any transaction before it is signed: decoded instructions and simulated balance changes of the signer." },
+  trading: { title: "Trading orders", about: "Perps and prediction-market orders read from their bytes (Jupiter Perps, Jupiter Prediction): leverage, price limits, where proceeds go, what a bet can pay out, and which outflows the order itself accounts for." },
   signing: { title: "Messages & connections", about: "Off-chain message signing requests and the application (domain) a wallet connects to, in Presign's pre-sign review." },
 };
 
@@ -143,6 +144,15 @@ export const RULE_CATALOG: RuleEntry[] = [
   { code: "TX_SIMULATION_EVASION_RISK", family: "transaction", severity: "MEDIUM", when: "An unverified program gets the wallet's signature and write access to its token accounts but does nothing visible in the simulation — the pattern of drainers that detect simulations." },
   { code: "TX_SOL_CHANGE_UNCERTAIN", family: "transaction", severity: "LOW", when: "Other transactions changed your SOL balance during the simulation; only outflow they cannot explain is treated as unexpected." },
   { code: "TX_TOKEN_CHANGE_UNCERTAIN", family: "transaction", severity: "LOW", when: "Other transactions changed your token balance during the simulation; only outflow they cannot explain is treated as unexpected." },
+  // Trading orders (Trade Guard)
+  { code: "TRADE_DEPOSIT", family: "trading", severity: "LOW", when: "(suffixed :<mint> or :SOL) Assets leave the wallet into its own order or position: the venue's own instruction moves exactly the order's input amount into the account the instruction names (wrapped SOL and the rent of the order's own accounts included). Any other outflow of the same asset is rated by the transaction rules instead." },
+  { code: "TRADE_MOST_OF_BALANCE", family: "trading", severity: "MEDIUM", when: "(suffixed :<mint> or :SOL) Such a deposit takes 90% or more of the wallet's balance of that asset." },
+  { code: "PERP_HIGH_LEVERAGE", family: "trading", severity: "MEDIUM from 20x · HIGH from 50x", when: "(suffixed :<n>) A perps increase or limit order opens at this leverage or more. The figure is a floor (size ÷ an upper bound on the input's value); when the bytes give no bound, no floor is claimed." },
+  { code: "PERP_NO_PRICE_LIMIT", family: "trading", severity: "MEDIUM when opening · LOW when closing", when: "(suffixed :<n>) A perps market order sets no worst acceptable price (u64::MAX when buying, 0 when selling), or one more than 10% worse than the market price published within 120 s of the order: the one the transaction carries signed by Pyth's trusted key (Pyth Lazer), else, for a transaction about to be signed without a durable nonce, the price in Jupiter's Doves oracle account for that market, read at analysis. Without such a price only the first case is caught." },
+  { code: "PERP_PAYOUT_NOT_OWNER", family: "trading", severity: "HIGH", when: "(suffixed :<n>) A perps decrease, close or TP/SL pays out to an account that is not the order owner's associated token account and not known to be the wallet's." },
+  { code: "PM_HIGH_INTEGRATOR_FEE", family: "trading", severity: "MEDIUM from 2% · HIGH from 10%", when: "(suffixed :<n>) The app that built a prediction-market order takes this fee or more." },
+  { code: "PM_NO_PRICE_LIMIT", family: "trading", severity: "MEDIUM", when: "(suffixed :<n>) A prediction-market buy may pay $1 or more per contract, the most a winning contract pays out." },
+  { code: "PM_COST_EXCEEDS_PAYOUT", family: "trading", severity: "HIGH", when: "(suffixed :<n>) A prediction-market buy deposits at least what its contracts can ever pay out (contracts × $1, stablecoin settlement): it cannot make money." },
   // Messages & connections (pre-sign review)
   { code: "MSG_IS_TRANSACTION", family: "signing", severity: "CRITICAL", when: "The bytes presented as a message are a valid Solana transaction message; signing them can authorize that transaction." },
   { code: "MSG_HIDDEN_CHARACTERS", family: "signing", severity: "HIGH", when: "The message contains zero-width or direction-changing characters that hide or reorder text." },

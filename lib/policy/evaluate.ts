@@ -7,9 +7,14 @@ import type { Evidence } from "@/lib/security/types";
 import { programInfo, SYSTEM_PROGRAM_ID } from "@/lib/solana/constants";
 import type { ConfigAction, MultisigAccount } from "@/lib/squads/types";
 import { formatRawAmount } from "@/lib/token/amount";
+import type { TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction } from "@/lib/transaction/types";
+import { Check, toRawUnits } from "./check";
 import { PROGRAM_ALIASES, type TeamPolicy } from "./schema";
-import { RULE_LABEL, type PolicyCheck, type PolicyReport, type PolicyRule } from "./types";
+import { evaluateTrading, tradeCoverage } from "./trading";
+import type { PolicyCheck, PolicyReport, PolicyRule } from "./types";
+
+export { toRawUnits };
 
 /**
  * Deterministic team-policy checks. Each configured rule yields one check:
@@ -30,11 +35,21 @@ export interface PolicySubject {
   usesDurableNonce: boolean;
   /** How the votes already on chain were signed: the inspected proposal, or those this transaction approves or executes. */
   history?: ProposalHistory | null;
+  /** Orders the transaction itself places (Trade Guard); vault payloads and scheduled actions add their own. */
+  trades?: TradeIntent[];
+  /** Why an order of the transaction itself could be missing from `trades` (`tradeCoverage`). */
+  tradeGaps?: string[];
 }
 
 export interface PolicyContext {
   /** Presign Guard program of this deployment, to derive the signers of the policy's guards. */
   guardProgram: string | null;
+  /**
+   * When the transaction's own orders execute, ms since the epoch (an executed transaction's block time); defaults to
+   * now, or null when the transaction uses a durable nonce. null: unknown. Orders in vault payloads and scheduled
+   * actions run later through another program, so no signed price is ever taken for them.
+   */
+  orderTimeMs?: number | null;
 }
 
 export function subjectFromAnalysis(ms: MultisigAnalysis | null, mode: PolicySubject["mode"], usesDurableNonce = false, history: ProposalHistory | null = null): PolicySubject {
@@ -56,31 +71,6 @@ const delayText = (s: number) => (s === 0 ? "none" : formatDelay(s));
 function payloadLabel(p: VaultPayload, i: number, total: number): string {
   const base = p.source === "EXECUTION_CPI" ? "Executed transaction" : p.transactionIndex ? `Proposal #${p.transactionIndex}` : "Proposal";
   return total > 1 ? `${base} (payload ${i + 1})` : base;
-}
-
-class Check {
-  violations: string[] = [];
-  unverifiable: string[] = [];
-  applicable = false;
-  constructor(readonly rule: PolicyRule) {}
-  violate(s: string) {
-    this.applicable = true;
-    if (!this.violations.includes(s)) this.violations.push(s);
-  }
-  unknown(s: string) {
-    this.applicable = true;
-    if (!this.unverifiable.includes(s)) this.unverifiable.push(s);
-  }
-  done(): PolicyCheck {
-    const status = this.violations.length ? "violation" : this.unverifiable.length ? "unverifiable" : this.applicable ? "pass" : "not-applicable";
-    return { rule: this.rule, label: RULE_LABEL[this.rule], status, findings: [...this.violations, ...this.unverifiable] };
-  }
-}
-
-/** Parses a decimal UI amount into raw units (extra fraction digits are dropped, which only makes the limit stricter). */
-export function toRawUnits(amount: string, decimals: number): bigint {
-  const [whole, fraction = ""] = amount.split(".");
-  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt((fraction.slice(0, decimals) || "0").padEnd(decimals, "0"));
 }
 
 function undecodedReason(p: VaultPayload): string | null {
@@ -334,6 +324,22 @@ export function evaluatePolicy(policy: TeamPolicy, subject: PolicySubject, ctx: 
     checks.push(c.done());
   }
 
+  if (policy.trading) {
+    // A vault payload or scheduled action runs through another program, which verifies no Ed25519 check in it: a
+    // "signed" price there proves nothing, so its orders are judged with none (security review, 2026-12-03).
+    const unverified = (t: TradeIntent): TradeIntent => (t.kind === "perp-order" ? { ...t, priceReference: null } : t);
+    const trades: TradeIntent[] = [...(subject.trades ?? []), ...payloads.flatMap((p) => p.decoded?.trades ?? []).map(unverified), ...scheduled.flatMap((s) => s.decoded.trades ?? []).map(unverified)];
+    const gaps = [...(subject.tradeGaps ?? [])];
+    payloads.forEach((p, i) => {
+      const why = undecodedReason(p);
+      if (why) gaps.push(`${labels[i]}: ${why}; an order could be hidden there.`);
+      else if (p.decoded) gaps.push(...tradeCoverage(p.decoded).map((g) => `${labels[i]}: ${g}`));
+    });
+    // Scheduled actions are decoded, never simulated: calls they make into other programs are unknown.
+    for (const s of scheduled) gaps.push(...tradeCoverage(s.decoded).map((g) => `${s.origin} (scheduled): ${g}`));
+    checks.push(...evaluateTrading(policy.trading, trades, gaps, ctx.orderTimeMs !== undefined ? ctx.orderTimeMs : subject.usesDurableNonce ? null : Date.now()));
+  }
+
   const status = checks.some((c) => c.status === "violation") ? "violation" : checks.some((c) => c.status === "unverifiable") ? "unverifiable" : "compliant";
   return { name: policy.name, severity: policy.severity, status, checks };
 }
@@ -350,6 +356,13 @@ const VIOLATION_TITLE: Record<PolicyRule, string> = {
   outflowLimits: "outflow above the limit",
   requireVerifiedUpgrades: "upgrade is not a verified build",
   forbidDurableNonce: "never-expiring signature",
+  tradingVenues: "order on an unapproved venue",
+  tradingPerpMarkets: "perps order in an unapproved market",
+  tradingMaxLeverage: "leverage above the limit",
+  tradingMaxPerpSizeUsd: "position size above the limit",
+  tradingMaxStakeUsd: "order amount above the limit",
+  tradingRequirePriceLimit: "order without a price limit",
+  tradingMaxIntegratorFeeBps: "front-end fee above the limit",
 };
 
 function summarize(findings: string[]): string {

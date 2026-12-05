@@ -14,6 +14,7 @@ import { hasLink, scanText } from "../text-signals";
 import type { AnalysisStatus, DataSourceStatus, Evidence } from "../types";
 import { assessLinksInText, urlEvidenceText, worstUrlLevel } from "../url-reputation";
 import { actionEvidence, multisigSignals } from "./multisig";
+import { depositSignal, tradeAccounts, tradeDeposits, tradeSignals, tradeWrappedSol } from "./trade";
 import { extraTransactionSignals } from "./transaction-extra";
 
 type EvFn = (e: Omit<Evidence, "id">) => string;
@@ -129,6 +130,12 @@ export interface TxRuleInput {
   multisig?: MultisigAnalysis | null;
   demo?: boolean;
   now?: Date;
+  /**
+   * When the transaction's orders execute, ms since the epoch: an executed transaction's block time. Defaults to
+   * `now` (a transaction about to be signed), or null when it uses a durable nonce (it can execute at any later
+   * time). null: unknown, so no signed oracle price counts as current.
+   */
+  orderTimeMs?: number | null;
 }
 
 export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
@@ -237,6 +244,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
+  tradeSignals(decoded, wallet, ownedByWallet, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
   memoLinkSignals(decoded, ev, signals);
   if (input.multisig) {
     const nonce = envelope
@@ -306,10 +314,11 @@ function rentOwnerTrusted(owner: string | null | undefined, space: bigint): bool
  * Lamports the wallet deposits into accounts created by program calls, capped at each account's rent-exempt minimum.
  * Only accounts whose owner program cannot simply take the lamports back count as rent (rentOwnerTrusted).
  */
-function rentDeposits(decoded: DecodedTransaction, wallet: string): bigint {
+function rentDeposits(decoded: DecodedTransaction, wallet: string, include: (newAccount: string | null) => boolean = () => true): bigint {
   let total = 0n;
   for (const i of decoded.innerInstructions) {
     if ((i.type !== "system:createAccount" && i.type !== "system:createAccountWithSeed") || (i.info.source ?? i.info.from) !== wallet) continue;
+    if (!include(i.info.newAccount ?? null)) continue;
     if (!i.info.lamports || !/^\d+$/.test(i.info.lamports) || !i.info.space || !/^\d+$/.test(i.info.space)) continue;
     if (!rentOwnerTrusted(i.info.owner, BigInt(i.info.space))) continue;
     const lamports = BigInt(i.info.lamports);
@@ -342,17 +351,32 @@ function evaluateEffects(
   // not explained a second time (audit 2026-10-19, SOL-022). Rent for accounts a program creates on the wallet's
   // behalf (e.g. a multisig proposal) is explained up to the rent-exempt minimum for the account's size — anything
   // above that is still unexplained outflow.
-  const rent = rentDeposits(decoded, wallet);
-  const explained = destinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + rent;
-  let outflow = -solDelta - fee;
+  //
+  // Trade Guard: SOL the wallet wraps only to fund an order's wrapped-SOL deposit and, once an order deposits
+  // something, rent for the order's own accounts (position, request, order) belong to that order. They are reported
+  // as the order's deposit and taken out of what the rules below rate (tradeDeposits says what qualifies).
+  const deposits = tradeDeposits(decoded, wallet);
+  const wrapped = tradeWrappedSol(deposits, destinations);
+  const orderAccounts = tradeAccounts(decoded, wallet);
+  const tradeRent = deposits.length > 0 ? rentDeposits(decoded, wallet, (a) => a !== null && orderAccounts.has(a)) : 0n;
+  const tradeSol = wrapped.lamports + tradeRent;
+  const plainDestinations = destinations.filter((t) => !wrapped.transfers.includes(t));
+  const rent = rentDeposits(decoded, wallet) - tradeRent;
+  const explained = plainDestinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + rent;
+  let outflow = -solDelta - fee - tradeSol;
   let preLamports = effects.solChanges.find((c) => c.address === wallet)?.preLamports;
   let condition = "wallet SOL decreases beyond network fee";
   const uncertain: string[] = [];
+  if (wrapped.lamports > 0n) {
+    const wsolDeposits = deposits.filter((d) => wrapped.transfers.some((t) => t.to === d.transfer.source));
+    const extra = tradeRent > 0n ? [ev({ source: effSource, label: "Rent for the order's own accounts", observed: `${formatLamports(tradeRent.toString())} SOL`, condition: "accounts the order instruction names, created by the venue program" })] : [];
+    signals.push(depositSignal({ mint: null, label: "SOL", amountRaw: wrapped.lamports, preRaw: preLamports ? BigInt(preLamports) : null, isSol: true }, wsolDeposits, ev, effSource, extra));
+  }
   const walletConc = concurrent.find((c) => c.address === wallet && c.lamports.pre !== c.lamports.later);
   if (walletConc) {
     statuses.push("PARTIAL");
     const { pre, later, post } = walletConc.lamports;
-    const b = boundedOutflow(outflow, BigInt(later) - BigInt(post) - fee, explained);
+    const b = boundedOutflow(outflow, BigInt(later) - BigInt(post) - fee - tradeSol, explained);
     outflow = b.value;
     preLamports = BigInt(pre) > BigInt(later) ? pre : later;
     condition += `; other transactions moved your SOL during the simulation, so the outflow is between ${formatLamports(b.lo.toString())} and ${formatLamports(b.hi.toString())} SOL`;
@@ -361,13 +385,13 @@ function evaluateEffects(
     signals.push({ code: "TX_SOL_CHANGE_UNCERTAIN", title: "SOL change uncertain", description: "Other transactions changed your wallet's SOL balance while this one was simulated, so its exact SOL effect cannot be isolated. Only outflow that this activity cannot explain is reported as unexpected.", severity: "LOW", evidenceIds: [id] });
   }
   if (outflow > TX_THRESHOLDS.solNoiseLamports) {
-    const allDest = [...destinations, ...cpiDestinations];
+    const allDest = [...plainDestinations, ...cpiDestinations];
     const destText = allDest.length
       ? [...new Set(allDest.map((d) => `${d.to}${d.cpi ? " (via program call)" : ""}`))].join(", ")
       : "not visible in instructions";
     const id = ev({ source: effSource, label: "Net SOL leaving your wallet", observed: `${formatLamports(outflow.toString())} SOL → ${destText}`, condition });
     const evidenceIds = [id, ...uncertain];
-    if (explained >= outflow && destinations.length === 0 && rent > 0n) {
+    if (explained >= outflow && plainDestinations.length === 0 && rent > 0n) {
       signals.push({ code: "TX_RENT_DEPOSIT", title: "SOL deposited as account rent", description: "SOL moves into newly created account(s) as their rent-exempt deposit, not to another wallet.", severity: "LOW", evidenceIds });
     } else if (explained >= outflow) {
       signals.push({ code: "TX_SOL_OUTFLOW", title: "SOL leaves your wallet", description: "SOL is sent to the listed destination. Destination addresses without a known label are unverified, not necessarily malicious — confirm you intend to pay them.", severity: "MEDIUM", evidenceIds });
@@ -412,6 +436,16 @@ function evaluateEffects(
     }
     if (delta >= 0n) continue;
     outMints.push(mint);
+    // Trade Guard: an outflow that order deposits account for exactly, and nothing else of this mint leaves.
+    const fromWallet = (account: string) => effects.tokenChanges.some((c) => c.tokenAccount === account && c.owner === wallet && c.mint === mint);
+    const mintDeposits = deposits.filter((d) => d.mint === mint && fromWallet(d.transfer.source));
+    const otherCpi = cpiTransfers.filter((t) => !mintDeposits.some((d) => d.transfer === t));
+    const deposited = mintDeposits.reduce((sum, d) => sum + BigInt(d.transfer.amountRaw), 0n);
+    if (!conc && mintDeposits.length > 0 && transfers.length === 0 && burns.length === 0 && otherCpi.length === 0 && deposited === -delta) {
+      const pre = effects.tokenChanges.filter((c) => c.owner === wallet && c.mint === mint).reduce((sum, c) => sum + BigInt(c.preRaw), 0n);
+      signals.push(depositSignal({ mint, label: "Tokens", amountRaw: deposited, preRaw: pre, isSol: false }, mintDeposits, ev, effSource));
+      continue;
+    }
     const amount = formatRawAmount((-delta).toString(), decimals);
     const dest = [...new Set([...transfers, ...cpiTransfers].map((t) => t.destination))];
     const destOwners = dest.map((d) => effects.tokenChanges.find((c) => c.tokenAccount === d)?.owner ?? d);

@@ -36,6 +36,36 @@ export const POLICY_LIMITS = { holders: 50, guards: 10, programs: 50, recipients
 
 const amount = z.string().trim().regex(/^\d{1,20}(\.\d{1,18})?$/, 'Use a decimal amount such as "250000" or "12.5".');
 
+/** Venues whose orders Presign decodes (lib/trade/). */
+export const TRADING_VENUES = ["jupiter-perps", "jupiter-prediction"] as const;
+/** Markets of the Jupiter Perps (JLP) pool. */
+export const PERP_MARKETS = ["SOL", "ETH", "BTC"] as const;
+
+const oneDecimal = (n: number) => Math.abs(n * 10 - Math.round(n * 10)) < 1e-9;
+
+/**
+ * Limits for a wallet that trades on its own, such as an AI trading agent, checked on every order a transaction places
+ * (lib/policy/trading.ts). Dollar amounts are in USD; stablecoins count at $1.
+ */
+const tradingSchema = z
+  .object({
+    /** Venues orders may go to. */
+    venues: z.array(z.enum(TRADING_VENUES)).max(TRADING_VENUES.length).optional(),
+    /** Jupiter Perps markets in which a position may be opened or grown. */
+    perpMarkets: z.array(z.enum(PERP_MARKETS)).max(PERP_MARKETS.length).optional(),
+    /** Highest leverage an order may open with, at most one decimal. Checked against the floor its bytes give, before fees. */
+    maxLeverage: z.number().min(1).max(1000).refine(oneDecimal, "Use at most one decimal, such as 5 or 2.5.").optional(),
+    /** Largest position size one Jupiter Perps order may add. */
+    maxPerpSizeUsd: amount.optional(),
+    /** Most money one order may put in. */
+    maxStakeUsd: amount.optional(),
+    /** Market orders must carry a price limit that can stop a fill. */
+    requirePriceLimit: z.boolean().optional(),
+    /** Highest front-end (integrator) fee a prediction order may give away, in basis points. */
+    maxIntegratorFeeBps: z.number().int().min(0).max(10_000).optional(),
+  })
+  .strict();
+
 export const policySchema = z
   .object({
     version: z.literal(1),
@@ -66,6 +96,8 @@ export const policySchema = z
     requireVerifiedUpgrades: z.boolean().optional(),
     /** Signatures must not use a durable nonce (they would never expire). */
     forbidDurableNonce: z.boolean().optional(),
+    /** Per-order trading limits (Trade Guard). */
+    trading: tradingSchema.optional(),
   })
   .strict();
 
@@ -90,6 +122,23 @@ export const EXAMPLE_POLICY: PolicyInput = {
   outflowLimits: { SOL: "100" },
   requireVerifiedUpgrades: true,
   forbidDurableNonce: true,
+};
+
+/** A starting point for a wallet an AI agent trades from. */
+export const EXAMPLE_TRADING_POLICY: PolicyInput = {
+  version: 1,
+  name: "Trading agent",
+  severity: "HIGH",
+  forbidDurableNonce: true,
+  trading: {
+    venues: ["jupiter-perps", "jupiter-prediction"],
+    perpMarkets: ["SOL", "ETH", "BTC"],
+    maxLeverage: 5,
+    maxPerpSizeUsd: "5000",
+    maxStakeUsd: "1000",
+    requirePriceLimit: true,
+    maxIntegratorFeeBps: 100,
+  },
 };
 
 /** Parses a policy from untrusted JSON text; returns readable errors instead of throwing. */

@@ -26,6 +26,29 @@ curl -s -X POST https://presign-app.vercel.app/api/multisig/inspect \
 
 The response's `inspection.risk` is `CRITICAL` with status `PARTIAL`, and `inspection.gate` is `block`.
 
+## Trade Guard: perps and prediction-market orders (hackathon build, December 2026)
+
+Built during the Solana Foundation Perps & Prediction Markets hackathon, on top of the existing engine (decoder, simulation, rules, gate and team policies existed before). Trade Guard reads a perps or prediction-market order from the bytes a trader or an AI trading agent is about to sign, and says what it asks for.
+
+- **Order decoders** for Jupiter Perpetuals and Jupiter Prediction Market (`lib/trade/`), written from the programs' on-chain IDLs and checked against 14 executed mainnet transactions and unsigned orders built by Jupiter's own APIs (`tests/fixtures/jupiter-*.json`; nothing was signed or sent). Also Ed25519 signature checks and Jupiter's Doves price updates, which those orders carry.
+- **Eight rules** (`TRADE_*`, `PERP_*`, `PM_*`, in the [rule catalog](app/rules/page.tsx)): leverage, missing price limits (judged against the Pyth price the order carries signed, else, before signing, Jupiter's on-chain oracle price), proceeds paid to an account that is not the owner's, bets that cost at least what they can pay out, high integrator fees, a deposit taking most of a balance. The order's own deposit is recognised as such instead of showing as an unexplained outflow.
+- **Per-order limits for AI trading agents:** a `trading` section in team policies (venues, markets, leverage, position size, stake, price limit, fee). An order over a limit, or one Presign cannot check, never reaches `no_known_risk`. See the [trading-agent guide](docs/guides/trading-agent-policy.md).
+- **Four demo scenarios** from real mainnet data, each next to what the engine said before Trade Guard (`origin/main` `1f21c58`, measured with `scripts/demo/rate-before.ts`):
+
+```bash
+npm run demo:trade-guard              # offline and deterministic: recorded data, the real rules, no RPC
+npm run demo:trade-guard -- --json    # the inputs, to paste into /transaction
+```
+
+| Scenario | Before Trade Guard | With Trade Guard |
+|---|---|---|
+| An honest SOL short (executed on mainnet) | MEDIUM · `require_human_review`: SOL "leaving" the wallet, unknown program | LOW · `no_known_risk`: the order's own deposit |
+| A real prediction bet with one unlimited token approval appended (constructed) | CRITICAL · `block`, plus an unknown program | CRITICAL · `block`: the approval is the only finding |
+| A 100x long built by Jupiter's API | LOW · `require_human_review`: unknown program | HIGH · `block`: very high leverage |
+| An agent's $15 bet under a $10-per-order policy (executed on mainnet) | HIGH · `block`, like every bet (unexplained outflows); no way to write the limit | Rules alone: LOW · `no_known_risk`; with the policy: HIGH · `block` (`POLICY_tradingMaxStakeUsd`) |
+
+The second scenario appends one approval instruction to a real order; it is not an attack seen on chain. Scenarios 2 and 3 are unsigned orders rated without simulation (status "insufficient data"); 1 and 4 are rated from their executed results. `tests/unit/trade-guard-demo.test.ts` checks that the demo says exactly what the analysis API says about the same inputs. The pre-sign review card and the transaction report list what each order asks for (size, leverage floor, worst price next to the market price, trigger, where proceeds go); the summary rates nothing. Not built: other venues, which stay unknown programs.
+
 ## Why
 
 - **157,117** Squads v4 multisigs exist on Solana mainnet; **98.2%** have no time lock, so an approved proposal executes the moment its threshold is reached. Of 36 widely used programs, **13** are upgradeable through a Squads v4 multisig and **8** of those have no time lock. ([read-only census](docs/research/multisig-census.json), 2026-09-27)
@@ -59,6 +82,7 @@ The full list — code, severity and trigger of every rule — is the [rule cata
 - **Setup posture** — no time lock, minority threshold, single signature, controlled config.
 - **Program upgrades** — the new code's hash (computed like `solana-verify`) checked against the OtterSec verified-builds registry; an unreadable buffer is HIGH.
 - **Actions scheduled through Presign Guard** — decoded and classified like immediate ones; one level lower when the guard's delay and veto are verified on-chain, unchanged otherwise.
+- **Perps and prediction-market orders (Trade Guard)** — Jupiter Perps leverage (MEDIUM from 20x, HIGH from 50x, a floor computed from the bytes), orders with no worst acceptable price or one more than 10% worse than the market (the Pyth price signed in the same transaction, else Jupiter's on-chain oracle price read before signing), a close or take-profit paying out to an account that is not the owner's (HIGH); Jupiter Prediction bets that deposit at least what they can pay out (HIGH), no price limit, high integrator fees; a deposit taking 90% or more of a balance. Team policies add per-order limits for trading agents.
 - Plus everything from the transaction engine: drains and unexpected outflows, unlimited approvals, owner reassignment, CPI guard, staked SOL handed over (withdraw authority, withdrawals to others), compressed NFTs moved or delegated (invisible to balance simulation), drains disguised as priority fees, program upgrades / closes, the wallet account reassigned or allocated, never-expiring signatures for unverified programs, programs that get access to your tokens but do nothing in simulation, phishing links in memos.
 - **Signing requests:** what the dApp said versus what the simulation shows, honeypot or fake tokens you would receive (e.g. "USDC" on another mint), recipients matching the address-poisoning pattern (their only contact with you was dust), lookalike / phishing domains, and messages that hide a transaction, invisible characters, unreadable encoded data, seed-phrase requests or another site's name.
 
@@ -71,6 +95,7 @@ input (Squads link · address · serialized tx · signature)
   → load from chain       multisig config, proposal, vault / config transaction, transaction buffer
   → decode                Squads v4 (36 instructions, 7 accounts incl. batches), SPL Token, Token-2022,
                           System, Stake, Metaplex Bubblegum (cNFT), BPF upgradeable loader, Presign Guard,
+                          Jupiter Perps and Prediction orders, Ed25519 checks, Jupiter's Doves oracle,
                           and any Anchor program via its
                           on-chain IDL (legacy IDL account or Anchor 1.x Program Metadata)
   → simulate              the vault message as-is, with an executing member prepended as fee payer
@@ -119,6 +144,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 - **Durable-nonce replacements, devnet (2026-10-16):** a 2-of-2 Squads v4 multisig whose second member is a cold key's programmatic-signer PDA (Anza's programs, devnet, pre-audit). The cold key signed its vote offline as an authorization message with no blockhash; a relayer submitted it later — [92 seconds after signing](https://explorer.solana.com/tx/3z1LdKEGKNmCuXs3KdJkk9szQXfJpga2yFAYt44pp7j15cfsmqus65TyfCF8ewzrBRqhtZnShrMtRkbYRJ6qK8Sz?cluster=devnet), past the ~30 s a blockhash lasts. The deployed Presign rated the unsubmitted relay transaction LOW (three unknown programs) and the [first such vote](https://explorer.solana.com/tx/4eGrZhXuGDYpX66X8pU6UKXcHNFPNjy1CVPbLiR7v5f9Aj48ed8BHrMcnkwfgpgKPdstYNiionpP7zHZ7R5nmEm9?cluster=devnet) did not show as signed in advance. With this change, run on a local server against the same devnet, the next vote's unsubmitted relay transaction was CRITICAL ("Multisig approval that never expires", gate `block`) and both landed votes were flagged as signed in advance (HIGH). Vector is not deployed on devnet or mainnet, so it is tested only with transactions built in the tests. Fixture: `tests/fixtures/programmatic-signer-devnet.json`. On 2026-10-17 the deployed presign-devnet rated the landed votes HIGH (gate `block`) and a new, unsubmitted vote CRITICAL.
 - **Live AI explanation (2026-10-17):** on presign-app, Claude explained Drift's proposal #7 through the inspect tool, with the same verdict as the rules (CRITICAL, gate `block`), every citation resolving to an evidence id, and no fallback. The Gemini backup has not produced an explanation yet.
 - **Sign In through the extension, devnet (2026-10-17):** Phantom on the same third-party example site. The sign-in the site made on auto-connect (the wallet chose the account, so it signed first) was held by Presign until it was approved, then reached the site; a Sign In clicked once was reviewed before the wallet opened, approved, and accepted by the site's own check (`Message signature: 2SDhKe4q…`).
+- **Trade Guard (2026-12-03, branch `hackathon/trade-guard`):** the decoders, rules, trading policy and demo are covered by unit tests on recorded mainnet data (14 executed transactions, unsigned orders from Jupiter's APIs); the demo matches the analysis API on all four scenarios. Not deployed and not tried in a wallet yet; no live order was simulated by Presign.
 - **Not yet verified:** Slack / Discord webhook delivery (formatting and escaping are unit-tested); Solflare and Backpack, and mobile wallets (see [PROJECT_STATUS.md](PROJECT_STATUS.md)).
 
 ## Limitations
@@ -127,6 +153,7 @@ API reference, the gate, MCP client configuration and Watchtower setup: [`/docs`
 - Name-based classification of Anchor instructions (e.g. `update_admin`) depends on the program publishing an IDL; without one, the payload is reported `PARTIAL`, not safe.
 - Vault simulation reflects current state; it can differ at execution (an executed or underfunded proposal simulates as failing, and says so). Program ids that a proposal loads from a lookup table are listed directly for the simulation, since only the multisig program can invoke them that way; a message that becomes too large is reported as not simulated.
 - Caches are per server instance. Single use (nonces, approvals, submissions) holds across instances through a shared store (Upstash Redis or Vercel KV), which production requires: without one, production refuses approvals and relays (503) unless the deployment declares a single server process (`PRESIGN_SINGLE_INSTANCE=true`), and with one that does not answer they fail closed too. Rate limits use the store when there is one and each instance's memory otherwise. Watchtower is a single process with a local SQLite file; Telegram is the only self-service channel so far. It polls (environment targets first each cycle, bot-added targets in turns of 100, 4 at once) and limits what one chat or person can add (20 targets per chat, 500 in all, 6 inspections a minute per person), so alerts come on the next poll — not instantly.
+- Trade Guard reads Jupiter Perps and Jupiter Prediction orders only; other perps and prediction venues are unknown programs, and a trading policy treats their orders as unverifiable. Leverage is a floor computed from the bytes (an order paid in SOL is valued at its worst acceptable price), not the venue's own figure. Keeper-side instructions are named, not decoded.
 - Presign Guard protects only the authorities handed to it, and only against actions its guardians notice within the delay — which is why Watchtower announces every scheduled action.
 - Durable nonces are being deprecated: Solana plans to move them out of the protocol into on-chain offline-signer programs — see the [deprecation guide](https://solana.com/upgrades/durable-nonce-deprecation). Presign recognizes Anza's programmatic signer (devnet, pre-audit) and Blueshift Vector (published program ids, not deployed yet): it decodes a programmatic-signer envelope down to the instructions its signed message runs, and flags a Squads vote sent through either one like a durable nonce. Vector's passthrough payload is not decoded; its effects come from simulation or the executed record. Presign reviews the transaction that carries an envelope, not yet the authorization message an authority signs on its own.
 
@@ -157,6 +184,7 @@ Please do not open a public issue for a security problem. See [SECURITY.md](SECU
 | [docs/research/incidents-2026.md](docs/research/incidents-2026.md) | Sourced log of 2026 incidents and ecosystem changes that shape the rules |
 | [docs/business/](docs/business/) | Business one-pager and the customer interview kit |
 | [docs/guides/devnet-demo.md](docs/guides/devnet-demo.md) | The Presign Guard devnet walkthrough |
+| [docs/guides/trading-agent-policy.md](docs/guides/trading-agent-policy.md) | Per-order limits for an AI trading agent (Trade Guard) |
 | [docs/archive/hackathon/](docs/archive/hackathon/) | Hackathon submission material (no longer maintained) |
 
 ## License
