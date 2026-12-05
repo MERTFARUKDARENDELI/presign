@@ -84,12 +84,12 @@ A World prediction-market buy through DFlow (`"input":"tdr5rCUSzhR5sEMefCcLmc9rb
 
 ```json
 {
-  "gate": "block",
-  "level": "HIGH",
+  "gate": "require_human_review",
+  "level": "MEDIUM",
   "status": "PARTIAL",
   "signals": [
-    { "code": "TX_UNEXPECTED_TOKEN_OUTFLOW:CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH", "severity": "HIGH", "title": "Unexpected token outflow" },
     { "code": "DFLOW_OUTPUT_TO_OTHER:2", "severity": "MEDIUM", "title": "Swap output goes to another address" },
+    { "code": "DFLOW_WORLD_ORDER_INPUT:CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH", "severity": "MEDIUM", "title": "Tokens go into a World trade" },
     { "code": "TRADE_VENUE_NOT_DECODED", "severity": "LOW", "title": "Trading venue Presign cannot read yet" },
     { "code": "TRADE_VENUE_UNVERIFIED", "severity": "LOW", "title": "Trading venue read, program not verified" },
     { "code": "TX_RENT_DEPOSIT", "severity": "LOW", "title": "SOL deposited as account rent" },
@@ -103,7 +103,7 @@ A World prediction-market buy through DFlow (`"input":"tdr5rCUSzhR5sEMefCcLmc9rb
 }
 ```
 
-The second one is an executed, ordinary buy, and it is blocked for automation. The HIGH comes from `TX_UNEXPECTED_TOKEN_OUTFLOW`: the signer's 10.005246 CASH leaves through a call to DFlow's router. Presign reads that call, but the router is not a verified build, so Presign does not count tokens leaving through it as a swap, and a token outflow it cannot attribute is HIGH. `DFLOW_OUTPUT_TO_OTHER` (MEDIUM) adds that the shares go to a different wallet (`2dEnHe…`). All four World trades in `tests/fixtures/dflow-2026-12-05.json` are HIGH · `block` today, including the buy that pays out to the signer's own wallet (other effects of that transaction are HIGH). A person can still sign after one explicit confirmation. World's own program is not decoded, so the analysis is `PARTIAL`.
+The second one is an executed, ordinary buy. Automation may not sign it and a person decides (`require_human_review`, MEDIUM). The signer's 10.005246 CASH leaves inside the call to DFlow's router, in exactly the amount the call's World action states, and no other token leaves the wallet: `DFLOW_WORLD_ORDER_INPUT` (MEDIUM) reports it like a visible transfer, with that check as evidence. The router is not a verified build (`TRADE_VENUE_UNVERIFIED`), so an outflow through it of any other shape is still `TX_UNEXPECTED_TOKEN_OUTFLOW` (HIGH). `DFLOW_OUTPUT_TO_OTHER` (MEDIUM) adds that the shares go to a different wallet (`2dEnHe…`). Of the four World trades in `tests/fixtures/dflow-world-executed-2026-12-05.json`, three are MEDIUM this way; the buy paid with SOL to the signer's own wallet stays HIGH · `block`, because World gives a third party the close authority of the new share account (`TX_CLOSE_AUTHORITY_CHANGE`) and the SOL leaves through the router's own wrap (`TX_UNEXPECTED_SOL_OUTFLOW`). World's own program is not decoded, so the analysis is `PARTIAL`.
 
 What a wallet should do with the response:
 

@@ -254,7 +254,7 @@
   {
     "id": "swap-any-output",
     "title": "A prediction-market buy that accepts nothing back",
-    "story": "A World prediction-market buy routed through DFlow pays about 10 CASH for shares. A front end changes one field, the slippage, from 8% to 100%: the buy then takes any number of shares for that money, even none. (The shares go to an account the signing key does not own, as in every World trade Presign has seen; Presign asks about that too.)",
+    "story": "A World prediction-market buy routed through DFlow pays about 10 CASH for shares. A front end changes one field, the slippage, from 8% to 100%: the buy then takes any number of shares for that money, even none. (The shares go to an account the signing key does not own, as in three of the four World trades Presign has checked; Presign asks about that too.)",
     "source": "Variant: a World buy executed on mainnet through DFlow's router, with its slippage field set to 100% and its signatures emptied. Not simulated: the verdict comes from the bytes.",
     "signature": null,
     "policy": null,
