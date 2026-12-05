@@ -93,7 +93,7 @@ export default function TradeGuardPage() {
 
       <section aria-labelledby="scenarios-title" className="space-y-4">
         <div>
-          <h2 id="scenarios-title" className="text-xl font-semibold">{TRADE_GUARD_DEMO.length} real requests, before and after</h2>
+          <h2 id="scenarios-title" className="text-xl font-semibold">{TRADE_GUARD_DEMO.length} requests from mainnet data, before and after</h2>
           <p className="mt-1 max-w-3xl text-sm text-zinc-400">
             Built from recorded mainnet data: transactions executed on mainnet (Jupiter, Phoenix, DFlow) and orders Jupiter&apos;s APIs built; the two variants say
             what was changed. &quot;Now&quot; is what this version of the engine says;
