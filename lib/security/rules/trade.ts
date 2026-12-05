@@ -2,8 +2,9 @@ import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
 import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
 import { assetAmount } from "@/lib/trade/summary";
+import { dflowAmount, dflowLabel } from "@/lib/trade/dflow";
 import { unboundedPrice } from "@/lib/trade/phoenix";
-import type { PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
+import type { DFlowSwap, PerpOrder, PhoenixIntent, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction, SolTransfer, TokenTransfer } from "@/lib/transaction/types";
 import type { RiskSignal } from "../risk";
 import type { Evidence } from "../types";
@@ -43,6 +44,7 @@ export function tradeLabel(t: TradeIntent): string {
     return `${what} (${t.action.toLowerCase().replaceAll("_", " ")}) on Jupiter Perps`;
   }
   if (t.kind === "phoenix") return phoenixLabel(t);
+  if (t.kind === "dflow-swap") return dflowLabel(t);
   return `${t.side} ${t.action.toLowerCase()} on Jupiter Prediction (market ${t.marketId})`;
 }
 
@@ -63,6 +65,8 @@ export interface TradeDeposit {
 function depositOf(t: TradeIntent): { instruction: number; amountRaw: string; mint: string | null } | null {
   // Phoenix keeps trust "unknown": its deposits stay with the general outflow rules (tradeDeposits needs a known venue).
   if (t.kind === "phoenix") return null;
+  // DFlow keeps trust "unknown" too, and its instruction does not name the input token.
+  if (t.kind === "dflow-swap") return null;
   if (t.kind === "perp-order") return t.input && t.inputInstruction !== null ? { instruction: t.inputInstruction, amountRaw: t.input.amountRaw, mint: t.input.mint } : null;
   return t.action === "BUY" && t.depositAmountRaw !== "0" ? { instruction: t.instruction, amountRaw: t.depositAmountRaw, mint: t.settlementMint } : null;
 }
@@ -280,15 +284,51 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
 }
 
 /** Rules on the orders themselves (decoder facts; no simulation needed). Only orders the wallet owns are rated. */
+// ---------------------------------------------------------------------------------------------------------------
+// DFlow order router (lib/trade/dflow.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Slippage a DFlow swap allows (its quoted output less this share is the least it accepts), basis points. */
+export const DFLOW_SLIPPAGE_MEDIUM_BPS = 1_000;
+
+function dflowSignals(t: DFlowSwap, at: string, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[]) {
+  const label = dflowLabel(t);
+  const legs = t.legMinimums ? " The route also sets minimum prices for its individual legs, which Presign does not check." : "";
+  if (t.slippageBps >= DFLOW_SLIPPAGE_MEDIUM_BPS) {
+    const anyOutput = t.slippageBps >= 10_000;
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} slippage`, observed: `${t.slippageBps / 100}% of the quoted ${dflowAmount(t.destinationMint, t.quotedOutRaw)}: at least ${dflowAmount(t.destinationMint, t.minOutRaw)}${t.legMinimums ? "; per-leg minimums set" : ""}`, condition: anyOutput ? "slippage of 100% or more: no minimum output" : `slippage ≥ ${DFLOW_SLIPPAGE_MEDIUM_BPS / 100}%` });
+    signals.push({
+      code: `DFLOW_HIGH_SLIPPAGE:${t.instruction}`,
+      title: anyOutput ? "Swap accepts any output, even nothing" : "Swap accepts a much worse price than quoted",
+      description: anyOutput
+        ? `This ${label} sets no minimum output: it can fill at any price.${legs}`
+        : `This ${label} accepts up to ${t.slippageBps / 100}% less than quoted: as little as ${dflowAmount(t.destinationMint, t.minOutRaw)}.${legs}`,
+      severity: anyOutput && !t.legMinimums ? "HIGH" : "MEDIUM",
+      evidenceIds: [id],
+    });
+  }
+  if (t.platformFeeBps >= TRADE_THRESHOLDS.integratorFeeMediumBps) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} platform fee`, observed: `${t.platformFeeBps / 100}% of the output`, condition: `platform fee ≥ ${TRADE_THRESHOLDS.integratorFeeMediumBps / 100}%` });
+    signals.push({ code: `DFLOW_HIGH_PLATFORM_FEE:${t.instruction}`, title: "The app takes a large cut of this swap", description: `${t.platformFeeBps / 100}% of what this ${label} returns goes to the app that built it, as a platform fee.`, severity: t.platformFeeBps >= TRADE_THRESHOLDS.integratorFeeHighBps ? "HIGH" : "MEDIUM", evidenceIds: [id] });
+  }
+  const to = t.destinationAuthority;
+  const toOther = t.destination !== "user" && to !== null && to !== wallet && to !== t.owner && !(t.destinationAccount && ownedByWallet(t.destinationAccount));
+  if (toOther || (t.destination !== "user" && to === null)) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} output destination`, observed: `${t.destination === "native" ? "SOL to" : "token account"} ${t.destinationAccount ?? "unresolved"}${t.destination === "token-account" ? ` owned by ${to ?? "an unresolved address"}` : ""}`, condition: "the swap's output goes to an address other than the signing wallet" });
+    signals.push({ code: `DFLOW_OUTPUT_TO_OTHER:${t.instruction}`, title: "Swap output goes to another address", description: `What this ${label} returns is paid to ${to ? short(to) : "an address Presign could not resolve"}, not to your wallet. Sign only if that address is yours (in every World trade Presign has seen, the key that signs and the account that receives differ).`, severity: "MEDIUM", evidenceIds: [id] });
+  }
+}
+
 export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null): void {
   for (const t of decoded.trades ?? []) {
     // A Phoenix grant whose signer could not be read is rated anyway: missing data never clears a delegation.
     const unattributedGrant = t.kind === "phoenix" && t.action === "DELEGATE" && t.owner === null;
     if (t.owner !== wallet && !unattributedGrant) continue;
-    const venue = t.kind === "perp-order" ? "Jupiter Perps" : t.kind === "phoenix" ? PHOENIX_VIA[t.via] : "Jupiter Prediction";
+    const venue = t.kind === "perp-order" ? "Jupiter Perps" : t.kind === "phoenix" ? PHOENIX_VIA[t.via] : t.kind === "dflow-swap" ? "DFlow" : "Jupiter Prediction";
     const at = `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""} ${venue} ${t.instructionName}`;
     if (t.kind === "perp-order") perpSignals(t, at, ownedByWallet, ev, signals, orderTimeMs);
     else if (t.kind === "phoenix") phoenixSignals(t, at, ownedByWallet, decoded.usesDurableNonce === true, ev, signals);
+    else if (t.kind === "dflow-swap") dflowSignals(t, at, wallet, ownedByWallet, ev, signals);
     else predictionSignals(t, at, ev, signals);
   }
 }

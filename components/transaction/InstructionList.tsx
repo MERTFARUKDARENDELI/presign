@@ -66,7 +66,7 @@ export function InnerInstructionList({ instructions }: { instructions: DecodedIn
           <li key={i.index} className="rounded-md bg-zinc-950 px-2 py-1.5" style={depth !== null && depth > 1 ? { marginLeft: `${Math.min(depth - 1, 7) * 0.75}rem` } : undefined}>
             <span className="text-zinc-500">under #{i.parentIndex}{depth !== null && ` · depth ${depth}`} →</span> <span className="font-mono text-zinc-200">{i.type}</span>{" "}
             <span className="text-zinc-500">{i.programName}</span>
-            {i.programTrust === "unknown" && !i.info._decodedBy && <span className="ml-1 rounded bg-amber-500/15 px-1 text-amber-200">{undecodedTradingVenue(i.programId) ? "not decoded" : "unverified"}</span>}
+            {i.programTrust === "unknown" && !i.info._decodedBy && <span className="ml-1 rounded bg-amber-500/15 px-1 text-amber-200">{undecodedTradingVenue(i.programId) ? (i.parsed ? "venue · not verified" : "not decoded") : "unverified"}</span>}
             {i.info._decodedBy && <span className="ml-1 rounded bg-sky-500/15 px-1 text-sky-200" title={IDL_HINT}>via on-chain IDL</span>}
             {visibleInfo(i.info).length > 0 && (
               <div className="mt-0.5 break-all font-mono text-xs text-zinc-400">{visibleInfo(i.info).map(([k, v]) => `${k}=${infoValue(k, v)}`).join("  ")}</div>

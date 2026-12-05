@@ -241,4 +241,57 @@ export interface PhoenixIntent {
   destinationIsOwners: true | null;
 }
 
-export type TradeIntent = PredictionOrder | PerpOrder | PhoenixIntent;
+/**
+ * A swap through DFlow's order router (lib/trade/dflow.ts): a spot trade, or a prediction-market bet that DFlow routes
+ * (World's WorldPredictionMarketSwap, Kalshi's OpenPredictionsOrder). Read from the instruction bytes and the accounts
+ * it names; amounts are raw units of their tokens. The input token is not named by the instruction (it is in the
+ * actions' own accounts), so what leaves the wallet is the simulation's to show.
+ */
+export interface DFlowSwap {
+  kind: "dflow-swap";
+  venue: "dflow";
+  /** Top-level instruction index; for a CPI, the top-level instruction that invoked it. */
+  instruction: number;
+  cpi?: boolean;
+  /** "swap", "swap2", "swap_with_destination", … (the program's own name). */
+  instructionName: string;
+  /** The signer whose tokens the swap spends (user_token_authority). null when unresolved. */
+  owner: string | null;
+  /**
+   * Where the output goes. "user": the owner's own token account. "token-account": a token account the instruction
+   * names, owned by `destinationAuthority`. "native": SOL paid to `destinationAccount`.
+   */
+  destination: "user" | "token-account" | "native";
+  destinationAccount: string | null;
+  /** The wallet that owns the output: the destination token account's authority, or the native destination itself. */
+  destinationAuthority: string | null;
+  /** Output token, when the instruction names it (with_destination variants; wrapped SOL for native). */
+  destinationMint: string | null;
+  /** Quoted output after the platform fee, raw units of the output token. */
+  quotedOutRaw: string;
+  slippageBps: number;
+  /** quoted × (10,000 − slippage) ÷ 10,000, rounded down: the least output the swap's own fields accept. */
+  minOutRaw: string;
+  /** Share of the output paid to the integrating app (platform fee), basis points. */
+  platformFeeBps: number;
+  /** swap2 only: the cap, in percent, on the fee taken from output above the quote. */
+  positiveSlippageFeeLimitPct: number | null;
+  /** The route's actions in order, by variant name ("WhirlpoolsSwap", "TransferFee", …). */
+  actions: string[];
+  /** True when the route sets per-leg minimum prices or outputs, which bound legs beyond `minOutRaw`. */
+  legMinimums: boolean;
+  /** Fees the route transfers from the input (TransferFee actions), raw units of the input token. */
+  feeTransfersRaw: string[];
+  /**
+   * The prediction-market trade the route makes. "world": World's market, putting in `amountInRaw` of the input token
+   * (CASH when buying shares, the shares when selling them for CASH; the same action does both). "kalshi": an
+   * OpenPredictionsOrder; `orderOutcome` is the byte as carried, its
+   * meaning is not documented in the IDL. null for a plain swap.
+   */
+  prediction:
+    | { market: "world"; amountInRaw: string; candidates: string[] }
+    | { market: "kalshi"; quotedOutRaw: string; slippageBps: number; orderOutcome: number }
+    | null;
+}
+
+export type TradeIntent = PredictionOrder | PerpOrder | PhoenixIntent | DFlowSwap;

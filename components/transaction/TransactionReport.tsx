@@ -14,7 +14,7 @@ import { TradeSummary } from "@/components/trade/TradeSummary";
 import { summarizeTrades } from "@/lib/trade/summary";
 import { InnerInstructionList, InstructionList } from "./InstructionList";
 import { clusterLabel } from "@/lib/solana/cluster";
-import { undecodedTradingVenue } from "@/lib/solana/constants";
+import { tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 
 /** A titled report section. Kept under this name for the multisig and Guard reports that import it. */
 export function Card({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
@@ -113,7 +113,7 @@ export function TransactionReport({ analysis, symbols = {} }: { analysis: Transa
               <span className="text-zinc-200">{p.name}</span>
               <span className="flex items-center gap-2">
                 <Address value={p.programId} />
-                <span className={cn("rounded px-1.5 py-0.5 text-xs", p.trust === "unknown" ? "bg-amber-500/15 text-amber-200" : "bg-zinc-800 text-zinc-400")}>{p.trust !== "unknown" ? p.trust : undecodedTradingVenue(p.programId) ? "trading venue · not decoded" : "unverified"}</span>
+                <span className={cn("rounded px-1.5 py-0.5 text-xs", p.trust === "unknown" ? "bg-amber-500/15 text-amber-200" : "bg-zinc-800 text-zinc-400")}>{p.trust !== "unknown" ? p.trust : undecodedTradingVenue(p.programId) ? (tradingVenueRead(p.programId, [...decoded.instructions, ...decoded.innerInstructions]) ? "trading venue · read, not verified" : "trading venue · not decoded") : "unverified"}</span>
               </span>
             </li>
           ))}

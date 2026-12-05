@@ -1,5 +1,5 @@
 import { describeTransactionError } from "@/lib/cleanup/reclaim";
-import { undecodedTradingVenue } from "@/lib/solana/constants";
+import { tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import type { DecodedInstruction, TransactionAnalysis } from "./types";
 
@@ -245,7 +245,9 @@ export function explainTransaction(a: TransactionAnalysis, symbols: Record<strin
     return `Account ${short(c.address)} owner program changes.`;
   });
 
-  const programs = a.decoded.programs.map((p) => `${p.name}${undecodedTradingVenue(p.programId) ? " (recognized trading venue — orders not decoded yet)" : p.trust === "unknown" ? " (unverified — not necessarily malicious)" : ""}`);
+  const calls = [...a.decoded.instructions, ...a.decoded.innerInstructions];
+  const venueNote = (programId: string) => (tradingVenueRead(programId, calls) ? " (trading venue — orders read, program not verified)" : " (recognized trading venue — orders not decoded yet)");
+  const programs = a.decoded.programs.map((p) => `${p.name}${undecodedTradingVenue(p.programId) ? venueNote(p.programId) : p.trust === "unknown" ? " (unverified — not necessarily malicious)" : ""}`);
   const whyRisky = a.risk.signals.map((s) => `${s.severity}: ${s.title} — ${s.description}`);
 
   let simulation: string;

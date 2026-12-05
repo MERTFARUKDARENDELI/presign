@@ -32,6 +32,7 @@ import { decodeGuardInstruction } from "@/lib/guard/codec";
 import { GUARD_IX_ACCOUNTS, guardProgramId } from "@/lib/guard/constants";
 import { SQUADS_IX_ACCOUNTS, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants";
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
+import { decodeDFlow, DFLOW_PROGRAM_ID } from "@/lib/trade/dflow";
 import { decodeJupiterDoves } from "@/lib/trade/jupiter-doves";
 import { decodeJupiterPerps, linkPreSwaps } from "@/lib/trade/jupiter-perps";
 import { lazerReferences, referenceFor } from "@/lib/trade/pyth-lazer";
@@ -248,6 +249,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(cix.data, accountKeys, index, out, base);
       else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(cix.data, accountKeys, base);
       else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, cix.data, accountKeys, index, out, base, null);
+      else if (programId === DFLOW_PROGRAM_ID) decoded = decodeDFlowIx(cix.data, accountKeys, index, out, base);
       else if (programId === ED25519_PROGRAM_ID) {
         const e = decodeEd25519(cix.data, index, (i) => msg.compiledInstructions[i]?.data ?? null, (bytes) => new PublicKey(bytes).toBase58());
         // A signed oracle price this check covers becomes the reference perps price limits are judged against.
@@ -352,6 +354,7 @@ export function decodeInnerRaw(
     else if (programId === JUPITER_PERPS_PROGRAM_ID) decoded = decodePerps(data, accounts, parentIndex, scratch, base);
     else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(data, accounts, base);
     else if (PHOENIX_FAMILY.has(programId)) decoded = decodePhoenixFamily(programId, data, accounts, parentIndex, scratch, base, out.instructions.find((i) => i.index === parentIndex) ?? null);
+    else if (programId === DFLOW_PROGRAM_ID) decoded = decodeDFlowIx(data, accounts, parentIndex, scratch, base);
   } catch {
     decoded = null;
   }
@@ -758,6 +761,14 @@ function decodePhoenixFamily(programId: string, data: Uint8Array, accounts: Arra
   if (!d) return null;
   if (forwarded && hex.length > carried.length) d.info.flightAppended = hex.slice(carried.length);
   if (d.intent && !forwarded) (out.trades ??= []).push({ ...d.intent, instruction: index });
+  return base(d.type, d.parsed, d.accountNames, d.info);
+}
+
+/** DFlow's order router: names every instruction its pinned IDL lists; a fully read swap becomes a Trade Guard record. */
+function decodeDFlowIx(data: Uint8Array, accounts: Array<string | null>, index: number, out: DecodedTransaction, base: BaseFn): DecodedInstruction | null {
+  const d = decodeDFlow(data, accounts, (bytes) => new PublicKey(bytes).toBase58());
+  if (!d) return null;
+  if (d.swap) (out.trades ??= []).push({ ...d.swap, instruction: index });
   return base(d.type, d.parsed, d.accountNames, d.info);
 }
 

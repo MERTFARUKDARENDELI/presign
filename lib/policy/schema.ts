@@ -61,7 +61,7 @@ const tradingSchema = z
     maxStakeUsd: amount.optional(),
     /** Market orders must carry a price limit that can stop a fill. */
     requirePriceLimit: z.boolean().optional(),
-    /** Highest front-end (integrator) fee a prediction order may give away, in basis points. */
+    /** Highest front-end (integrator) fee a prediction order, or a DFlow swap's platform fee, may give away, in basis points. */
     maxIntegratorFeeBps: z.number().int().min(0).max(10_000).optional(),
   })
   .strict();
