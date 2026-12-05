@@ -1,5 +1,5 @@
 /**
- * Prints the four Trade Guard demo scenarios (scripts/demo/trade-guard-scenarios.ts) with what Presign says now and what the engine
+ * Prints the Trade Guard demo scenarios (scripts/demo/trade-guard-scenarios.ts) with what Presign says now and what the engine
  * said before Trade Guard. Offline and deterministic: real recorded mainnet data, the real rules, no RPC.
  *
  *   npm run demo:trade-guard            readable table

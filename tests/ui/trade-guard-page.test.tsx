@@ -29,12 +29,15 @@ describe("the page", () => {
     }
   });
 
-  it("links the executed scenarios to a live analysis, and names the venues it does not decode", () => {
+  it("links the executed scenarios to a live analysis, and says which venues it reads, and which it does not decode", () => {
     render(<TradeGuardPage />);
     const live = screen.getAllByRole("link", { name: /Analyze this transaction live/ });
     expect(live).toHaveLength(TRADE_GUARD_DEMO.filter((s) => s.signature).length);
     for (const a of live) expect(transactionLink(decodeURIComponent(a.getAttribute("href")!.split("input=")[1]))).toBe(a.getAttribute("href"));
-    expect(screen.getByText(/Phoenix Perps, Phoenix Perps \(beta\), DFlow order router, World prediction market are recognized by address but not decoded/)).toBeTruthy();
+    const note = screen.getByText(/Orders are decoded for/).textContent;
+    expect(note).toMatch(/Orders on Phoenix Perps, Phoenix Perps \(beta\), Phoenix Ember \(USDC swap\), Phoenix Flight \(order proxy\) and DFlow order router are read too, but those programs are not verified/);
+    expect(note).toMatch(/World prediction market is recognized by address but not decoded yet/);
+    expect(screen.getByRole("heading", { name: `${TRADE_GUARD_DEMO.length} real requests, before and after` })).toBeTruthy();
   });
 });
 

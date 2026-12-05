@@ -174,5 +174,131 @@
         }
       ]
     }
+  },
+  {
+    "id": "agent-wrong-venue",
+    "title": "An AI agent on a venue its operator did not allow",
+    "story": "The same agent may trade only on Jupiter Perps and Jupiter Prediction. It places a limit order on Phoenix Perps instead. Presign now reads Phoenix orders, so the operator's list of venues applies to them too.",
+    "source": "Executed on mainnet (a real Phoenix Perps limit order, rated from its signature) under the demo policy; the agent framing is the scenario, not the order's history.",
+    "signature": "3Vpw4AmiBMByrLDgd3TfTMFFYPTtDkQYhkaDTj7H8Mn3B1XGpSVyrzQeRhUaGGdGWXXMvK4fBoutqhCPJ2tQ8Ld9",
+    "policy": "venues: jupiter-perps, jupiter-prediction · at most $10 per bet · leverage up to 5x · a price limit required",
+    "before": {
+      "level": "LOW",
+      "status": "PARTIAL",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Phoenix Perps was an unverified program, and no list of allowed venues could be written (the policy schema had no trading section)."
+    },
+    "withoutPolicy": {
+      "level": "LOW",
+      "status": "COMPLETE",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "PHOENIX_PRICE_LIMIT_UNVERIFIED:2",
+          "severity": "LOW",
+          "title": "Price limit not checked against the market"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    },
+    "after": {
+      "level": "HIGH",
+      "status": "COMPLETE",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "POLICY_tradingVenues",
+          "severity": "HIGH",
+          "title": "Team policy: order on an unapproved venue"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingMaxLeverage",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: maximum leverage per order"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingMaxStakeUsd",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: maximum money per order"
+        },
+        {
+          "code": "POLICY_UNVERIFIED_tradingRequirePriceLimit",
+          "severity": "MEDIUM",
+          "title": "Team policy not verifiable: orders carry a price limit"
+        },
+        {
+          "code": "PHOENIX_PRICE_LIMIT_UNVERIFIED:2",
+          "severity": "LOW",
+          "title": "Price limit not checked against the market"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    }
+  },
+  {
+    "id": "swap-any-output",
+    "title": "A prediction-market buy that accepts nothing back",
+    "story": "A World prediction-market buy routed through DFlow pays about 10 CASH for shares. A front end changes one field, the slippage, from 8% to 100%: the buy then takes any number of shares for that money, even none. (The shares go to an account the signing key does not own, as in every World trade Presign has seen; Presign asks about that too.)",
+    "source": "Variant: a World buy executed on mainnet through DFlow's router, with its slippage field set to 100% and its signatures emptied. Not simulated: the verdict comes from the bytes.",
+    "signature": null,
+    "policy": null,
+    "before": {
+      "level": "LOW",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "require_human_review",
+      "signals": [
+        {
+          "code": "TX_UNKNOWN_PROGRAM",
+          "severity": "LOW",
+          "title": "Unverified program"
+        }
+      ],
+      "engine": "origin/main 1f21c58",
+      "note": "Nothing about the slippage: the swap was an instruction of an unverified program."
+    },
+    "withoutPolicy": null,
+    "after": {
+      "level": "HIGH",
+      "status": "INSUFFICIENT_DATA",
+      "gate": "block",
+      "signals": [
+        {
+          "code": "DFLOW_HIGH_SLIPPAGE:2",
+          "severity": "HIGH",
+          "title": "Swap accepts any output, even nothing"
+        },
+        {
+          "code": "DFLOW_OUTPUT_TO_OTHER:2",
+          "severity": "MEDIUM",
+          "title": "Swap output goes to another address"
+        },
+        {
+          "code": "TRADE_VENUE_NOT_DECODED",
+          "severity": "LOW",
+          "title": "Trading venue Presign cannot read yet"
+        },
+        {
+          "code": "TRADE_VENUE_UNVERIFIED",
+          "severity": "LOW",
+          "title": "Trading venue read, program not verified"
+        }
+      ]
+    }
   }
 ]

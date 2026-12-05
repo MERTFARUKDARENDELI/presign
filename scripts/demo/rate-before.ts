@@ -1,15 +1,17 @@
 /**
- * Rates the four Trade Guard demo requests (scripts/demo/trade-guard-scenarios.ts) with the engine of whatever checkout runs it, with
+ * Rates the Trade Guard demo requests (scripts/demo/trade-guard-scenarios.ts) with the engine of whatever checkout runs it, with
  * no team policy, and prints JSON. It recorded `BEFORE` in scripts/demo/trade-guard-scenarios.ts on origin/main 1f21c58, the commit
  * before Trade Guard:
  *
- *   git worktree add --detach .claude/worktrees/before 1f21c58
- *   copy tests/fixtures/jupiter-perps-2026-12-03.json, tests/fixtures/jupiter-prediction-2026-12-02.json and this file
+ *   git worktree add --detach .claude/worktrees/before 1f21c58   (or extract `git archive 1f21c58` into a folder)
+ *   copy tests/fixtures/jupiter-perps-2026-12-03.json, tests/fixtures/jupiter-prediction-2026-12-02.json,
+ *     tests/fixtures/phoenix-perps-2026-12-04.json, tests/fixtures/dflow-2026-12-05.json and this file
  *     into the same paths there, then, from that folder:
  *   node --no-warnings --experimental-transform-types --import ./scripts/devnet/register.mjs scripts/demo/rate-before.ts
  *
- * Self-contained on purpose: it imports only modules both commits have, and repeats the hidden-approval variant of
- * scripts/demo/trade-guard-scenarios.ts. `variantSha256` lets you check both built the same bytes.
+ * Self-contained on purpose: it imports only modules both commits have, and repeats the two variants of
+ * scripts/demo/trade-guard-scenarios.ts (hidden approval, DFlow slippage). `variantSha256` and `slippageVariantSha256` let
+ * you check both built the same bytes.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -70,6 +72,24 @@ function executed(f: Recorded) {
 
 const unsimulated = (bytes: Uint8Array, loadedAddresses: Loaded) => rate(decodeTransaction(VersionedTransaction.deserialize(bytes), { loadedAddresses }), null, {}, "INSUFFICIENT_DATA");
 
+const phoenix = JSON.parse(readFileSync("tests/fixtures/phoenix-perps-2026-12-04.json", "utf8"));
+const dflow = JSON.parse(readFileSync("tests/fixtures/dflow-2026-12-05.json", "utf8"));
+
+/** DFlow's swap_with_destination with its slippage field (the u16 before the platform fee, the last field) replaced. */
+function withDFlowSlippage(base64: string, slippageBps: number): Uint8Array {
+  const tx = VersionedTransaction.deserialize(Buffer.from(base64, "base64"));
+  const tag = createHash("sha256").update("global:swap_with_destination").digest().subarray(0, 8);
+  const keys = tx.message.staticAccountKeys;
+  const swaps = tx.message.compiledInstructions.filter((ix) => keys[ix.programIdIndex]?.toBase58() === "DF1ow4tspfHX9JwWJsAb9epbkA8hmpSEAtxXy1V27QBH" && Buffer.from(ix.data.subarray(0, 8)).equals(tag));
+  if (tx.version !== 0 || swaps.length !== 1) throw new Error("expected a v0 transaction with one swap_with_destination");
+  const data = Buffer.from(swaps[0].data);
+  data.writeUInt16LE(slippageBps, data.length - 4);
+  swaps[0].data = data;
+  return new VersionedTransaction(tx.message).serialize();
+}
+
+const worldBuy = dflow.transactions["tdr5rCUSzhR5sEMefCcLmc9rbAznjex5QUy2sE13w36TPHy3j6XbaMCDnQCTzQrwGmSmoQrDhzf14srSMJxoX1G"];
+const anyOutput = withDFlowSlippage(worldBuy.transactionBase64, 10_000);
 const hidden = withHiddenApproval(prediction.unsignedOrder.response.transaction, prediction.unsignedOrder.loadedAddresses);
 const lever = perps.api["long100-usdc"];
 const agentPolicy = { version: 1, name: "Trading agent", trading: { venues: ["jupiter-perps", "jupiter-prediction"], maxStakeUsd: "10", maxLeverage: 5, requirePriceLimit: true } };
@@ -81,8 +101,11 @@ console.log(
       "hidden-approval": unsimulated(hidden.bytes, hidden.loadedAddresses),
       "leverage-100x": unsimulated(Buffer.from(lever.response.serializedTxBase64, "base64"), lever.loadedAddresses),
       "agent-over-limit": executed(recorded("create_order2:buy:yes")),
+      "agent-wrong-venue": executed(phoenix.transactions.find((t: Recorded) => t.kind === "limit-order")),
+      "swap-any-output": unsimulated(anyOutput, worldBuy.loadedAddresses),
       agentPolicyAccepted: policySchema.safeParse(agentPolicy).success,
       variantSha256: createHash("sha256").update(hidden.bytes).digest("hex"),
+      slippageVariantSha256: createHash("sha256").update(anyOutput).digest("hex"),
     },
     null,
     2,

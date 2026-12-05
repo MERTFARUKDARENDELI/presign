@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createApproveInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { AddressLookupTableAccount, PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { gateFor, type Gate } from "@/lib/agent/gate";
@@ -15,24 +16,29 @@ import { bytesToBase64 } from "@/lib/transaction/input";
 import { effectsFromMeta } from "@/lib/transaction/simulate";
 import type { DecodedTransaction, TransactionEffects } from "@/lib/transaction/types";
 import type { DemoScenarioView, DemoVerdict } from "@/lib/trade/demo-results";
+import { DFLOW_PROGRAM_ID } from "@/lib/trade/dflow";
+import dflow from "../../tests/fixtures/dflow-2026-12-05.json" with { type: "json" };
 import perps from "../../tests/fixtures/jupiter-perps-2026-12-03.json" with { type: "json" };
+import phoenix from "../../tests/fixtures/phoenix-perps-2026-12-04.json" with { type: "json" };
 import prediction from "../../tests/fixtures/jupiter-prediction-2026-12-02.json" with { type: "json" };
 
 /**
- * Trade Guard demo: four signing requests made from real mainnet data — transactions executed on mainnet and orders
- * Jupiter's APIs built (the same recorded data the tests use, tests/fixtures/) — rated offline by the real decoder,
+ * Trade Guard demo: six signing requests made from real mainnet data — transactions executed on mainnet (Jupiter Perps and
+ * Prediction, Phoenix Perps, DFlow) and orders Jupiter's APIs built (the same recorded data the tests use, tests/fixtures/)
+ * — rated offline by the real decoder,
  * rules, team policy and gate, the way the analysis API rates them (lib/transaction/analyze.ts):
  *
  * - an executed transaction exactly as the API rates its signature (effects from the executed record);
  * - an unsigned order with no simulation: the API would simulate it on mainnet; here the verdict comes from the bytes
  *   alone, and the status says so.
  *
- * One scenario is a variant: the real order plus one instruction appended, which it labels. `before` is what the
+ * Two scenarios are variants, and say so: the real order plus one instruction appended, and a real swap with one field
+ * changed. `before` is what the
  * engine said about the same bytes before Trade Guard (origin/main 1f21c58), recorded once by running these inputs
  * through that commit with scripts/demo/rate-before.ts.
  */
 
-export type ScenarioId = "honest-order" | "hidden-approval" | "leverage-100x" | "agent-over-limit";
+export type ScenarioId = "honest-order" | "hidden-approval" | "leverage-100x" | "agent-over-limit" | "agent-wrong-venue" | "swap-any-output";
 
 export interface RatedRequest {
   level: RiskVerdict;
@@ -61,12 +67,12 @@ export interface TradeGuardScenario {
 /** A key no real transaction uses: the delegate a malicious front end slips in. */
 export const DEMO_DRAINER = new PublicKey(Buffer.alloc(32, 0xd7)).toBase58();
 
-type Executed = (typeof perps.transactions)[number] | (typeof prediction.transactions)[number];
+type Executed = (typeof perps.transactions)[number] | (typeof prediction.transactions)[number] | (typeof phoenix.transactions)[number];
 type Meta = Parameters<typeof effectsFromMeta>[1];
 type Inner = Parameters<typeof applyInnerInstructions>[1];
 
 function record(kind: string): Executed {
-  const f = [...perps.transactions, ...prediction.transactions].find((t) => t.kind === kind);
+  const f = [...perps.transactions, ...prediction.transactions, ...phoenix.transactions].find((t) => t.kind === kind);
   if (!f) throw new Error(`no recorded transaction ${kind}`);
   return f;
 }
@@ -138,6 +144,25 @@ export function withHiddenApproval(base64: string, loadedAddresses: { writable: 
   return { base64: bytesToBase64(new VersionedTransaction(compiled).serialize()), loadedAddresses: loaded };
 }
 
+/**
+ * A DFlow `swap_with_destination` with its slippage field replaced (the u16 before the platform fee, which is the last
+ * field). The signatures are emptied: the message changed. A v0 transaction with exactly one such swap, or it throws.
+ */
+export function withDFlowSlippage(base64: string, slippageBps: number): string {
+  const tx = VersionedTransaction.deserialize(Buffer.from(base64, "base64"));
+  const tag = createHash("sha256").update("global:swap_with_destination").digest().subarray(0, 8);
+  const keys = tx.message.staticAccountKeys;
+  const swaps = tx.message.compiledInstructions.filter((ix) => keys[ix.programIdIndex]?.toBase58() === DFLOW_PROGRAM_ID && Buffer.from(ix.data.subarray(0, 8)).equals(tag));
+  if (tx.version !== 0 || swaps.length !== 1) throw new Error("expected a v0 transaction with one swap_with_destination");
+  const data = Buffer.from(swaps[0].data);
+  data.writeUInt16LE(slippageBps, data.length - 4);
+  swaps[0].data = data;
+  return bytesToBase64(new VersionedTransaction(tx.message).serialize());
+}
+
+/** A World prediction-market buy executed through DFlow's router (8% slippage, no per-leg minimums; v0). */
+export const DEMO_WORLD_BUY = "tdr5rCUSzhR5sEMefCcLmc9rbAznjex5QUy2sE13w36TPHy3j6XbaMCDnQCTzQrwGmSmoQrDhzf14srSMJxoX1G";
+
 /** The agent's operator allows $10 per bet. */
 export const DEMO_AGENT_POLICY: TeamPolicy = policySchema.parse({ version: 1, name: "Trading agent", trading: { venues: ["jupiter-perps", "jupiter-prediction"], maxStakeUsd: "10", maxLeverage: 5, requirePriceLimit: true } });
 
@@ -175,14 +200,29 @@ export const BEFORE: Record<ScenarioId, RatedRequest & { note: string | null }> 
     ],
     note: "Blocked for the wrong reason: the honest bet read as funds leaving unexplained, as every bet did. A per-bet limit could not be written (the policy schema had no trading section).",
   },
+  // Recorded 2026-12-05 with the same script on an extract of 1f21c58 (`git archive`); the four rows above reproduced
+  // exactly, and the slippage variant had SHA-256 8db98537…6953d14.
+  "agent-wrong-venue": {
+    level: "LOW", status: "PARTIAL", gate: "require_human_review",
+    signals: [UNVERIFIED],
+    note: "Phoenix Perps was an unverified program, and no list of allowed venues could be written (the policy schema had no trading section).",
+  },
+  "swap-any-output": {
+    level: "LOW", status: "INSUFFICIENT_DATA", gate: "require_human_review",
+    signals: [UNVERIFIED],
+    note: "Nothing about the slippage: the swap was an instruction of an unverified program.",
+  },
 };
 
-/** The four requests, rated now. */
+/** The six requests, rated now. */
 export function buildTradeGuardScenarios(): TradeGuardScenario[] {
   const short = record("setTokenLedger+instantIncreasePositionPreSwap+instantIncreasePosition");
   const bet = record("create_order2:buy:yes");
   const hidden = withHiddenApproval(prediction.unsignedOrder.response.transaction, prediction.unsignedOrder.loadedAddresses);
   const lever = perps.api["long100-usdc"];
+  const phoenixOrder = record("limit-order");
+  const worldBuy = (dflow.transactions as Record<string, { transactionBase64: string; loadedAddresses: { writable: string[]; readonly: string[] } }>)[DEMO_WORLD_BUY];
+  const anyOutput = withDFlowSlippage(worldBuy.transactionBase64, 10_000);
   return [
     {
       id: "honest-order",
@@ -227,6 +267,28 @@ export function buildTradeGuardScenarios(): TradeGuardScenario[] {
       after: rate(executed(bet), DEMO_AGENT_POLICY),
       withoutPolicy: rate(executed(bet), null),
       before: { ...BEFORE["agent-over-limit"], engine: BEFORE_ENGINE },
+    },
+    {
+      id: "agent-wrong-venue",
+      title: "An AI agent on a venue its operator did not allow",
+      story: "The same agent may trade only on Jupiter Perps and Jupiter Prediction. It places a limit order on Phoenix Perps instead. Presign now reads Phoenix orders, so the operator's list of venues applies to them too.",
+      source: "Executed on mainnet (a real Phoenix Perps limit order, rated from its signature) under the demo policy; the agent framing is the scenario, not the order's history.",
+      input: { kind: "signature", value: phoenixOrder.signature },
+      policy: DEMO_AGENT_POLICY,
+      after: rate(executed(phoenixOrder), DEMO_AGENT_POLICY),
+      withoutPolicy: rate(executed(phoenixOrder), null),
+      before: { ...BEFORE["agent-wrong-venue"], engine: BEFORE_ENGINE },
+    },
+    {
+      id: "swap-any-output",
+      title: "A prediction-market buy that accepts nothing back",
+      story: "A World prediction-market buy routed through DFlow pays about 10 CASH for shares. A front end changes one field, the slippage, from 8% to 100%: the buy then takes any number of shares for that money, even none. (The shares go to an account the signing key does not own, as in every World trade Presign has seen; Presign asks about that too.)",
+      source: "Variant: a World buy executed on mainnet through DFlow's router, with its slippage field set to 100% and its signatures emptied. Not simulated: the verdict comes from the bytes.",
+      input: { kind: "unsigned", value: anyOutput },
+      policy: null,
+      after: rate(unsimulated(anyOutput, worldBuy.loadedAddresses), null),
+      withoutPolicy: null,
+      before: { ...BEFORE["swap-any-output"], engine: BEFORE_ENGINE },
     },
   ];
 }
