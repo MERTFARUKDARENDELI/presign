@@ -1,6 +1,6 @@
 /**
- * Rates the four Trade Guard demo requests (lib/demo/trade-guard.ts) with the engine of whatever checkout runs it, with
- * no team policy, and prints JSON. It recorded `BEFORE` in lib/demo/trade-guard.ts on origin/main 1f21c58, the commit
+ * Rates the four Trade Guard demo requests (scripts/demo/trade-guard-scenarios.ts) with the engine of whatever checkout runs it, with
+ * no team policy, and prints JSON. It recorded `BEFORE` in scripts/demo/trade-guard-scenarios.ts on origin/main 1f21c58, the commit
  * before Trade Guard:
  *
  *   git worktree add --detach .claude/worktrees/before 1f21c58
@@ -9,7 +9,7 @@
  *   node --no-warnings --experimental-transform-types --import ./scripts/devnet/register.mjs scripts/demo/rate-before.ts
  *
  * Self-contained on purpose: it imports only modules both commits have, and repeats the hidden-approval variant of
- * lib/demo/trade-guard.ts. `variantSha256` lets you check both built the same bytes.
+ * scripts/demo/trade-guard-scenarios.ts. `variantSha256` lets you check both built the same bytes.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

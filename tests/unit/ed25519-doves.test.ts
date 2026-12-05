@@ -23,7 +23,7 @@ describe("Ed25519 signature verification", () => {
   it("reads the key and message it checks from the instruction they live in", () => {
     const d = decodeEd25519(ed.data, ed.index, dataOf, b58);
     expect(d.parsed).toBe(true);
-    expect(d.checks).toEqual([{ publicKeyInstruction: lazer.index, messageInstruction: lazer.index, signatureInstruction: lazer.index, publicKey: b58(lazer.data.subarray(80, 112)), messageBytes: 50 }]);
+    expect(d.checks).toEqual([{ publicKeyInstruction: lazer.index, messageInstruction: lazer.index, signatureInstruction: lazer.index, publicKey: b58(lazer.data.subarray(80, 112)), messageBytes: 50, message: lazer.data.subarray(114, 164) }]);
   });
 
   it("0xFFFF points at its own data", () => {

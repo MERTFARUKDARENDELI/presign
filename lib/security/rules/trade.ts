@@ -1,5 +1,7 @@
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
+import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
+import { assetAmount } from "@/lib/trade/summary";
 import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction, SolTransfer, TokenTransfer } from "@/lib/transaction/types";
 import type { RiskSignal } from "../risk";
@@ -32,11 +34,6 @@ type EvFn = (e: Omit<Evidence, "id">) => string;
 const short = (a: string | null | undefined) => (a ? `${a.slice(0, 4)}…${a.slice(-4)}` : "unknown");
 const usd = (micro: string | bigint) => `$${formatRawAmount(micro, 6)}`;
 
-function assetAmount(mint: string | null, raw: string): string {
-  const a = mint ? JLP_ASSETS_BY_MINT[mint] : undefined;
-  if (a) return `${formatRawAmount(raw, a.decimals)} ${a.asset}`;
-  return `${raw} raw units of ${mint ?? "an unresolved mint"}`;
-}
 
 /** One line a signer recognizes: "SOL long (increase) on Jupiter Perps", "YES buy on Jupiter Prediction". */
 export function tradeLabel(t: TradeIntent): string {
@@ -148,7 +145,7 @@ export function depositSignal(
 // What the order asks for
 // ---------------------------------------------------------------------------------------------------------------
 
-function perpSignals(o: PerpOrder, at: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[]) {
+function perpSignals(o: PerpOrder, at: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null) {
   const label = tradeLabel(o);
   if (o.leverageAtLeast !== null) {
     const lev = Number(o.leverageAtLeast);
@@ -159,10 +156,19 @@ function perpSignals(o: PerpOrder, at: string, ownedByWallet: (a: string) => boo
       signals.push({ code: `PERP_HIGH_LEVERAGE:${o.instruction}`, title: high ? "Very high leverage" : "High leverage", description: `This ${label} opens at ${o.leverageAtLeast}x leverage or more: a price move of about ${move}% against it, less after fees, can liquidate the position and lose the collateral.`, severity: high ? "HIGH" : "MEDIUM", evidenceIds: [id] });
     }
   }
-  if (o.priceLimitUnbounded === true) {
-    const opening = o.action === "INCREASE";
+  // Without a current market price a finite limit is not judged here (the policy's requirePriceLimit makes it
+  // unverifiable); only the two "any price" values are certain.
+  const limit = judgePriceLimit(o, orderTimeMs);
+  const opening = o.action === "INCREASE";
+  if (limit.kind === "unbounded") {
     const id = ev({ source: "TRANSACTION_DECODER", label: `${at} price limit (priceSlippage)`, observed: o.priceLimitMicroUsd, condition: "u64::MAX when buying or 0 when selling: no price is rejected" });
     signals.push({ code: `PERP_NO_PRICE_LIMIT:${o.instruction}`, title: opening ? "Opens at any price" : "Closes at any price", description: `The ${label} sets no worst acceptable price: it fills at whatever price the keeper executes it at.${opening ? " Orders built by Jupiter's API set a limit from your slippage setting; this one does not." : ""}`, severity: opening ? "MEDIUM" : "LOW", evidenceIds: [id] });
+  } else if (limit.kind === "beyond") {
+    const ref = limit.reference;
+    const when = new Date(ref.publishedAtMs).toISOString();
+    const where = ref.source === "pyth-lazer" ? `signed by Pyth (instruction #${ref.instruction}, published ${when})` : `in Jupiter's Doves oracle account ${ref.account} (updated ${when}, read at analysis)`;
+    const id = ev({ source: ref.source === "pyth-lazer" ? "TRANSACTION_DECODER" : "ONCHAIN_RPC", label: `${at} price limit vs. the market price`, observed: `limit ${usd(o.priceLimitMicroUsd!)}; ${ref.market} ${usd(ref.priceMicroUsd)} ${where}: ${percentOf(limit.worseBps)} worse`, condition: `more than ${percentOf(BigInt(PRICE_LIMIT.bandBps))} worse than a market price published within ${PRICE_LIMIT.maxAgeMs / 1000} s of the order` });
+    signals.push({ code: `PERP_NO_PRICE_LIMIT:${o.instruction}`, title: opening ? "Opens at almost any price" : "Closes at almost any price", description: `The ${label} accepts a fill up to ${percentOf(limit.worseBps)} worse than ${referenceLabel(ref, true)}: its limit of ${usd(o.priceLimitMicroUsd!)} protects it from almost nothing.`, severity: opening ? "MEDIUM" : "LOW", evidenceIds: [id] });
   }
   if (o.receivingAccountIsOwnerAta === false && o.receivingAccount && !ownedByWallet(o.receivingAccount)) {
     const id = ev({ source: "TRANSACTION_DECODER", label: `${at} receiving account`, observed: `${o.receivingAccount} (expected the owner's ${o.desiredMint ? assetAmount(o.desiredMint, "0").replace(/^0 /, "") : "token"} account)`, condition: "proceeds go to an account that is not the order owner's associated token account" });
@@ -190,11 +196,11 @@ function predictionSignals(o: PredictionOrder, at: string, ev: EvFn, signals: Ri
 }
 
 /** Rules on the orders themselves (decoder facts; no simulation needed). Only orders the wallet owns are rated. */
-export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[]): void {
+export function tradeSignals(decoded: DecodedTransaction, wallet: string, ownedByWallet: (a: string) => boolean, ev: EvFn, signals: RiskSignal[], orderTimeMs: number | null): void {
   for (const t of decoded.trades ?? []) {
     if (t.owner !== wallet) continue;
     const at = `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""} ${t.kind === "perp-order" ? `Jupiter Perps ${t.instructionName}` : `Jupiter Prediction ${t.instructionName}`}`;
-    if (t.kind === "perp-order") perpSignals(t, at, ownedByWallet, ev, signals);
+    if (t.kind === "perp-order") perpSignals(t, at, ownedByWallet, ev, signals, orderTimeMs);
     else predictionSignals(t, at, ev, signals);
   }
 }

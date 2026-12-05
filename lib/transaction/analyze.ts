@@ -1,5 +1,5 @@
 import "server-only";
-import { VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { gateFor } from "@/lib/agent/gate";
 import { enrichWithAnchorIdl } from "@/lib/anchor/source";
 import { buildSignerBrief } from "@/lib/multisig/brief";
@@ -15,6 +15,7 @@ import { tradeCoverage } from "@/lib/policy/trading";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { messageHashOfTx } from "@/lib/wallet/signing";
 import { mergeRisk } from "@/lib/presign/context-rules";
+import { addDovesPrices } from "@/lib/trade/doves-price";
 import { receivedTokenSignals } from "@/lib/presign/received-tokens";
 import { recipientHistorySignals } from "@/lib/presign/recipient-history";
 import { decodeTransaction } from "./decoder";
@@ -48,12 +49,16 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   let owners: Record<string, string> = {};
   let signature: string | null = null;
   let messageHash: string | null = null;
+  // When the orders execute, for judging their price limits against signed oracle prices: the block time of an
+  // executed transaction (null when the node does not have it); left undefined, the rules use now.
+  let orderTimeMs: number | null | undefined;
 
   if (parsed.kind === "signature") {
     signature = parsed.signature;
     const executed = await fetchExecutedTransaction(parsed.signature);
     tx = VersionedTransaction.deserialize(executed.bytes);
-    decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses });
+    orderTimeMs = executed.blockTime === null ? null : executed.blockTime * 1000;
+    decoded = decodeTransaction(tx, { loadedAddresses: executed.meta.loadedAddresses, verifiedPrecompiles: true });
     const inner = applyInnerInstructions(decoded, executed.meta.innerInstructions, "EXECUTED");
     const keys = decoded.accounts.map((a) => a.address ?? "");
     const fromMeta = effectsFromMeta(keys, executed.meta, executed.slot);
@@ -64,7 +69,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     tx = parsed.transaction;
     messageHash = await messageHashOfTx(parsed.bytes);
     const lookups = await resolveLookupTables(tx);
-    decoded = decodeTransaction(tx, lookups ? { loadedAddresses: lookups } : {});
+    decoded = decodeTransaction(tx, { ...(lookups ? { loadedAddresses: lookups } : {}), verifiedPrecompiles: true });
     try {
       const sim = await simulateTransaction(tx, decoded, walletAddress ? [walletAddress] : [], parsed.bytes);
       effects = sim.effects;
@@ -76,6 +81,9 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
       if (!isAppError(error) || error.code !== "SIMULATION_FAILED") throw error;
       effectsStatus = "INSUFFICIENT_DATA";
     }
+    // A market order with no price signed by Pyth in the transaction is judged against Jupiter's own oracle price,
+    // read now. Not for a durable-nonce transaction: it can execute at any later time, at another price.
+    if (!decoded.usesDurableNonce) await addDovesPrices(decoded, (b) => new PublicKey(b).toBase58());
   }
 
   // Name undecoded calls from their programs' on-chain IDLs, then load what any multisig action authorizes.
@@ -83,9 +91,12 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
   const perspectiveWallet = walletAddress ?? decoded.feePayer;
   const multisig = await analyzeMultisig(tx, decoded, perspectiveWallet, { history: parsed.kind !== "signature" });
 
+  // One order time for the rules, the policy and the order summary: the block time when executed, now for a
+  // transaction about to be signed, unknown (null) with a durable nonce.
+  const orderTime = orderTimeMs !== undefined ? orderTimeMs : decoded.usesDurableNonce ? null : Date.now();
   const subject = { ...subjectFromAnalysis(multisig, "transaction", decoded.usesDurableNonce), trades: decoded.trades ?? [], tradeGaps: tradeCoverage(decoded) };
-  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId() }) : null;
-  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig });
+  const report = policy ? evaluatePolicy(policy, subject, { guardProgram: guardProgramId(), orderTimeMs: orderTime }) : null;
+  const rules = evaluateTransactionRisk({ decoded, effects, wallet: perspectiveWallet, tokenAccountOwners: owners, effectsStatus, multisig, orderTimeMs: orderTime });
   // Context checks that need only the transaction — tokens the wallet would receive, recipients whose only contact
   // was dust — run here, so the machine gate of this API, MCP, the AI tools and the pre-sign review agree on the same
   // bytes (audit 2026-10-18, API-001). An executed transaction has nothing left to sign.
@@ -111,6 +122,7 @@ export async function analyzeTransaction(rawInput: string, walletAddress?: strin
     brief,
     gate: gateFor(risk.level, risk.status, risk.signals),
     policy: report,
+    orderTimeMs: orderTime,
     demo: false,
   };
 }

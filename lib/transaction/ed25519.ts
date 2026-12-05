@@ -22,6 +22,8 @@ export interface Ed25519Check {
   /** Base58 public key, when its bytes could be read. */
   publicKey: string | null;
   messageBytes: number;
+  /** The exact bytes the signature is checked over. */
+  message: Uint8Array;
 }
 
 export interface Ed25519Decode {
@@ -55,7 +57,7 @@ export function decodeEd25519(data: Uint8Array, index: number, dataOf: (i: numbe
     };
     if (!fits(sigIx, sigOff, SIGNATURE_SIZE) || !fits(keyIx, keyOff, PUBKEY_SIZE) || !fits(msgIx, msgOff, msgSize)) return fail();
     const keyBytes = bytesOf(keyIx)!.subarray(keyOff, keyOff + PUBKEY_SIZE);
-    checks.push({ publicKeyInstruction: resolve(keyIx), messageInstruction: resolve(msgIx), signatureInstruction: resolve(sigIx), publicKey: encodePubkey(keyBytes), messageBytes: msgSize });
+    checks.push({ publicKeyInstruction: resolve(keyIx), messageInstruction: resolve(msgIx), signatureInstruction: resolve(sigIx), publicKey: encodePubkey(keyBytes), messageBytes: msgSize, message: bytesOf(msgIx)!.subarray(msgOff, msgOff + msgSize) });
   }
   const info: Record<string, string | null> = { signatures: String(count) };
   checks.forEach((c, i) => {

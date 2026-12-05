@@ -34,6 +34,7 @@ import { SQUADS_IX_ACCOUNTS, SQUADS_V4_PROGRAM_ID } from "@/lib/squads/constants
 import { decodeSquadsInstruction } from "@/lib/squads/decode";
 import { decodeJupiterDoves } from "@/lib/trade/jupiter-doves";
 import { decodeJupiterPerps, linkPreSwaps } from "@/lib/trade/jupiter-perps";
+import { lazerReferences, referenceFor } from "@/lib/trade/pyth-lazer";
 import { decodeJupiterPrediction } from "@/lib/trade/jupiter-prediction";
 import type {
   DecodedAccountMeta,
@@ -81,6 +82,13 @@ export function formatTxVersion(version: DecodedTransaction["version"]): string 
 export interface DecodeOptions {
   /** Resolved lookup-table addresses (e.g. from getTransaction meta.loadedAddresses). */
   loadedAddresses?: { writable: string[]; readonly: string[] };
+  /**
+   * True only for a transaction's own message, signed or executed: the runtime verifies its precompile instructions
+   * and fails the whole transaction on a bad signature, so a Pyth-signed price an Ed25519 check covers is genuine
+   * whenever the transaction can execute. False (the default) for a message another program runs, such as a Squads
+   * vault transaction, where nothing verifies those checks: no signed price is taken from it.
+   */
+  verifiedPrecompiles?: boolean;
 }
 
 const TOKEN_IX_NAMES: Partial<Record<TokenInstruction, string>> = {
@@ -171,6 +179,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
     authorityChanges: [],
     closes: [],
     trades: [],
+    priceReferences: [],
     usesDurableNonce: false,
     lookupTablesResolved: resolved,
     undecodedInstructions: [],
@@ -239,6 +248,8 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
       else if (programId === JUPITER_DOVES_PROGRAM_ID) decoded = decodeDoves(cix.data, accountKeys, base);
       else if (programId === ED25519_PROGRAM_ID) {
         const e = decodeEd25519(cix.data, index, (i) => msg.compiledInstructions[i]?.data ?? null, (bytes) => new PublicKey(bytes).toBase58());
+        // A signed oracle price this check covers becomes the reference perps price limits are judged against.
+        if (options.verifiedPrecompiles === true) for (const c of e.checks) (out.priceReferences ??= []).push(...lazerReferences({ instruction: index, publicKey: c.publicKey, message: c.message }));
         decoded = base(e.type, e.parsed, [], e.info);
       }
       else if (programId === PROGRAMMATIC_SIGNER_PROGRAM_ID || isVectorProgram(programId)) decoded = decodeOfflineSigner(programId, cix.data, accountKeys, base);
@@ -276,6 +287,7 @@ export function decodeTransaction(tx: VersionedTransaction, options: DecodeOptio
   }
 
   if (out.trades?.length) linkPreSwaps(out.trades, out.instructions);
+  for (const t of out.trades ?? []) if (t.kind === "perp-order") t.priceReference = referenceFor(t.market, out.priceReferences);
 
   const seen = new Set<string>();
   for (const ixn of out.instructions) {
@@ -350,7 +362,8 @@ export function decodeInnerRaw(
 /** Copies effect records from `from` into `out`, flagged as CPI. */
 export function mergeCpiEffects(out: DecodedTransaction, from: Pick<DecodedTransaction, "solTransfers" | "tokenTransfers" | "approvals" | "authorityChanges" | "closes" | "trades">) {
   out.solTransfers.push(...from.solTransfers.map((x) => ({ ...x, cpi: true })));
-  if (from.trades?.length) (out.trades ??= []).push(...from.trades.map((x) => ({ ...x, cpi: true })));
+  // An order a program places through CPI is judged against the prices the transaction's own top-level checks prove.
+  if (from.trades?.length) (out.trades ??= []).push(...from.trades.map((x) => (x.kind === "perp-order" ? { ...x, cpi: true, priceReference: referenceFor(x.market, out.priceReferences) } : { ...x, cpi: true })));
   out.tokenTransfers.push(...from.tokenTransfers.map((x) => ({ ...x, cpi: true })));
   out.approvals.push(...from.approvals.map((x) => ({ ...x, cpi: true })));
   out.authorityChanges.push(...from.authorityChanges.map((x) => ({ ...x, cpi: true })));

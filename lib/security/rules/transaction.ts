@@ -130,6 +130,12 @@ export interface TxRuleInput {
   multisig?: MultisigAnalysis | null;
   demo?: boolean;
   now?: Date;
+  /**
+   * When the transaction's orders execute, ms since the epoch: an executed transaction's block time. Defaults to
+   * `now` (a transaction about to be signed), or null when it uses a durable nonce (it can execute at any later
+   * time). null: unknown, so no signed oracle price counts as current.
+   */
+  orderTimeMs?: number | null;
 }
 
 export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
@@ -238,7 +244,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
-  tradeSignals(decoded, wallet, ownedByWallet, ev, signals);
+  tradeSignals(decoded, wallet, ownedByWallet, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
   memoLinkSignals(decoded, ev, signals);
   if (input.multisig) {
     const nonce = envelope

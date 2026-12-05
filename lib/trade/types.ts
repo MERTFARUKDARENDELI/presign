@@ -98,6 +98,13 @@ export interface PerpOrder {
   priceLimitMicroUsd: string | null;
   /** True when that limit cannot stop any fill: u64::MAX when buying, 0 when selling. null when unknown. */
   priceLimitUnbounded: boolean | null;
+  /**
+   * The market price the limit is judged against (lib/trade/price-limit.ts): the most recent one the transaction
+   * carries signed by Pyth (lib/trade/pyth-lazer.ts), else, for a transaction about to be signed, the price in
+   * Jupiter's own oracle account read at analysis (lib/trade/doves-price.ts); null when there is neither. Whether it is
+   * current depends on when the order executes, so it is judged with that time, never here.
+   */
+  priceReference: PriceReference | null;
   triggerPriceMicroUsd: string | null;
   triggerAboveThreshold: boolean | null;
   /** Where a decrease, close or TP/SL pays out. */
@@ -112,6 +119,27 @@ export interface PerpOrder {
   leverageAtLeast: string | null;
   /** How the input was valued for `leverageAtLeast`. */
   leverageBasis: string | null;
+}
+
+/**
+ * A market price to judge a perps limit against. "pyth-lazer": carried in the transaction, signed by Pyth's trusted key
+ * (lib/trade/pyth-lazer.ts). "jupiter-doves": the price in the Doves oracle account the market's JLP custody names,
+ * the one Jupiter Perps fills orders at, read from the chain at analysis (lib/trade/doves-price.ts).
+ */
+export interface PriceReference {
+  source: "pyth-lazer" | "jupiter-doves";
+  /** Top-level Ed25519 instruction whose check covers the signed price (pyth-lazer). */
+  instruction: number | null;
+  /** The oracle account read (jupiter-doves). */
+  account: string | null;
+  /** Pyth Lazer feed id (pyth-lazer). */
+  feedId: number | null;
+  market: string;
+  priceMicroUsd: string;
+  /** When the oracle published the price, ms since the epoch (signed payload; the account's own timestamp). */
+  publishedAtMs: number;
+  /** The key that signed it (pyth-lazer). */
+  signer: string | null;
 }
 
 export type TradeIntent = PredictionOrder | PerpOrder;

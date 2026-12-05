@@ -31,11 +31,10 @@ founder's review).
 
 In order. P0 items block users or production safety.
 
-1. **P0 — Production extension approvals.** Both production sites report `approvalSigning: missing`; the extension
-   refuses every approval there and the post-deploy check fails. Owner generates a key per project
-   (`node scripts/ops/approval-key.mjs`), sets `PRESIGN_APPROVAL_SIGNING_KEY` in Vercel; one PR pins the public keys
-   in `extension/src/lib/approval-keys.ts`; server and extension ship together; then a green post-deploy run and a
-   manual extension check on production. (`docs/ops/manual-follow-up.md` item 14)
+1. **P0 — Production extension approvals. Done 2026-12-04.** The owner set a key per project in Vercel, PR #26
+   pinned the public keys, and on `cc309d9` both sites report `approvalSigning: "configured"` with a green
+   post-deploy run. Remaining: the manual extension check on production, part of A8-02.
+   (`docs/ops/manual-follow-up.md` item 14)
 2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
@@ -95,7 +94,8 @@ Everything below must be done for the first paying teams; everything else is aft
 
 ## 5. Parallel work split (two developers)
 
-The plan suggests two lanes; confirm it between you and record changes here.
+The plan suggested two lanes; both founders confirmed this split on 2026-12-04 (Lane A = Mert, Lane B = Tarık).
+Record later changes here.
 
 **Lane A — Mert: backend, security, infrastructure, chain.** Finish A5 (A5-05..A5-14; A5-04's flow part); A3-02..A3-08
 once ADR-004 is approved; A9 Watchtower 2.0; A7 durable-nonce / offline-signer work (A7-01 authorization message
@@ -107,6 +107,22 @@ Solflare, Backpack, Phantom + Ledger; connect, signMessage, signTransaction, sig
 popup and review UX (EN/TR, accessibility); A8-10 reproducible extension builds; A8-11 store listing; A5-04's review
 screen part; A6-02 batch summary card; A3-16 onboarding UI; A12-05 Asset Permission Center UI; A13-06 program page;
 A23-11 site and pricing; legal publishing with the lawyer (A4-03/04).
+
+**A8-02 test limits (agreed 2026-12-04; A8-02 is assigned to Tarık).**
+- *Scope:* Phantom (devnet + mainnet), Solflare, Backpack, Phantom + Ledger; flows connect, signMessage,
+  signTransaction, signAndSend, signIn. Done = all 5 flows green on at least 3 wallets, plus Ledger.
+- *Order:* local (`node scripts/e2e/local.mjs`) and devnet first. Production / mainnet only after PROJECT_STATUS
+  known issue 1 is fixed (done 2026-12-04: both sites `approvalSigning: "configured"`) and Mert confirms the key is
+  live.
+- *Mainnet:* a fresh test wallet only, no main wallets or real assets. signAndSend only small self-transfers
+  (≤ 0.01 SOL per transaction, ≤ 0.05 SOL in total); no token, NFT or authority-changing transactions.
+- *Secrets:* no seed phrases, private keys or `.env` contents in the repo, screenshots or logs.
+- *Shared files:* do not change `lib/presign/`, `app/extension/review`, `extension/src/lib/approval-keys.ts` or
+  `package-lock.json` as part of A8-02; report bugs there to Mert.
+- *Process:* branch + PR, Mert reviews; never push `main`.
+- *Evidence per run:* date, wallet + version, browser, cluster, flow, result, and the transaction signature where
+  there is one; recorded in the `PROJECT_STATUS.md` "Real wallets" row and `docs/status/modules.md` (coordinate
+  edits to `PROJECT_STATUS.md` rows).
 
 Collision points to agree on before starting: `lib/presign/` and `app/extension/review` (A5-04, A6-01/02),
 `extension/src/lib/approval-keys.ts` (P0 item 1), `PROJECT_STATUS.md` rows, `package-lock.json`.

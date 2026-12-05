@@ -380,6 +380,7 @@ export function decodeJupiterPerps(data: Uint8Array, accounts: Array<string | nu
     input,
     priceLimitMicroUsd: priceLimit === null ? null : priceLimit.toString(),
     priceLimitUnbounded,
+    priceReference: null,
     triggerPriceMicroUsd: trigger === null ? null : trigger.toString(),
     triggerAboveThreshold: typeof args.triggerAboveThreshold === "boolean" ? args.triggerAboveThreshold : null,
     receivingAccount,

@@ -1,6 +1,7 @@
 import { JUPITER_PERPS_PROGRAM_ID, JUPITER_PREDICTION_PROGRAM_ID, programInfo } from "@/lib/solana/constants";
 import { formatRawAmount } from "@/lib/token/amount";
 import { inputUsdBound, JLP_ASSETS_BY_MINT } from "@/lib/trade/jupiter-perps";
+import { judgePriceLimit, percentOf, PRICE_LIMIT, referenceLabel } from "@/lib/trade/price-limit";
 import type { PerpOrder, PredictionOrder, TradeIntent } from "@/lib/trade/types";
 import type { DecodedTransaction } from "@/lib/transaction/types";
 import { Check, toRawUnits } from "./check";
@@ -44,6 +45,23 @@ function at(t: TradeIntent): string {
   return `Instruction #${t.instruction}${t.cpi ? " (CPI)" : ""}, ${what} on ${VENUE_NAME[t.venue]}`;
 }
 
+/**
+ * Why an order that adds no exposure can still raise an existing position's leverage, or null when it cannot. Taking
+ * collateral out of a position without closing it raises that position's leverage, and the position's size and
+ * collateral are not in the transaction, so its new leverage cannot be bounded (push security review, 2026-12-03).
+ * A decrease that takes no collateral out only shrinks the position (fees aside, as everywhere in these limits).
+ */
+function raisesLeverageOf(t: PerpOrder): string | null {
+  if (t.entirePosition === true) return null; // closes the whole position
+  if (t.action === "DECREASE" || t.action === "TAKE_PROFIT_STOP_LOSS") {
+    if (t.collateralUsdDeltaMicro === null) return "the collateral it takes out of the position could not be read; taking collateral out raises the position's leverage, which this transaction does not show.";
+    if (BigInt(t.collateralUsdDeltaMicro) > 0n) return `takes ${usd(t.collateralUsdDeltaMicro)} of collateral out of a position it does not close, which raises that position's leverage; the position's size and collateral are not in this transaction, so the new leverage cannot be bounded.`;
+    return null;
+  }
+  if (t.action === "UPDATE_DECREASE_REQUEST" || t.action === "UPDATE_TPSL") return "changes a decrease or TP/SL placed earlier; whether that one takes collateral out of the position is not in this transaction, so its effect on the leverage cannot be bounded.";
+  return null;
+}
+
 /** size ÷ input with two decimals, rounded down. */
 function ratio(size: bigint, input: bigint): string {
   const hundredths = (size * 100n) / input;
@@ -71,8 +89,11 @@ export function tradeCoverage(decoded: DecodedTransaction): string[] {
   return [...new Set(gaps)];
 }
 
-/** One check per configured trading limit. `gaps` make every one of them unverifiable. */
-export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: string[]): PolicyCheck[] {
+/**
+ * One check per configured trading limit. `gaps` make every one of them unverifiable. `orderTimeMs`: when the orders
+ * execute (see judgePriceLimit); null when unknown.
+ */
+export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: string[], orderTimeMs: number | null): PolicyCheck[] {
   const checks: PolicyCheck[] = [];
   const perps = trades.filter((t): t is PerpOrder => t.kind === "perp-order");
   const predictions = trades.filter((t): t is PredictionOrder => t.kind === "prediction-order");
@@ -109,7 +130,14 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
     const maxTenths = BigInt(Math.round(max * 10));
     const c = start("tradingMaxLeverage");
     for (const t of perps) {
-      if (!ADDS_EXPOSURE.has(t.action)) continue;
+      if (!ADDS_EXPOSURE.has(t.action)) {
+        const why = raisesLeverageOf(t);
+        if (why) {
+          c.applicable = true;
+          c.unknown(`${at(t)}: ${why}`);
+        }
+        continue;
+      }
       c.applicable = true;
       if (t.action === "UPDATE_LIMIT_ORDER") {
         c.unknown(`${at(t)}: changes a limit order placed earlier; its collateral is not in this transaction, so its leverage cannot be bounded.`);
@@ -174,8 +202,14 @@ export function evaluateTrading(trading: Trading, trades: TradeIntent[], gaps: s
     for (const t of perps) {
       if (!FILLS_AT_MARKET.has(t.action)) continue;
       c.applicable = true;
-      if (t.priceLimitUnbounded === true) c.violate(`${at(t)}: accepts any price (its slippage limit is ${t.action === "INCREASE" ? "the largest possible value" : "zero"}).`);
-      else if (t.priceLimitUnbounded === null || t.priceLimitMicroUsd === null) c.unknown(`${at(t)}: no price limit could be read from its bytes.`);
+      // A limit counts only when compared with a current market price (signed by Pyth in the transaction, or Jupiter's
+      // oracle account read at analysis): any other number can sit just short of the "any price" value (push security
+      // review, 2026-12-03).
+      const j = judgePriceLimit(t, orderTimeMs);
+      if (j.kind === "unbounded") c.violate(`${at(t)}: accepts any price (its slippage limit is ${(t.action === "INCREASE") === (t.side === "LONG") ? "the largest possible value" : "zero"}).`);
+      else if (j.kind === "unreadable") c.unknown(`${at(t)}: no price limit could be read from its bytes.`);
+      else if (j.kind === "no-reference") c.unknown(`${at(t)}: its price limit of ${usd(t.priceLimitMicroUsd!)} cannot be judged: ${j.why}.`);
+      else if (j.kind === "beyond") c.violate(`${at(t)}: its price limit of ${usd(t.priceLimitMicroUsd!)} accepts a fill ${percentOf(j.worseBps)} worse than ${referenceLabel(j.reference, true)}; a limit more than ${percentOf(BigInt(PRICE_LIMIT.bandBps))} from it protects nothing.`);
     }
     for (const t of predictions) {
       c.applicable = true;

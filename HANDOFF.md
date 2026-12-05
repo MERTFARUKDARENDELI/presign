@@ -79,8 +79,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
   sign anyway" (one explicit confirmation) → approval bound to hash, wallet, session, expiry → wallet signs exactly
   those bytes → optional submit. Unverifiable requests: Cancel only.
 - **Extension on a third-party site:** the hook holds the wallet call, Presign's review opens, the wallet gets only
-  bytes whose approval Presign's server confirmed (Ed25519, pinned key). Currently blocked on production by the
-  missing approval key (PROJECT_STATUS known issue 1).
+  bytes whose approval Presign's server confirmed (Ed25519, pinned key). Enabled on production since 2026-12-04
+  (pinned keys, PROJECT_STATUS known issue 1); not yet tried with a real wallet there (A8-02).
 - **Team watches its multisig:** add the bot to the signers' Telegram group, `/watch <multisig>` → each new proposal's
   brief and nonce-landed votes arrive within one poll (30 s default). Polling, not enforcement.
 - **Agent / backend:** `POST /api/v1/transaction/analyze` or MCP `presign_verify_transaction` → `gate`:
@@ -146,11 +146,12 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A) **[assignment unverified]** |
+| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A; lane split confirmed by both founders 2026-12-04) |
+| A8-02 real-wallet e2e | not started (new branch from `main` when it starts) | Assigned 2026-12-04, not started; test limits in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) | Tarık (Lane B) |
 | These handoff docs | `docs/project-handoff` | Reach `main` with PR #20 (base `main` since #21 was merged) | — |
 | Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
-| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | branch `hackathon/trade-guard` (worktree `.claude/worktrees/trade-guard`), pull request to `main` | Jupiter Perps / Prediction decoders, 8 rules, `trading` policy limits, 4 demo scenarios; tests pass, not deployed. Not built: the trade summary on the review card (Lane B). The other worktree, `claude/nifty-lederberg-e483c8`, has no code | Mert (Lane A); review: Tarık |
+| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | branch `hackathon/trade-guard` (worktree `.claude/worktrees/trade-guard`), pull request to `main` | Jupiter Perps / Prediction decoders, 8 rules, `trading` policy limits, perps price limits judged against the Pyth price the transaction carries signed (else, before signing, Jupiter's on-chain oracle price), 4 demo scenarios; tests pass, not deployed. The order summary on the review card and the transaction report is built in Lane A (`6a0e546`, crossing into Lane B: Tarık reviews it). The other worktree, `claude/nifty-lederberg-e483c8`, has no code | Mert (Lane A); review: Tarık |
 
 ## 7. Starting a new session (checklist)
 
@@ -176,7 +177,8 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 ## 8. Open questions and unverified facts
 
-- **[unverified]** Which lane / items each developer takes from now on (the plan's lane split is a suggestion).
+- **Confirmed 2026-12-04:** the lane split in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) (Lane A = Mert,
+  Lane B = Tarık) was confirmed by both founders, and A8-02 (real-wallet e2e) is assigned to Tarık.
 - **[unverified]** Tarık's access to Vercel, Railway, Upstash, Anthropic, Helius and the Telegram bot.
 - **[unverified]** Which Presign instance Watchtower's public bot asks today (last observed: devnet).
 - **[unverified]** Whether `PRESIGN_SESSION_SECRET` was removed from Vercel Preview environments (owner step, item 15).
