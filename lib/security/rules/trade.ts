@@ -252,6 +252,11 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
     const id = ev({ source: "TRANSACTION_DECODER", label: `${at} destination`, observed: `${o.tokenAccount} (expected the owner's ${o.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? "USDC" : "Phoenix USD"} token account)`, condition: "a withdrawal pays to an account that is not the owner's associated token account" });
     signals.push({ code: `PHOENIX_WITHDRAW_NOT_OWNER:${o.instruction}`, title: "Withdrawal goes to another account", description: `This ${label} pays ${o.amountRaw === null ? "the withdrawn amount" : formatRawAmount(o.amountRaw, 6)} to ${short(o.tokenAccount)}, not to your own token account.`, severity: "HIGH", evidenceIds: [id] });
   }
+  // Could not tell (owner or destination unreadable): not the HIGH above, but never silence either.
+  if (o.action === "WITHDRAW" && o.tokenAccountIsOwnerAta === null && !(o.tokenAccount && ownedByWallet(o.tokenAccount))) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} destination`, observed: `${o.tokenAccount ?? "unresolved"} (owner ${o.owner ?? "unresolved"})`, condition: "a withdrawal whose destination could not be compared with the owner's associated token account" });
+    signals.push({ code: `PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED:${o.instruction}`, title: "Withdrawal destination not checked", description: `Presign could not check that this ${label} pays ${o.amountRaw === null ? "the withdrawn amount" : formatRawAmount(o.amountRaw, 6)} to your own token account${o.tokenAccount ? ` (it names ${short(o.tokenAccount)})` : ""}. Check where it goes before you sign.`, severity: "MEDIUM", evidenceIds: [id] });
+  }
 
   // Collateral moves between the owner's own trader accounts. Phoenix's own checks are not verified, so a destination
   // that cannot be derived from the owner's wallet is treated as someone else's.
@@ -263,18 +268,24 @@ function phoenixSignals(o: PhoenixIntent, at: string, ownedByWallet: (a: string)
   // Price limits. Only the "any price" values are certain; a finite limit has no Phoenix market price to compare with,
   // so it is reported as unverified, never as passing.
   const prices = o.legs.map((l) => `${l.side} ${l.sizeBaseLots} lots at ${l.priceTicks === null ? "no limit" : `${l.priceTicks} ticks${l.priceMicroUsd ? ` (${usd(l.priceMicroUsd)})` : ""}`}`);
-  if ((o.action === "ORDER" || o.action === "MULTI_ORDER") && o.legs.length > 0) {
-    if (o.priceLimitUnbounded === true) {
-      const id = ev({ source: "TRANSACTION_DECODER", label: `${at} price limit`, observed: prices.join("; "), condition: "no price, a buy limit of u64::MAX or a sell limit of 0: no price is rejected" });
-      signals.push({ code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: o.reduceOnly ? "Reduces at any price" : "Fills at any price", description: `The ${label} sets no worst acceptable price: it fills against whatever the order book offers.`, severity: o.reduceOnly ? "LOW" : "MEDIUM", evidenceIds: [id] });
-      return;
-    }
+  // One PHOENIX_NO_PRICE_LIMIT per instruction: an order at any price that also carries a trigger at any price gets
+  // the trigger's evidence on the same signal, so neither is dropped.
+  let noLimit: RiskSignal | null = null;
+  if ((o.action === "ORDER" || o.action === "MULTI_ORDER") && o.legs.length > 0 && o.priceLimitUnbounded === true) {
+    const id = ev({ source: "TRANSACTION_DECODER", label: `${at} price limit`, observed: prices.join("; "), condition: "no price, a buy limit of u64::MAX or a sell limit of 0: no price is rejected" });
+    noLimit = { code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: o.reduceOnly ? "Reduces at any price" : "Fills at any price", description: `The ${label} sets no worst acceptable price: it fills against whatever the order book offers.`, severity: o.reduceOnly ? "LOW" : "MEDIUM", evidenceIds: [id] };
+    signals.push(noLimit);
   }
   const exec = o.triggers.map((t) => `${t.side} ${t.orderKind} when the price goes ${t.direction.toLowerCase()} ${t.triggerTicks} ticks, executing at ${t.executionTicks} ticks${t.executionMicroUsd ? ` (${usd(t.executionMicroUsd)})` : ""}`);
   const anyPriceTrigger = o.triggers.some((t) => unboundedPrice(t.side, t.executionTicks));
   if (anyPriceTrigger) {
     const id = ev({ source: "TRANSACTION_DECODER", label: `${at} trigger execution price`, observed: exec.join("; "), condition: "a buy at u64::MAX or a sell at 0 when triggered: no price is rejected" });
-    signals.push({ code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: "Trigger executes at any price", description: `When it fires, the ${label} closes at whatever the order book offers.`, severity: "LOW", evidenceIds: [id] });
+    if (noLimit) {
+      noLimit.evidenceIds.push(id);
+      noLimit.description += " Its trigger also executes at any price when it fires.";
+    } else {
+      signals.push({ code: `PHOENIX_NO_PRICE_LIMIT:${o.instruction}`, title: "Trigger executes at any price", description: `When it fires, the ${label} closes at whatever the order book offers.`, severity: "LOW", evidenceIds: [id] });
+    }
   }
   const finite = o.legs.some((l) => l.priceTicks !== null && !unboundedPrice(l.side, l.priceTicks)) || o.triggers.some((t) => !unboundedPrice(t.side, t.executionTicks));
   if (finite && (o.action === "ORDER" || o.action === "MULTI_ORDER" || o.action === "TRIGGER_ORDER")) {

@@ -175,7 +175,7 @@ function phoenixFacts(o: PhoenixIntent): TradeFact[] {
   }
   if (o.quoteLotsBudget !== null) facts.push({ label: "Spend at most", value: usd(o.quoteLotsBudget) });
   if (o.legs.length > 0 && o.action !== "TRIGGER_ORDER") facts.push({ label: "Market price", value: "None to compare with: Presign reads no Phoenix market price, so the limit is not checked", attention: true });
-  for (const t of o.triggers) facts.push({ label: "Trigger", value: `${t.side === "BUY" ? "buy" : "sell"} (${t.orderKind === "IOC" ? "market" : "limit"}) when the price goes ${t.direction.toLowerCase()} ${t.triggerMicroUsd ? usd(t.triggerMicroUsd) : `${t.triggerTicks} ticks`}, at ${t.executionMicroUsd ? usd(t.executionMicroUsd) : `${t.executionTicks} ticks`}` });
+  for (const [i, t] of o.triggers.entries()) facts.push({ label: o.triggers.length > 1 ? `Trigger ${i + 1}` : "Trigger", value: `${t.side === "BUY" ? "buy" : "sell"} (${t.orderKind === "IOC" ? "market" : "limit"}) when the price goes ${t.direction.toLowerCase()} ${t.triggerMicroUsd ? usd(t.triggerMicroUsd) : `${t.triggerTicks} ticks`}, at ${t.executionMicroUsd ? usd(t.executionMicroUsd) : `${t.executionTicks} ticks`}` });
   if (o.amountRaw !== null) facts.push({ label: o.action === "WITHDRAW" ? "Amount out" : "Amount", value: `${formatRawAmount(o.amountRaw, 6)} ${o.mint === "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" ? "USDC" : "Phoenix USD"}` });
   if (o.tokenAccount) {
     const whose = o.tokenAccountIsOwnerAta === true ? "the owner's own token account" : o.tokenAccountIsOwnerAta === false ? "NOT the owner's own token account" : "not checked against the owner";
