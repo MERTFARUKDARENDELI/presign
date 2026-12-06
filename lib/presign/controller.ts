@@ -15,6 +15,10 @@ import type { SigningApproval, SigningReview, UserChoice } from "./types";
  *   unverifiable request  → no sign path exists at all
  */
 
+/** Added to a wallet's rejection of a forwarded transaction: an expired blockhash looks like a generic wallet error. */
+export const EXPIRED_IN_WALLET_HINT =
+  "If you did not reject it yourself, the transaction may have expired while it was reviewed (a recent blockhash is usable for about a minute). Ask the application to create it again and approve it promptly.";
+
 export interface ApproveRequestBody {
   analysisToken: string;
   payload: string;
@@ -161,6 +165,10 @@ export async function executeForwardedDecision(review: SigningReview, decision: 
     return { kind: "BLOCKED", code: "EXTENSION_UNAVAILABLE", reason: error instanceof Error ? error.message : "The Presign extension did not answer." };
   }
   if (outcome.status === "SIGNED") return { kind: "SIGNED_IN_WALLET", detail: outcome.detail, approval: auth.approval };
-  if (outcome.status === "REJECTED") return { kind: "SIGN_REJECTED", reason: outcome.reason };
+  if (outcome.status === "REJECTED") {
+    // A wallet that sends the transaction itself fails with a generic error once the blockhash has expired.
+    const mayHaveExpired = review.request.type === "TRANSACTION" && review.txFacts?.usesDurableNonce !== true;
+    return { kind: "SIGN_REJECTED", reason: mayHaveExpired ?`${outcome.reason} ${EXPIRED_IN_WALLET_HINT}` : outcome.reason };
+  }
   return { kind: "BLOCKED", code: "WALLET_RESULT_MISMATCH", reason: outcome.reason };
 }

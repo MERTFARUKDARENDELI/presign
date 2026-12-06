@@ -1,7 +1,7 @@
 import { SystemProgram } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { gateFor } from "@/lib/agent/gate";
-import { executeForwardedDecision, type ForwardDeps } from "@/lib/presign/controller";
+import { EXPIRED_IN_WALLET_HINT, executeForwardedDecision, type ForwardDeps } from "@/lib/presign/controller";
 import { deriveDecision } from "@/lib/presign/decision";
 import { forwardToExtension, getTicket } from "@/lib/presign/extension-bridge";
 import { payloadHashOf } from "@/lib/presign/payload";
@@ -86,9 +86,28 @@ describe("extension path: same decision rules, then the approval goes to the ext
 
   it("wallet outcomes map to the review's results", async () => {
     const r = await reviewFor("SAFE");
-    expect(await executeForwardedDecision(r, { choice: "SIGN" }, deps(r, { forward: async () => ({ status: "REJECTED", reason: "User rejected" }) }).d)).toEqual({ kind: "SIGN_REJECTED", reason: "User rejected" });
+    expect(await executeForwardedDecision(r, { choice: "SIGN" }, deps(r, { forward: async () => ({ status: "REJECTED", reason: "User rejected" }) }).d)).toEqual({ kind: "SIGN_REJECTED", reason: `User rejected ${EXPIRED_IN_WALLET_HINT}` });
     expect(await executeForwardedDecision(r, { choice: "SIGN" }, deps(r, { forward: async () => ({ status: "BLOCKED", reason: "wallet changed it" }) }).d)).toMatchObject({ kind: "BLOCKED", code: "WALLET_RESULT_MISMATCH" });
     expect(await executeForwardedDecision(r, { choice: "SIGN" }, deps(r, { forward: async () => Promise.reject(new Error("gone")) }).d)).toMatchObject({ kind: "BLOCKED", code: "EXTENSION_UNAVAILABLE" });
+  });
+
+  it("a rejected transaction carries the expiry hint; a durable-nonce transaction or a message does not", async () => {
+    const reject = { forward: async () => ({ status: "REJECTED" as const, reason: "Your wallet did not sign: Unexpected error" }) };
+    const tx = await reviewFor("SAFE");
+    const txOut = await executeForwardedDecision(tx, { choice: "SIGN" }, deps(tx, reject).d);
+    expect(txOut).toEqual({ kind: "SIGN_REJECTED", reason: `Your wallet did not sign: Unexpected error ${EXPIRED_IN_WALLET_HINT}` });
+    expect(EXPIRED_IN_WALLET_HINT).toMatch(/may have expired/);
+
+    // Near miss: a durable nonce does not expire, so the hint would mislead.
+    const nonce = await reviewFor("SAFE");
+    nonce.txFacts = { version: "legacy", feePayer: W, recentBlockhash: "x", signers: [W], writableAccounts: [], programs: [], instructionCount: 2, usesDurableNonce: true };
+    expect(await executeForwardedDecision(nonce, { choice: "SIGN" }, deps(nonce, reject).d)).toEqual({ kind: "SIGN_REJECTED", reason: "Your wallet did not sign: Unexpected error" });
+
+    // Near miss: a message has no blockhash.
+    const msg = await reviewFor("SAFE");
+    const text = Buffer.from("Sign in to dapp.example").toString("base64");
+    msg.request = { ...msg.request, type: "MESSAGE", payload: text, payloadHash: (await payloadHashOf("MESSAGE", Uint8Array.from(Buffer.from(text, "base64"))))! };
+    expect(await executeForwardedDecision(msg, { choice: "SIGN" }, deps(msg, reject).d)).toEqual({ kind: "SIGN_REJECTED", reason: "Your wallet did not sign: Unexpected error" });
   });
 });
 

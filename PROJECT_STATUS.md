@@ -105,6 +105,14 @@ PR merges; ADR-001..004 approval by both founders; domain purchase (A2-01) and e
 
 ## Presign (2026-09-27 →)
 
+### Live wallet run on devnet and the approve-time expiry check (2026-12-06, branch `fix/approve-expired-blockhash`)
+
+| Item | State |
+|---|---|
+| Devnet run through the production extension (built from `c52a991`) with Phantom, on the wallet-adapter example site; a human clicked and signed | Went through: Sign In (held, ownership check, approved, site connected; first live acceptance of the presign-app approval key); a devnet transaction under "Network when none is named = Mainnet" got Cancel only (cannot be verified on presign-app); Cancel never asked the wallet; the devnet approval key was accepted by the extension; `signAndSendTransaction` through Presign landed in 27 s (`52SP6j3v…`, NO RISK FOUND · COMPLETE). Not a mainnet run |
+| Expired blockhash during a slow review | Found in that run: three attempts that took longer than about a minute failed in Phantom with "Unexpected error" and nothing on chain; the same path landed when fast. Fix IMPLEMENTED · TESTING: `analyzeSigning` seals the transaction's recent blockhash into the analysis token (not for durable-nonce transactions or messages); `approveSigning` asks `isBlockhashValid` (through `rpcCall`) before the request id is spent and refuses with `BLOCKHASH_EXPIRED` and a plain message, so the wallet is not asked for a transaction the network would reject. An unavailable RPC does not block (liveness check, not a safety check: the analysis already ran). A wallet rejection of a forwarded transaction now adds a hint that it may have expired. Tests in `tests/security/presign-signing.test.ts` (expired, RPC unavailable, durable nonce) and `tests/security/presign-extension.test.ts` (hint; durable nonce and message get none); negative controls (check removed, hint removed, durable nonce not excluded) each failed tests, restored. The local extension e2e passed with it (105 checks; its mock RPC answered `isBlockhashValid` 41 times). Presign cannot refresh the blockhash: the signed bytes must be the reviewed bytes |
+| `signTransaction` with Phantom | Known limit: Phantom prepends two ComputeBudget instructions (limit and priority fee), so the returned transaction differs from the reviewed bytes and Presign withholds it, by design. Sites using `signAndSendTransaction` are not affected. Allowing wallet-added compute-budget instructions would relax exact-payload integrity: owner decision |
+
 ### Trade Guard: perps and prediction-market orders (2026-12-02/06, merged through PR #39, live since 2026-12-06)
 
 Built for the Solana Foundation Perps & Prediction Markets hackathon (submission target 2026-12-08). No plan item; a separate module that does not change the gate.
