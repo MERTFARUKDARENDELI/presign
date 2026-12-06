@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button";
 import { DomainStatusChip } from "@/components/presign/CheckList";
 import { Address, RiskBadge, StatusBadge } from "@/components/security/badges";
 import { RiskDetails } from "@/components/security/RiskDetails";
+import { TradeSummary } from "@/components/trade/TradeSummary";
 import { TransactionReport } from "@/components/transaction/TransactionReport";
 import { api, ApiClientError } from "@/lib/client/api";
 import { recordEvent, verifyMessageSignature } from "@/lib/presign/client";
 import { executeDecision, executeForwardedDecision, type ApproveRequestBody, type DecisionResult, type ForwardOutcome } from "@/lib/presign/controller";
 import { canTransition, type FlowState } from "@/lib/presign/flow";
 import { requestLabel } from "@/lib/presign/interceptor";
+import { summarizeTrades } from "@/lib/trade/summary";
 import type { SigningApproval, SigningReview as Review } from "@/lib/presign/types";
 import type { SendResult } from "@/lib/solana/send";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
@@ -159,6 +161,11 @@ export function SigningReview({ review, allowSubmit = false, onClose, external, 
 
   const walletChanged = connected !== null && connected !== req.walletAddress;
   const topSignals = useMemo(() => review.findings.signals.filter((s) => s.severity !== "LOW").slice(0, 6), [review]);
+  // Orders Trade Guard decoded (Jupiter Perps / Prediction): shown only for a request Presign could verify.
+  const trades = useMemo(() => {
+    const a = review.transaction as TransactionAnalysis | null;
+    return summarizeTrades(a?.decoded?.trades, a?.orderTimeMs ?? null);
+  }, [review]);
 
   function cancel() {
     recordEvent("USER_CANCELLED", `Cancelled ${req.type.toLowerCase()} request (${level})`);
@@ -268,6 +275,7 @@ export function SigningReview({ review, allowSubmit = false, onClose, external, 
 
       {req.type === "TRANSACTION" && valid && (
         <>
+          {trades.length > 0 && <Section title={`Trading order${trades.length === 1 ? "" : "s"}`}><TradeSummary items={trades} /></Section>}
           <Section title="Assets affected"><Lines items={review.explanation.assetMovements} empty="No balance change for your wallet in the simulation (besides the network fee)." /></Section>
           <Section title="Authorities / permissions"><Lines items={review.findings.authorityChanges} empty="No authority change or token approval." /></Section>
           <Section title="Programs"><Lines items={review.explanation.programs} empty="—" /></Section>

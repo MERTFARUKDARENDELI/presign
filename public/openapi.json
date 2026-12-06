@@ -158,6 +158,56 @@
                       },
                       "forbidDurableNonce": {
                         "type": "boolean"
+                      },
+                      "trading": {
+                        "type": "object",
+                        "properties": {
+                          "venues": {
+                            "maxItems": 2,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "jupiter-perps",
+                                "jupiter-prediction"
+                              ]
+                            }
+                          },
+                          "perpMarkets": {
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "SOL",
+                                "ETH",
+                                "BTC"
+                              ]
+                            }
+                          },
+                          "maxLeverage": {
+                            "type": "number",
+                            "minimum": 1,
+                            "maximum": 1000
+                          },
+                          "maxPerpSizeUsd": {
+                            "type": "string",
+                            "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                          },
+                          "maxStakeUsd": {
+                            "type": "string",
+                            "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                          },
+                          "requirePriceLimit": {
+                            "type": "boolean"
+                          },
+                          "maxIntegratorFeeBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -454,6 +504,56 @@
                       },
                       "forbidDurableNonce": {
                         "type": "boolean"
+                      },
+                      "trading": {
+                        "type": "object",
+                        "properties": {
+                          "venues": {
+                            "maxItems": 2,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "jupiter-perps",
+                                "jupiter-prediction"
+                              ]
+                            }
+                          },
+                          "perpMarkets": {
+                            "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "SOL",
+                                "ETH",
+                                "BTC"
+                              ]
+                            }
+                          },
+                          "maxLeverage": {
+                            "type": "number",
+                            "minimum": 1,
+                            "maximum": 1000
+                          },
+                          "maxPerpSizeUsd": {
+                            "type": "string",
+                            "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                          },
+                          "maxStakeUsd": {
+                            "type": "string",
+                            "pattern": "^\\d{1,20}(\\.\\d{1,18})?$"
+                          },
+                          "requirePriceLimit": {
+                            "type": "boolean"
+                          },
+                          "maxIntegratorFeeBps": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10000
+                          }
+                        },
+                        "additionalProperties": false
                       }
                     },
                     "required": [

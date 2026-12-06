@@ -1,6 +1,6 @@
 import { findPrivilegedActions } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
@@ -13,7 +13,10 @@ import type { RiskAssessment, RiskSignal } from "../risk";
 import { hasLink, scanText } from "../text-signals";
 import type { AnalysisStatus, DataSourceStatus, Evidence } from "../types";
 import { assessLinksInText, urlEvidenceText, worstUrlLevel } from "../url-reputation";
+import { dflowWorldOrderInput } from "./dflow-flows";
 import { actionEvidence, multisigSignals } from "./multisig";
+import { phoenixConsumedApproval, phoenixTemporaryClose } from "./phoenix-flows";
+import { depositSignal, tradeAccounts, tradeDeposits, tradeSignals, tradeWrappedSol } from "./trade";
 import { extraTransactionSignals } from "./transaction-extra";
 
 type EvFn = (e: Omit<Evidence, "id">) => string;
@@ -129,6 +132,12 @@ export interface TxRuleInput {
   multisig?: MultisigAnalysis | null;
   demo?: boolean;
   now?: Date;
+  /**
+   * When the transaction's orders execute, ms since the epoch: an executed transaction's block time. Defaults to
+   * `now` (a transaction about to be signed), or null when it uses a durable nonce (it can execute at any later
+   * time). null: unknown, so no signed oracle price counts as current.
+   */
+  orderTimeMs?: number | null;
 }
 
 export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
@@ -148,6 +157,8 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
   const ownedByWallet = (tokenAccount: string) =>
     owners[tokenAccount] === wallet ||
     effects?.tokenChanges.some((t) => t.tokenAccount === tokenAccount && t.owner === wallet) === true;
+  const ownerOf = (tokenAccount: string): string | null =>
+    (Object.hasOwn(owners, tokenAccount) ? owners[tokenAccount] : undefined) ?? effects?.tokenChanges.find((t) => t.tokenAccount === tokenAccount && t.owner)?.owner ?? null;
 
   // ---------- Decoder facts ----------
   sources.push({ source: input.demo ? "DEMO" : "TRANSACTION_DECODER", status: "OK", detail: `${decoded.instructions.length} instruction(s), ${formatTxVersion(decoded.version)}` });
@@ -210,6 +221,13 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
 
   for (const ap of decoded.approvals) {
     if (ap.delegate === wallet || (ap.owner !== wallet && !ownedByWallet(ap.account))) continue;
+    const consumed = phoenixConsumedApproval(decoded, wallet, ap);
+    if (consumed) {
+      // CLAUDE.md rule 5 stays: the level comes from this deterministic check, which only lowers the exact Phoenix pattern.
+      const id = ev({ source: decoded.innerInstructionsSource === "EXECUTED" ? "ONCHAIN_RPC" : "SIMULATION", label: `Instruction #${ap.instruction}${ap.cpi ? " (inside Ember's call)" : ""} token approval, used by Ember withdraw #${consumed.emberWithdraw}`, observed: `delegate ${ap.delegate} (Ember's state account), amount ${ap.amountRaw}; no delegation left on ${ap.account} after the transaction`, condition: "approval of the wallet's Phoenix USD account to Ember for exactly the amount its withdraw takes, used up in the same transaction" });
+      signals.push({ code: "TX_TOKEN_APPROVAL_CONSUMED", title: "Spending approval used up in this transaction", description: `Lets Phoenix's Ember swap take exactly ${ap.amountRaw} (raw units) of Phoenix USD from your account for this withdrawal. The transaction uses all of it, so no approval remains afterwards.`, severity: "LOW", evidenceIds: [id] });
+      continue;
+    }
     const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${ap.instruction} token approval`, observed: `delegate ${ap.delegate}, amount ${ap.unlimited ? "UNLIMITED (u64 max)" : ap.amountRaw}`, condition: "delegate is not the wallet" });
     signals.push(
       ap.unlimited
@@ -220,23 +238,53 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
 
   for (const c of decoded.closes) {
     if (c.authority === wallet && c.destination !== wallet) {
+      const temporary = phoenixTemporaryClose(decoded, wallet, c);
+      if (temporary) {
+        const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${c.instruction} CloseAccount`, observed: `rent → fee payer ${c.destination}; ${c.account} (your Phoenix USD account) opened by it at #${temporary.opened}; ${temporary.amountRaw} moved in and out at #${temporary.moves.join(", #")}`, condition: "the fee payer opened this Phoenix USD account in this transaction and it closes empty" });
+        signals.push({ code: "TX_CLOSE_RENT_TO_FEE_PAYER", title: "Temporary account closed, rent back to the fee payer", description: "Closes the Phoenix USD account the fee payer opened for this deposit or withdrawal; its SOL rent goes back to the fee payer. If you had already opened that account yourself, the rent you paid for it goes to the fee payer.", severity: "LOW", evidenceIds: [id] });
+        continue;
+      }
       const id = ev({ source: "TRANSACTION_DECODER", label: `Instruction #${c.instruction} CloseAccount`, observed: `rent → ${c.destination}`, condition: "rent destination is not the wallet" });
       signals.push({ code: "TX_CLOSE_RENT_TO_OTHER", title: "Account rent sent elsewhere", description: "Closes your token account and sends its SOL rent to another address.", severity: "HIGH", evidenceIds: [id] });
     }
   }
 
-  const unknownPrograms = decoded.programs.filter((p) => p.trust === "unknown");
+  const unknownPrograms = decoded.programs.filter((p) => p.trust === "unknown" && !undecodedTradingVenue(p.programId));
   let unknownProgramEvidence: string | null = null;
   if (unknownPrograms.length > 0) {
     const id = ev({ source: "TRANSACTION_DECODER", label: "Unverified programs", observed: unknownPrograms.map((p) => p.programId).join(", "), condition: "program identity not in known list" });
     unknownProgramEvidence = id;
     signals.push({ code: "TX_UNKNOWN_PROGRAM", title: "Unverified program", description: "Calls a program this tool cannot identify. Unknown does not mean malicious, but its behavior is only visible through simulation.", severity: "LOW", evidenceIds: [id] });
   }
+  // A recognized trading venue is named, not read: its order's leverage, price limit and payout are not checked, so
+  // it stays a LOW that an automated signer may not act on alone, and still counts as unverified for the rules below.
+  // A venue counts as not decoded while any of its calls, top level or inside another, is not fully read. A call only
+  // the program's own on-chain IDL could name (lib/anchor/source.ts: display, no rules) is not read either: DFlow
+  // publishes one, and a swap its dedicated decoder refused must not count as checked (tradingVenueRead).
+  const calls = [...decoded.instructions, ...decoded.innerInstructions];
+  const recognized = decoded.programs.filter((p) => p.trust === "unknown" && undecodedTradingVenue(p.programId));
+  const venues = recognized.filter((p) => !tradingVenueRead(p.programId, calls));
+  // A venue whose calls are all read (lib/trade/phoenix.ts, lib/trade/dflow.ts): the orders are checked, the program
+  // still is not.
+  const readVenues = recognized.filter((p) => tradingVenueRead(p.programId, calls));
+  if (readVenues.length > 0) {
+    const names = [...new Set(readVenues.map((p) => undecodedTradingVenue(p.programId)!.name))];
+    const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues decoded, programs not verified", observed: readVenues.map((p) => `${undecodedTradingVenue(p.programId)!.name} (${p.programId})`).join(", "), condition: "every call to the program is decoded; the program's identity is recognized by address, its code is not verified" });
+    unknownProgramEvidence ??= id;
+    signals.push({ code: "TRADE_VENUE_UNVERIFIED", title: "Trading venue read, program not verified", description: `Calls ${names.join(", ")}. Presign reads what these calls ask for (orders, price limits, collateral moves, trading authority) and checks it below, but what the program then does is only visible through the simulation.`, severity: "LOW", evidenceIds: [id] });
+  }
+  if (venues.length > 0) {
+    const names = venues.map((p) => undecodedTradingVenue(p.programId)!.name);
+    const id = ev({ source: "TRANSACTION_DECODER", label: "Trading venues Presign does not decode", observed: venues.map((p, i) => `${names[i]} (${p.programId})`).join(", "), condition: "program recognized by address; its instructions are not decoded by Presign" });
+    unknownProgramEvidence ??= id;
+    signals.push({ code: "TRADE_VENUE_NOT_DECODED", title: "Trading venue Presign cannot read yet", description: `Calls ${[...new Set(names)].join(", ")}. Presign recognizes the program but does not decode its orders yet, so leverage, price limits and where proceeds go are not checked. Only the simulation shows its effect.`, severity: "LOW", evidenceIds: [id] });
+  }
 
   idlCompletenessCheck(decoded, ev, statuses);
   directPrivilegedSignals(decoded, wallet, ev, signals);
   token2022Signals(decoded, wallet, ev, signals, unknownProgramEvidence);
   extraTransactionSignals({ decoded, effects, wallet, ownedByWallet, ev, signals });
+  tradeSignals(decoded, wallet, ownedByWallet, ownerOf, ev, signals, input.orderTimeMs !== undefined ? input.orderTimeMs : decoded.usesDurableNonce ? null : (input.now ?? new Date()).getTime());
   memoLinkSignals(decoded, ev, signals);
   if (input.multisig) {
     const nonce = envelope
@@ -306,10 +354,11 @@ function rentOwnerTrusted(owner: string | null | undefined, space: bigint): bool
  * Lamports the wallet deposits into accounts created by program calls, capped at each account's rent-exempt minimum.
  * Only accounts whose owner program cannot simply take the lamports back count as rent (rentOwnerTrusted).
  */
-function rentDeposits(decoded: DecodedTransaction, wallet: string): bigint {
+function rentDeposits(decoded: DecodedTransaction, wallet: string, include: (newAccount: string | null) => boolean = () => true): bigint {
   let total = 0n;
   for (const i of decoded.innerInstructions) {
     if ((i.type !== "system:createAccount" && i.type !== "system:createAccountWithSeed") || (i.info.source ?? i.info.from) !== wallet) continue;
+    if (!include(i.info.newAccount ?? null)) continue;
     if (!i.info.lamports || !/^\d+$/.test(i.info.lamports) || !i.info.space || !/^\d+$/.test(i.info.space)) continue;
     if (!rentOwnerTrusted(i.info.owner, BigInt(i.info.space))) continue;
     const lamports = BigInt(i.info.lamports);
@@ -342,17 +391,32 @@ function evaluateEffects(
   // not explained a second time (audit 2026-10-19, SOL-022). Rent for accounts a program creates on the wallet's
   // behalf (e.g. a multisig proposal) is explained up to the rent-exempt minimum for the account's size — anything
   // above that is still unexplained outflow.
-  const rent = rentDeposits(decoded, wallet);
-  const explained = destinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + rent;
-  let outflow = -solDelta - fee;
+  //
+  // Trade Guard: SOL the wallet wraps only to fund an order's wrapped-SOL deposit and, once an order deposits
+  // something, rent for the order's own accounts (position, request, order) belong to that order. They are reported
+  // as the order's deposit and taken out of what the rules below rate (tradeDeposits says what qualifies).
+  const deposits = tradeDeposits(decoded, wallet);
+  const wrapped = tradeWrappedSol(deposits, destinations);
+  const orderAccounts = tradeAccounts(decoded, wallet);
+  const tradeRent = deposits.length > 0 ? rentDeposits(decoded, wallet, (a) => a !== null && orderAccounts.has(a)) : 0n;
+  const tradeSol = wrapped.lamports + tradeRent;
+  const plainDestinations = destinations.filter((t) => !wrapped.transfers.includes(t));
+  const rent = rentDeposits(decoded, wallet) - tradeRent;
+  const explained = plainDestinations.reduce((s, t) => s + BigInt(t.lamports), 0n) + rent;
+  let outflow = -solDelta - fee - tradeSol;
   let preLamports = effects.solChanges.find((c) => c.address === wallet)?.preLamports;
   let condition = "wallet SOL decreases beyond network fee";
   const uncertain: string[] = [];
+  if (wrapped.lamports > 0n) {
+    const wsolDeposits = deposits.filter((d) => wrapped.transfers.some((t) => t.to === d.transfer.source));
+    const extra = tradeRent > 0n ? [ev({ source: effSource, label: "Rent for the order's own accounts", observed: `${formatLamports(tradeRent.toString())} SOL`, condition: "accounts the order instruction names, created by the venue program" })] : [];
+    signals.push(depositSignal({ mint: null, label: "SOL", amountRaw: wrapped.lamports, preRaw: preLamports ? BigInt(preLamports) : null, isSol: true }, wsolDeposits, ev, effSource, extra));
+  }
   const walletConc = concurrent.find((c) => c.address === wallet && c.lamports.pre !== c.lamports.later);
   if (walletConc) {
     statuses.push("PARTIAL");
     const { pre, later, post } = walletConc.lamports;
-    const b = boundedOutflow(outflow, BigInt(later) - BigInt(post) - fee, explained);
+    const b = boundedOutflow(outflow, BigInt(later) - BigInt(post) - fee - tradeSol, explained);
     outflow = b.value;
     preLamports = BigInt(pre) > BigInt(later) ? pre : later;
     condition += `; other transactions moved your SOL during the simulation, so the outflow is between ${formatLamports(b.lo.toString())} and ${formatLamports(b.hi.toString())} SOL`;
@@ -361,13 +425,13 @@ function evaluateEffects(
     signals.push({ code: "TX_SOL_CHANGE_UNCERTAIN", title: "SOL change uncertain", description: "Other transactions changed your wallet's SOL balance while this one was simulated, so its exact SOL effect cannot be isolated. Only outflow that this activity cannot explain is reported as unexpected.", severity: "LOW", evidenceIds: [id] });
   }
   if (outflow > TX_THRESHOLDS.solNoiseLamports) {
-    const allDest = [...destinations, ...cpiDestinations];
+    const allDest = [...plainDestinations, ...cpiDestinations];
     const destText = allDest.length
       ? [...new Set(allDest.map((d) => `${d.to}${d.cpi ? " (via program call)" : ""}`))].join(", ")
       : "not visible in instructions";
     const id = ev({ source: effSource, label: "Net SOL leaving your wallet", observed: `${formatLamports(outflow.toString())} SOL → ${destText}`, condition });
     const evidenceIds = [id, ...uncertain];
-    if (explained >= outflow && destinations.length === 0 && rent > 0n) {
+    if (explained >= outflow && plainDestinations.length === 0 && rent > 0n) {
       signals.push({ code: "TX_RENT_DEPOSIT", title: "SOL deposited as account rent", description: "SOL moves into newly created account(s) as their rent-exempt deposit, not to another wallet.", severity: "LOW", evidenceIds });
     } else if (explained >= outflow) {
       signals.push({ code: "TX_SOL_OUTFLOW", title: "SOL leaves your wallet", description: "SOL is sent to the listed destination. Destination addresses without a known label are unverified, not necessarily malicious — confirm you intend to pay them.", severity: "MEDIUM", evidenceIds });
@@ -394,6 +458,7 @@ function evaluateEffects(
     othersByMint.set(c.token.mint, cur);
   }
   const outMints: string[] = [];
+  const tokensLeaving = [...tokenDeltas.values()].filter((d) => d.delta < 0n).length;
   for (const mint of new Set([...tokenDeltas.keys(), ...othersByMint.keys()])) {
     const conc = othersByMint.get(mint);
     let delta = tokenDeltas.get(mint)?.delta ?? 0n;
@@ -412,6 +477,16 @@ function evaluateEffects(
     }
     if (delta >= 0n) continue;
     outMints.push(mint);
+    // Trade Guard: an outflow that order deposits account for exactly, and nothing else of this mint leaves.
+    const fromWallet = (account: string) => effects.tokenChanges.some((c) => c.tokenAccount === account && c.owner === wallet && c.mint === mint);
+    const mintDeposits = deposits.filter((d) => d.mint === mint && fromWallet(d.transfer.source));
+    const otherCpi = cpiTransfers.filter((t) => !mintDeposits.some((d) => d.transfer === t));
+    const deposited = mintDeposits.reduce((sum, d) => sum + BigInt(d.transfer.amountRaw), 0n);
+    if (!conc && mintDeposits.length > 0 && transfers.length === 0 && burns.length === 0 && otherCpi.length === 0 && deposited === -delta) {
+      const pre = effects.tokenChanges.filter((c) => c.owner === wallet && c.mint === mint).reduce((sum, c) => sum + BigInt(c.preRaw), 0n);
+      signals.push(depositSignal({ mint, label: "Tokens", amountRaw: deposited, preRaw: pre, isSol: false }, mintDeposits, ev, effSource));
+      continue;
+    }
     const amount = formatRawAmount((-delta).toString(), decimals);
     const dest = [...new Set([...transfers, ...cpiTransfers].map((t) => t.destination))];
     const destOwners = dest.map((d) => effects.tokenChanges.find((c) => c.tokenAccount === d)?.owner ?? d);
@@ -429,6 +504,14 @@ function evaluateEffects(
     const swapProgramsTrusted = cpiParents.length > 0 && cpiParents.every((ix) => ix !== undefined && ix.programTrust !== "unknown");
     const receivedOther = [...tokenDeltas].filter(([m, d]) => m !== mint && d.delta > 0n).map(([m]) => m);
     const receivesSol = solDelta + fee > 0n;
+    // A World trade through DFlow's router whose stated amount is exactly what leaves (lib/security/rules/dflow-flows.ts);
+    // not when other transactions changed any of the wallet's token balances during the simulation, and only on complete,
+    // current effects: "no other token leaves" is read from them, so an untracked account must not hide a second outflow.
+    const effectsComplete = input.effectsStatus === "COMPLETE" && !effects.stale && effects.preStateConsistency?.kind !== "UNVERIFIED";
+    const world =
+      effectsComplete && othersByMint.size === 0 && transfers.length === 0 && burns.length === 0
+        ? dflowWorldOrderInput({ decoded, wallet, mint, outflowRaw: -delta, cpiTransfers, walletAccountOf: (a, m) => effects.tokenChanges.some((c) => c.tokenAccount === a && c.owner === wallet && c.mint === m), tokensLeaving })
+        : null;
     if ((transfers.length > 0 || burns.length > 0) && unexplained <= 0n) {
       signals.push({ code: `TX_TOKEN_OUTFLOW:${mint}`, title: burns.length && !transfers.length ? "Tokens burned" : "Tokens leave your wallet", description: burns.length && !transfers.length ? `${amount} tokens are permanently burned.` : `${amount} tokens are sent to ${destOwners.join(", ")}. Unlabeled destinations are unverified — confirm the recipient.`, severity: "MEDIUM", evidenceIds });
     } else if (transfers.length === 0 && burns.length === 0 && swapProgramsTrusted && (receivedOther.length > 0 || receivesSol)) {
@@ -436,6 +519,10 @@ function evaluateEffects(
       const got = [...receivedOther.map((m) => `${formatRawAmount(tokenDeltas.get(m)!.delta.toString(), tokenDeltas.get(m)!.decimals)} of ${m}`), ...(receivesSol ? [`${formatLamports((solDelta + fee).toString())} SOL`] : [])].join(", ");
       const id2 = ev({ source: effSource, label: `Swap through ${via}`, observed: `you receive ${got}`, condition: "tokens leave through calls of identified programs and the wallet receives another asset" });
       signals.push({ code: `TX_TOKEN_SWAP_OUTFLOW:${mint}`, title: "Tokens leave in a swap", description: `${amount} tokens leave through ${via}, and your wallet receives ${got}. Check both amounts against what you expect before signing.`, severity: "MEDIUM", evidenceIds: [...evidenceIds, id2] });
+    } else if (world) {
+      // CLAUDE.md rule 5 stays: the level comes from this deterministic check, which only rates the exact World pattern.
+      const id2 = ev({ source: effSource, label: `World trade through DFlow (instruction #${world.swap.instruction})`, observed: `${amount} stated by the call's World action and moved by ${world.transfers.length} transfer${world.transfers.length === 1 ? "" : "s"} inside it; no other token leaves your wallet`, condition: "the only token leaving goes through the router call's own transfers, in exactly the World amount the call states" });
+      signals.push({ code: `DFLOW_WORLD_ORDER_INPUT:${mint}`, title: "Tokens go into a World trade", description: `${amount} tokens leave your wallet into the World prediction-market trade this DFlow request states: the amount it names, moved inside that call. DFlow's router is not a verified build, so Presign shows what leaves, not what the program does with it. Check the amount and where the trade pays out.`, severity: "MEDIUM", evidenceIds: [...evidenceIds, id2] });
     } else {
       const part = transfers.length > 0 || burns.length > 0 ? ` Visible instructions account for ${formatRawAmount(visibleOut.toString(), decimals)}; ${formatRawAmount(unexplained.toString(), decimals)} more leaves through a program call.` : "";
       signals.push({ code: `TX_UNEXPECTED_TOKEN_OUTFLOW:${mint}`, title: "Unexpected token outflow", description: `Tokens leave your wallet through a program call that is not a visible transfer instruction.${part}`, severity: "HIGH", evidenceIds });
