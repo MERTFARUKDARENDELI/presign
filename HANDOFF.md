@@ -148,10 +148,11 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 |---|---|---|---|
 | Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A; lane split confirmed by both founders 2026-12-04) |
 | A8-02 real-wallet e2e | not started (new branch from `main` when it starts) | Assigned 2026-12-04, not started; test limits in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) | Tarık (Lane B) |
-| These handoff docs | `docs/project-handoff` | Reach `main` with PR #20 (base `main` since #21 was merged) | — |
-| Production approval keys | owner + a pin PR | P0, not started | Mert (owner) |
+| These handoff docs | `main` | Merged through PR #20 on 2026-12-03 (`1f21c58`); kept current with each PR | — |
+| Production approval keys | `main` | Done: PR #26 merged 2026-12-04; both sites report `approvalSigning` configured. The key id in a real approval is checked at the first live wallet test | Mert (owner) |
 | Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
-| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | branch `hackathon/trade-guard` (worktree `.claude/worktrees/trade-guard`), pull request to `main` | Jupiter Perps / Prediction decoders, 8 rules, `trading` policy limits, perps price limits judged against the Pyth price the transaction carries signed (else, before signing, Jupiter's on-chain oracle price), 4 demo scenarios; tests pass, not deployed. The order summary on the review card and the transaction report is built in Lane A (`6a0e546`, crossing into Lane B: Tarık reviews it). The other worktree, `claude/nifty-lederberg-e483c8`, has no code | Mert (Lane A); review: Tarık |
+| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | `main`: merged through [PR #39](https://github.com/MERTFARUKDARENDELI/presign/pull/39) on 2026-12-06 (`4b74be9`), live on both sites (`/trade-guard`) | Jupiter Perps / Prediction, Phoenix Perps and DFlow decoders, trade rules with evidence, `trading` policy limits, Pyth-signed price checks, MCP agent demo. Not tried in a wallet yet: Mert signs the devnet and mainnet tests (checklist in the owner's notes). Videos and the application form: Tarık | Mert (Lane A); videos and submission: Tarık |
+| Trade Guard follow-ups | [PR #41](https://github.com/MERTFARUKDARENDELI/presign/pull/41) (Tarık's notes 1–3 on #39) and [PR #40](https://github.com/MERTFARUKDARENDELI/presign/pull/40) (status docs) | Merged 2026-12-06 after Tarık's review (`488f32b`, `8d2ab76`); live on both sites. Note 4 (carried over from #22) is listed in `PROJECT_STATUS.md` | Mert; review: Tarık |
 
 ## 7. Starting a new session (checklist)
 
