@@ -3,6 +3,7 @@ import { VersionedTransaction } from "@solana/web3.js";
 import { AppError, isAppError } from "@/lib/api/errors";
 import { logger } from "@/lib/api/logger";
 import { CONTROL_TEXT } from "@/lib/multisig/brief";
+import { rpcCall } from "@/lib/solana/client";
 import { explainTransaction } from "@/lib/transaction/explain";
 import { analyzeTransaction } from "@/lib/transaction/analyze";
 import { bytesToBase64 } from "@/lib/transaction/input";
@@ -81,6 +82,8 @@ interface SealedAnalysis {
   fh: string;
   /** Target origin of the request (Presign-verified or claimed), bound to the review. */
   to: string | null;
+  /** The reviewed transaction's recent blockhash; absent for messages and durable-nonce transactions (they do not expire). */
+  bh?: string;
 }
 
 export interface SealedFindings {
@@ -244,6 +247,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
   request.payloadHash = payloadHash;
 
   let review: Omit<SigningReview, "analysisToken" | "findingsToken">;
+  let expiringBlockhash: string | undefined;
   if (input.type === "TRANSACTION") {
     // The largest format first (v1, 4,096 bytes); the parser then holds each format to its own limit and says why.
     if (bytes.length > MAX_TX_BYTES) return unverifiable([{ code: "PAYLOAD_TOO_LARGE", kind: "INVALID", message: "The transaction is larger than the network allows." }], "Unable to safely verify this signing request.", ["Presign cannot determine what this request will do."]);
@@ -257,6 +261,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
       throw error;
     }
     if (analysis.messageHash !== payloadHash) throw new AppError("SECURITY_BLOCK", "Internal integrity check failed: the analyzed bytes differ from the request.");
+    if (!analysis.decoded.usesDurableNonce) expiringBlockhash = analysis.decoded.recentBlockhash;
     const issues = transactionIssues(analysis, input.walletAddress);
     // The request's risk = the transaction analysis (rules + the context it shares with every path: tokens received,
     // recipient history) + what only a signing request has: the application's address and the effects it declared.
@@ -310,7 +315,7 @@ export async function analyzeSigning(input: AnalyzeSigningInput, sid: string, no
   const d = review.decision;
   const analysisToken =
     d.technicalValidation === "VALID" && d.expectedChoice
-      ? sealToken<SealedAnalysis>("analysis", { rid: requestId, w: input.walletAddress, sb, ph: payloadHash, t: input.type, av: ANALYSIS_VERSION, lvl: d.risk.level, st: d.risk.status, gate: d.gate, tv: "VALID", uco: d.userCanOverride, choice: d.expectedChoice, fh, to: origin }, ANALYSIS_TTL_MS, now)
+      ? sealToken<SealedAnalysis>("analysis", { rid: requestId, w: input.walletAddress, sb, ph: payloadHash, t: input.type, av: ANALYSIS_VERSION, lvl: d.risk.level, st: d.risk.status, gate: d.gate, tv: "VALID", uco: d.userCanOverride, choice: d.expectedChoice, fh, to: origin, ...(expiringBlockhash ? { bh: expiringBlockhash } : {}) }, ANALYSIS_TTL_MS, now)
       : null;
   logger.info("presign.signing_analyzed", { type: input.type, risk: d.risk.level, validation: d.technicalValidation, gate: d.gate });
   return { ...review, analysisToken, findingsToken: sealToken<SealedFindings>("findings", { fh, sb }, ANALYSIS_TTL_MS, now) };
@@ -335,6 +340,24 @@ function block(reason: string, message: string): AppError {
   return new AppError("SECURITY_BLOCK", message, { reason });
 }
 
+export const BLOCKHASH_EXPIRED_MESSAGE =
+  "This transaction expired while it was reviewed: its blockhash is no longer valid, so the network would reject it. Nothing was sent to your wallet. Ask the application to create the transaction again and approve it promptly.";
+
+/**
+ * Is the reviewed transaction's blockhash still usable right now? A recent blockhash lasts about a minute, so a
+ * slow review can outlive it; the wallet then fails with an opaque error and nothing lands. Only a definite "no"
+ * counts: an unavailable RPC answers null and the approval goes ahead, because this is a liveness check (an
+ * expired transaction cannot execute), not a safety check, and the full analysis already ran.
+ */
+async function blockhashStillValid(blockhash: string): Promise<boolean | null> {
+  try {
+    const r = await rpcCall<{ value: boolean }>("isBlockhashValid", [blockhash, { commitment: "confirmed" }]);
+    return typeof r.result?.value === "boolean" ? r.result.value : null;
+  } catch {
+    return null;
+  }
+}
+
 export const PAYLOAD_CHANGED_MESSAGE = "Signing request changed after security analysis. Presign will not sign an unverified payload.";
 
 export async function approveSigning(input: ApproveSigningInput, sid: string | null, verifiedWallet: string | null, now: number = Date.now()): Promise<SigningApproval> {
@@ -355,6 +378,8 @@ export async function approveSigning(input: ApproveSigningInput, sid: string | n
   const expected = expectedChoiceFor(a.lvl, a.st);
   if (input.choice !== expected || a.choice !== expected) throw block("DECISION_MISMATCH", "This request needs a different decision for its risk level.");
   if (expected === "OVERRIDE" && input.overrideConfirmed !== true) throw block("CONFIRMATION_REQUIRED", "Confirm explicitly that you want to continue despite Presign's warning.");
+
+  if (a.t === "TRANSACTION" && a.bh && (await blockhashStillValid(a.bh)) === false) throw block("BLOCKHASH_EXPIRED", BLOCKHASH_EXPIRED_MESSAGE);
 
   if (!(await consumeOnce("approve", a.rid, opened.exp, now))) throw block("REQUEST_REPLAYED", "This request was already approved once. Analyze it again to sign again.");
   const approval: SealedApproval = { rid: a.rid, w: a.w, sb: sessionBinding(sid), ph: a.ph, t: a.t, choice: input.choice, lvl: a.lvl, to: a.to };

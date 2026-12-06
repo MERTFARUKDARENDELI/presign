@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/api/errors";
 import { enrichWithAnchorIdl } from "@/lib/anchor/source";
 import { resetReplayRegistry } from "@/lib/presign/replay";
-import { analyzeSigning, approveSigning, confirmApprovalForExtension, PAYLOAD_CHANGED_MESSAGE, verifyApprovalForSubmit, type AnalyzeSigningInput } from "@/lib/presign/signing";
+import { analyzeSigning, approveSigning, BLOCKHASH_EXPIRED_MESSAGE, confirmApprovalForExtension, PAYLOAD_CHANGED_MESSAGE, verifyApprovalForSubmit, type AnalyzeSigningInput } from "@/lib/presign/signing";
 import type { SigningReview } from "@/lib/presign/types";
 import { rpcCall } from "@/lib/solana/client";
 import { MEMO_PROGRAM_ID } from "@/lib/solana/constants";
@@ -12,7 +12,7 @@ import { U64_MAX } from "@/lib/transaction/decoder";
 import { bytesToBase64 } from "@/lib/transaction/input";
 import { simulateTransaction, resolveLookupTables, type SimulationOutput } from "@/lib/transaction/simulate";
 import type { TransactionEffects } from "@/lib/transaction/types";
-import { ATTACKER, ATTACKER_ATA, buildTx, keypair, MINT, WALLET, WALLET_ATA } from "../helpers/fixtures";
+import { ATTACKER, ATTACKER_ATA, BLOCKHASH, buildTx, keypair, MINT, WALLET, WALLET_ATA } from "../helpers/fixtures";
 
 /** The extension's per-confirmation challenge (plan A2-04); any 32 bytes of hex. */
 const CHALLENGE = "ab".repeat(32);
@@ -48,6 +48,9 @@ async function review(base64: string, wallet = W): Promise<SigningReview> {
 
 /** Network or chain reads this file does not answer; any entry fails the test in afterEach. */
 const unexpected: string[] = [];
+/** What the approve-time `isBlockhashValid` read answers ("error" = the RPC fails); and the blockhashes it was asked about. */
+let blockhashAnswer: boolean | "error" = true;
+const blockhashQueries: string[] = [];
 
 beforeEach(() => {
   simulate.mockReset();
@@ -55,10 +58,17 @@ beforeEach(() => {
   vi.mocked(enrichWithAnchorIdl).mockReset().mockResolvedValue([]);
   resetReplayRegistry();
   unexpected.length = 0;
+  blockhashAnswer = true;
+  blockhashQueries.length = 0;
   // Recipient history: no earlier transactions for the wallet or any recipient, so the
   // address-poisoning check runs and finds no shared contact.
-  vi.mocked(rpcCall).mockReset().mockImplementation(async (method: string) => {
+  vi.mocked(rpcCall).mockReset().mockImplementation(async (method: string, params?: unknown) => {
     if (method === "getSignaturesForAddress") return { result: [], source: "PUBLIC_RPC" as const, fallbackUsed: false };
+    if (method === "isBlockhashValid") {
+      blockhashQueries.push(String((params as unknown[])[0]));
+      if (blockhashAnswer === "error") throw new Error("RPC unavailable");
+      return { result: { context: { slot: 100 }, value: blockhashAnswer }, source: "PUBLIC_RPC" as const, fallbackUsed: false };
+    }
     unexpected.push(`rpcCall ${method}`);
     throw new Error(`unexpected RPC ${method}`);
   });
@@ -312,6 +322,34 @@ describe("approval — exact payload, wallet, session, expiry, single use, serve
     const r = await review(buildTx([createSetAuthorityInstruction(WALLET_ATA, WALLET, AuthorityType.AccountOwner, ATTACKER)]).base64);
     expect(r.decision.risk.level).toBe("CRITICAL");
     await expect(approve(r)).resolves.toMatchObject({ payloadHash: r.request.payloadHash });
+  });
+
+  it("a blockhash that expired during the review is refused before the wallet is asked, without spending the request", async () => {
+    const { r } = await highReview();
+    blockhashAnswer = false;
+    const e = (await approve(r).catch((x: unknown) => x)) as AppError;
+    expect(e.details?.reason).toBe("BLOCKHASH_EXPIRED");
+    expect(e.message).toBe(BLOCKHASH_EXPIRED_MESSAGE);
+    expect(blockhashQueries).toEqual([BLOCKHASH]);
+    // Nothing was approved, so the request id is still unspent.
+    blockhashAnswer = true;
+    await expect(approve(r)).resolves.toMatchObject({ payloadHash: r.request.payloadHash });
+  });
+
+  it("near miss: an unavailable RPC does not block the approval (liveness check, the analysis already ran)", async () => {
+    const { r } = await highReview();
+    blockhashAnswer = "error";
+    await expect(approve(r)).resolves.toMatchObject({ payloadHash: r.request.payloadHash });
+    expect(blockhashQueries).toEqual([BLOCKHASH]);
+  });
+
+  it("near miss: a durable-nonce transaction does not expire, so its blockhash field is never checked", async () => {
+    const nonce = Keypair.fromSeed(new Uint8Array(32).fill(7)).publicKey;
+    sim(effects({ solChanges: [fee] }));
+    const r = await review(buildTx([SystemProgram.nonceAdvance({ noncePubkey: nonce, authorizedPubkey: WALLET }), memo()]).base64);
+    blockhashAnswer = false;
+    await expect(approveSigning({ analysisToken: r.analysisToken!, payload: r.request.payload, payloadEncoding: "base64", walletAddress: W, choice: r.decision.expectedChoice!, overrideConfirmed: true, riskLevel: r.decision.risk.level }, SID, W)).resolves.toMatchObject({ payloadHash: r.request.payloadHash });
+    expect(blockhashQueries).toEqual([]);
   });
 });
 
