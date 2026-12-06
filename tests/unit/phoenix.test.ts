@@ -617,3 +617,65 @@ describe("the order summary and the catalog", () => {
     expect(needsHumanReview("TRADE_VENUE_UNVERIFIED")).toBe(true);
   });
 });
+
+// Review notes on #39 (Tarık): an order at any price that also carries a trigger, a withdrawal whose destination could
+// not be checked, and one row per trigger in the summary.
+describe("review of #39", () => {
+  const trigger = (side: "BUY" | "SELL", executionTicks: string, direction: "ABOVE" | "BELOW" = "BELOW"): PhoenixIntent["triggers"][number] => ({ direction, side, orderKind: "IOC", triggerTicks: "1000", executionTicks, triggerMicroUsd: null, executionMicroUsd: null });
+
+  it("an order at any price whose trigger also executes at any price: one signal, both pieces of evidence", () => {
+    const d = decode(marketOrder(ioc("BUY", null, 10)));
+    phoenix(d)[0].triggers.push(trigger("SELL", "0"));
+    const r = risk(d);
+    const noLimit = r.signals.filter((s) => s.code === "PHOENIX_NO_PRICE_LIMIT:0");
+    expect(noLimit).toHaveLength(1);
+    expect(noLimit[0].severity).toBe("MEDIUM");
+    expect(noLimit[0].evidenceIds).toHaveLength(2);
+    expect(noLimit[0].description).toMatch(/trigger also executes at any price/);
+    expect(r.evidence.find((e) => e.id === noLimit[0].evidenceIds[1])?.label).toMatch(/trigger execution price/);
+  });
+
+  it("an order at any price with a finite trigger: the trigger's limit is reported as unverified", () => {
+    const d = decode(marketOrder(ioc("BUY", null, 10)));
+    phoenix(d)[0].triggers.push(trigger("SELL", "999"));
+    const r = risk(d);
+    expect(r.signals.filter((s) => s.code.startsWith("PHOENIX_NO_PRICE_LIMIT"))).toHaveLength(1);
+    expect(r.signals.find((s) => s.code === "PHOENIX_PRICE_LIMIT_UNVERIFIED:0")?.severity).toBe("LOW");
+  });
+
+  it("near miss: an order at any price without triggers keeps one evidence item and no unverified-limit note", () => {
+    const r = risk(decode(marketOrder(ioc("BUY", null, 10))));
+    expect(r.signals.find((s) => s.code === "PHOENIX_NO_PRICE_LIMIT:0")?.evidenceIds).toHaveLength(1);
+    expect(r.signals.some((s) => s.code.startsWith("PHOENIX_PRICE_LIMIT_UNVERIFIED"))).toBe(false);
+  });
+
+  it("a withdrawal whose destination could not be compared with the owner's account is MEDIUM", () => {
+    const d = decode(withdrawFunds(1_000_000n, ATTACKER));
+    phoenix(d)[0].tokenAccountIsOwnerAta = null;
+    expect(signal(d, "PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED:0")?.severity).toBe("MEDIUM");
+    const r = risk(d);
+    expect(gateFor(r.level, r.status, r.signals)).not.toBe("no_known_risk");
+    expect(signal(d, "PHOENIX_WITHDRAW_NOT_OWNER")).toBeUndefined();
+  });
+
+  it("near miss: an unchecked destination known to be the wallet's, or a checked one, raises no unverified note", () => {
+    const own = key(77);
+    const d = decode(withdrawFunds(1_000_000n, own));
+    phoenix(d)[0].tokenAccountIsOwnerAta = null;
+    expect(risk(d, W, { [own.toBase58()]: W }).signals.some((s) => s.code.startsWith("PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED"))).toBe(false);
+    expect(signal(decode(withdrawFunds(1_000_000n)), "PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED")).toBeUndefined();
+    expect(signal(decode(withdrawFunds(1_000_000n, ATTACKER)), "PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED")).toBeUndefined();
+  });
+
+  it("the summary numbers two triggers, so each row has its own label", () => {
+    const d = decode(marketOrder(ioc("BUY", null, 10)));
+    phoenix(d)[0].triggers.push(trigger("SELL", "999", "BELOW"), trigger("SELL", "1100", "ABOVE"));
+    const labels = summarizeTrades(d.trades)[0].facts.map((f) => f.label);
+    expect(labels.filter((l) => l.startsWith("Trigger"))).toEqual(["Trigger 1", "Trigger 2"]);
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+
+  it("the new rule is in the catalog", () => {
+    expect(RULE_CATALOG.find((r) => r.code === "PHOENIX_WITHDRAW_DESTINATION_UNVERIFIED")?.severity).toBe("MEDIUM");
+  });
+});

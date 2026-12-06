@@ -20,8 +20,8 @@ export function TradeSummary({ items, className }: { items: TradeSummaryItem[]; 
               <span className="text-xs text-zinc-500">instruction #{item.instruction}{item.viaProgram ? ", placed by a program it calls" : ""}</span>
             </p>
             <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(8rem,auto)_1fr] [overflow-wrap:anywhere]">
-              {item.facts.map((f) => (
-                <div key={f.label} className="contents">
+              {item.facts.map((f, i) => (
+                <div key={`${f.label}-${i}`} className="contents">
                   <dt className="text-xs uppercase tracking-wide text-zinc-500 sm:pt-0.5">{f.label}</dt>
                   <dd className={cn("min-w-0", f.attention ? "text-amber-100" : "text-zinc-200")}>
                     {f.attention && (
