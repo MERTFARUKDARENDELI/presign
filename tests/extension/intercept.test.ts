@@ -150,6 +150,52 @@ describe("Wallet Standard interception", () => {
     expect(wallets[0]).not.toBe(raw);
   });
 
+  it("a wallet whose app-ready listener predates the hook still reaches the app only wrapped (Phantom on jup.ag)", () => {
+    // The wallet's script ran first: its register-wallet event found no app, and its app-ready listener is
+    // registered before the hook's own, so the browser would call it first.
+    const early = new EventTarget() as HookWindow;
+    const raw = new FakeWallet();
+    registerWallet(early, raw);
+    installInterceptor(early, deps);
+    const wallets = app(early);
+    expect(wallets).toHaveLength(1);
+    expect(wallets[0]).not.toBe(raw);
+    expect((wallets[0] as FakeWallet).name).toBe("Fake Wallet");
+  });
+
+  it("the signing request of that early wallet is reviewed first", async () => {
+    const early = new EventTarget() as HookWindow;
+    const raw = new FakeWallet();
+    registerWallet(early, raw);
+    installInterceptor(early, deps);
+    const w = app(early)[0] as FakeWallet;
+    cancelAll();
+    await expect(w.features["solana:signTransaction"].signTransaction({ transaction: txBytes(), account: { address: W } })).rejects.toBeInstanceOf(PresignRejection);
+    expect(deps.review).toHaveBeenCalledTimes(1);
+    expect(raw.calls).toHaveLength(0);
+  });
+
+  it("other events dispatched on the window are delivered as before", () => {
+    const seen: string[] = [];
+    win.addEventListener("ping", (e) => seen.push(e.type));
+    expect(win.dispatchEvent(new Event("ping"))).toBe(true);
+    const cancelable = new Event("cancel-me", { cancelable: true });
+    win.addEventListener("cancel-me", (e) => e.preventDefault());
+    expect(win.dispatchEvent(cancelable)).toBe(false);
+    expect(seen).toEqual(["ping"]);
+  });
+
+  it("a wrapper registered again is the same object, never wrapped twice", () => {
+    const raw = new FakeWallet();
+    const first = app(win);
+    registerWallet(win, raw);
+    const wrapped = first[0];
+    const second = app(win);
+    registerWallet(win, wrapped);
+    expect(second).toContain(wrapped);
+    expect(new Set(second).size).toBe(1);
+  });
+
   it("wallets for other chains are left alone", () => {
     const evm = { version: "1.0.0", name: "EVM", icon: "", chains: ["eip155:1"], accounts: [], features: { "standard:connect": {} } };
     const wallets = app(win);

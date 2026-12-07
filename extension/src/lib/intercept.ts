@@ -124,6 +124,18 @@ const eventStopPropagation = Event.prototype.stopPropagation;
 const eventStopImmediatePropagation = Event.prototype.stopImmediatePropagation;
 const eventDispatch = EventTarget.prototype.dispatchEvent;
 const eventListen = EventTarget.prototype.addEventListener;
+const eventType = ObjectGetOwnPropertyDescriptor(Event.prototype, "type")?.get;
+
+/** An event's type through the native accessor; null for anything that is not an Event. */
+function typeOf(e: unknown): string | null {
+  if (!eventType || e === null || typeof e !== "object") return null;
+  try {
+    const t = ReflectApply(eventType, e, []);
+    return typeof t === "string" ? t : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Wallet Standard events override stopPropagation / stopImmediatePropagation
@@ -238,6 +250,8 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
   const reportFn = deps.report;
   const host = deps.host;
   const wrappedWallets = new WeakMap<object, object>();
+  /** The wrappers handed out: one that comes back (a second registration path) is not wrapped again. */
+  const wrappers = new WeakSet<object>();
   const ownEvents = new WeakSet<Event>();
   const patched = new WeakSet<object>();
   /** Per provider, the locked methods already reported (each once, not at every rescan). */
@@ -857,6 +871,9 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
   function wrapWallet<T>(wallet: T): T {
     if (!wallet || typeof wallet !== "object") return wallet;
     const target = wallet as unknown as object;
+    // Already Presign's: wrapping it again would give the site a second object for the same wallet,
+    // and apps that drop wallets registered twice under one name (jup.ag) would then drop it.
+    if (weakSetHasValue(wrappers, target)) return wallet;
     const existing = weakGet(wrappedWallets, target);
     if (existing) return existing as T;
     if (!isSolanaWallet(target)) return wallet;
@@ -891,6 +908,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       },
     });
     weakSet(wrappedWallets, target, result);
+    weakSetAddValue(wrappers, result);
     return result as T;
   }
 
@@ -935,6 +953,34 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     },
     true,
   ]);
+  // A wallet whose script ran before this hook added its app-ready listener first, and the browser calls
+  // listeners in that order: the capture listener above would stop the event only after that wallet had
+  // registered itself, unwrapped, with the app's own register (seen with Phantom on jup.ag). So the app's
+  // window.dispatchEvent(app-ready) is answered here, before any listener runs: the listeners receive only
+  // Presign's event, whose register wraps. Every other event goes to the native dispatchEvent unchanged.
+  try {
+    ObjectDefineProperty(
+      win,
+      "dispatchEvent",
+      bare({
+        value: function dispatchEvent(this: unknown, event: Event): boolean {
+          if (this === win && typeOf(event) === READY && !weakSetHasValue(ownEvents, event)) {
+            const api = detailOf(event);
+            if (typeof field(api, "register") === "function") {
+              dispatchOwn(READY, ObjectFreeze(wrappingApi(api)));
+              return true;
+            }
+          }
+          return ReflectApply(eventDispatch, this, [event]) as boolean;
+        },
+        writable: false,
+        enumerable: false,
+        configurable: false,
+      }),
+    );
+  } catch {
+    // not definable here: the capture listener above still wraps for wallets that listen after this hook
+  }
 
   // Legacy registration: wallets that push a callback to window.navigator.wallets, which
   // @solana/wallet-adapter still reads (DEPRECATED_getWallets) and calls with the app's own

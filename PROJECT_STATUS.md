@@ -66,7 +66,7 @@ The sections below this one are a dated log. Where an older entry disagrees with
 
 | Area | State |
 |---|---|
-| Real wallets | Phantom on devnet only (partly). Solflare, Backpack, Ledger, mobile, Phantom on mainnet: not tested (A8-02) |
+| Real wallets | Phantom on devnet (partly) and one Phantom mainnet transaction through the extension on jup.ag (2026-12-07, `4cUXxx3K…`; after the early-listener fix, PR #44). Solflare, Backpack, Ledger, mobile: not tested (A8-02) |
 | Chrome Web Store | Not published (A8-11; needs the domain, the privacy policy URL and the store data declaration) |
 | Database, accounts, organizations, API keys, billing | Not started: ADR-004 proposed, waiting on both founders and provisioning (A3-02 → A3-03..A3-08, A3-15) |
 | Watchtower 2.0 (streaming, backfill, heartbeat, Postgres, e-mail) | Not started (A9); Slack / Discord delivery never tested live |
@@ -93,7 +93,7 @@ The sections below this one are a dated log. Where an older entry disagrees with
 ### To test next
 
 - The extension against production (approve, cancel, CRITICAL override); the first approval's `keyId` must match the pinned key id (known issue 1).
-- Real wallets: Phantom mainnet, Solflare, Backpack, Ledger through Phantom (A8-02).
+- Real wallets: Phantom mainnet beyond the one jup.ag run, Solflare, Backpack, Ledger through Phantom (A8-02).
 - A5 changes against live data: `mainnet` cluster naming on a deployment, real v1 transactions over 1,232 bytes, the CPI tree on deep real transactions; the Drift replay still CRITICAL · PARTIAL.
 - Slack / Discord delivery, the Telegram "Seen" button in a real group, Watchtower's `/forget`.
 - Gemini backup in production once the paid tier is set.
@@ -104,6 +104,13 @@ The sections below this one are a dated log. Where an older entry disagrees with
 PR merges; ADR-001..004 approval by both founders; domain purchase (A2-01) and everything after it (A2-02/03/05); branch protection and deploy gate; staging project and taking the production session secret off Preview (item 15); Observability Plus, uptime monitor (item 16); Vercel plan (item 19); legal review and publishing (item 20); Gemini paid tier; Guard devnet upgrade; hardware keys, secret rotation, provider budgets, private vulnerability reporting (A1 owner steps); GitHub Projects import of the plan (A0-07).
 
 ## Presign (2026-09-27 →)
+
+### Mainnet run on jup.ag and wallets that listen before the hook (2026-12-07, branch `fix/extension-wallet-before-hook`)
+
+| Item | State |
+|---|---|
+| Wallet whose app-ready listener predates the hook | Found in the mainnet run: with the extension on, jup.ag Prediction failed with "signTransaction method is not available" before any wallet prompt, and worked with the extension off. Cause, seen in the page: Phantom's script runs before Presign's MAIN-world hook, so its `wallet-standard:app-ready` listener ran before the hook's capture listener and registered the unwrapped wallet with the app's own `register`; the hook then registered the wrapped one. jup.ag drops wallets that appear twice under one name, so it had no byte signer. An app that kept the first object would have signed without a Presign review. Fix IMPLEMENTED · TESTING (`f3b8bd7`): the site's `window.dispatchEvent(app-ready)` is answered by the hook before any listener runs (listeners only get Presign's event, whose `register` wraps; other events go to the native `dispatchEvent`), and a Presign wrapper registered again is not wrapped twice. Tests in `tests/extension/intercept.test.ts`; with the fix reverted three of them fail (the early wallet reaches the app unwrapped and signs without a review). Limit: a page that dispatches app-ready through another realm's `dispatchEvent` still reaches such a wallet's listener first; the capture listener remains the fallback |
+| Mainnet transaction through the extension, third-party site | Went through (2026-12-07, production extension built from `f3b8bd7`, Phantom, jup.ag Prediction "Buy Yes", 0.078 SOL; a human clicked and signed): one Phantom, wrapped, reached the site; the Presign review opened before the wallet: HIGH "You receive a risky token" (JupUSD `Jupr…5USD`, freeze authority active, on-chain evidence), MEDIUM administrative action (Jupiter Aggregator v6 `route_v2`), MEDIUM SOL leaves your wallet, LOW unverified program; recommendation DO NOT SIGN; ownership verified in the window; the human chose "I understand the risk — sign anyway" and approved in Phantom. Landed: `4cUXxx3KtNBALXSfZyzMWG1Ts1kFLdSuJAb1yKUnTDYimViQefAEMPxyQtwxm7S7evzZiHXrnawicw8R81fRyiyP` (slot 478558635, no error, fee 47,500 lamports, wallet −0.08686638 SOL, 0.005221 JupUSD). Two findings to review, not changed here: JupUSD is not in `ISSUER_CONTROLLED`, and `route_v2` is named an administrative action |
 
 ### Live wallet run on devnet and the approve-time expiry check (2026-12-06, branch `fix/approve-expired-blockhash`)
 
