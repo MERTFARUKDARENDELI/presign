@@ -66,7 +66,7 @@ The sections below this one are a dated log. Where an older entry disagrees with
 
 | Area | State |
 |---|---|
-| Real wallets | Phantom on devnet only (partly). Solflare, Backpack, Ledger, mobile, Phantom on mainnet: not tested (A8-02) |
+| Real wallets | Phantom on devnet (partly) and one Phantom mainnet transaction through the extension on jup.ag (2026-12-07, `4cUXxx3K…`; after the early-listener fix, PR #44). Solflare, Backpack, Ledger, mobile: not tested (A8-02) |
 | Chrome Web Store | Not published (A8-11; needs the domain, the privacy policy URL and the store data declaration) |
 | Database, accounts, organizations, API keys, billing | Not started: ADR-004 proposed, waiting on both founders and provisioning (A3-02 → A3-03..A3-08, A3-15) |
 | Watchtower 2.0 (streaming, backfill, heartbeat, Postgres, e-mail) | Not started (A9); Slack / Discord delivery never tested live |
@@ -93,7 +93,7 @@ The sections below this one are a dated log. Where an older entry disagrees with
 ### To test next
 
 - The extension against production (approve, cancel, CRITICAL override); the first approval's `keyId` must match the pinned key id (known issue 1).
-- Real wallets: Phantom mainnet, Solflare, Backpack, Ledger through Phantom (A8-02).
+- Real wallets: Phantom mainnet beyond the one jup.ag run, Solflare, Backpack, Ledger through Phantom (A8-02).
 - A5 changes against live data: `mainnet` cluster naming on a deployment, real v1 transactions over 1,232 bytes, the CPI tree on deep real transactions; the Drift replay still CRITICAL · PARTIAL.
 - Slack / Discord delivery, the Telegram "Seen" button in a real group, Watchtower's `/forget`.
 - Gemini backup in production once the paid tier is set.
