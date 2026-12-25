@@ -1,6 +1,6 @@
 ---
 status: draft
-updated: 2026-12-02
+updated: 2026-12-25
 title: KVKK Aydınlatma Metni
 ---
 
@@ -15,12 +15,15 @@ MERSİS no] ("Presign") olarak aşağıdaki bilgileri sunarız.
 ## 1. İşlenen kişisel veriler ve amaçları
 
 - **Cüzdan adresi ve incelemesini istediğiniz işlem veya mesaj:** İmzalamadan önce ne yapacağını analiz etmek için.
+  Henüz gönderilmemiş bir işlem herkese açık veri değildir. Simülasyon için blokzincir verisi sağlayıcımıza iletilir.
   Saklanmaz; analiz bellekte yapılır ve dakikalar içinde süresi dolan mühürlü belirteçlere yalnızca özet değerler
-  (hash) yazılır.
+  (hash) yazılır. Tarayıcı eklentisini kullanıyorsanız, bir site imza istediğinde işlemin veya mesajın tamamı, cüzdan
+  adresiniz, cüzdanınızın adı ve sitenin adresi inceleme sayfası üzerinden bize gönderilir.
 - **Cüzdan sahipliği kanıtı:** Cüzdanınız hiçbir transfere yetki vermeyen tek seferlik bir mesajı imzalar. Doğrulanan
   adres 12 saat süreyle bir çerezde tutulur.
 - **IP adresi:** Kötüye kullanımı sınırlamak için, en fazla bir saat süren bir istek sayacının parçası olarak ve
-  barındırma sağlayıcısının kayıtlarında [saklama süresi].
+  barındırma sağlayıcısının kayıtlarında [saklama süresi]. Bu kayıtlarda sorguladığınız cüzdan, token veya işlem
+  imzasını içeren istek adresi de yer alır.
 - **Yapay zekâ açıklaması istediğiniz bulgular:** Yalnızca siz istediğinizde, açıklama üretmek için Anthropic'e,
   yedek olarak Google'a gönderilir.
 - **Watchtower (Telegram):** Sohbet kimliği ve izlenen adresler. İzleme kaldırılana veya sohbetten `/forget`
