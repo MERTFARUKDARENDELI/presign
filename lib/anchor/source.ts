@@ -134,6 +134,7 @@ function enrichOne(ix: DecodedInstruction, loaded: LoadedIdl): boolean {
     _argTypes: d.args.map((a) => `${a.name}:${a.type}`).join(", ") || null,
     _decodedBy: "on-chain Anchor IDL",
     _complete: String(d.complete),
+    _undescribedBytes: d.undescribedBytes > 0 ? String(d.undescribedBytes) : null,
   };
   delete ix.rawData;
   return true;
