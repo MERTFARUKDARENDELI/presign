@@ -55,7 +55,7 @@ const provider = () => {
     }
     async request(args: unknown) {
       calls.push(["request", args]);
-      return { ok: true };
+      return { signature: new Uint8Array(64) };
     }
   })();
   hook.patchProvider(p, "Test");

@@ -1,0 +1,240 @@
+import { SystemProgram } from "@solana/web3.js";
+import bs58 from "bs58";
+import { describe, expect, it, vi } from "vitest";
+import { transactionMessage } from "@/extension/src/lib/bytes";
+import { installInterceptor, PresignRejection, type HookWindow, type InterceptorDeps } from "@/extension/src/lib/intercept";
+import { isSigningName } from "@/extension/src/lib/primordials";
+import { sha256Hex } from "@/extension/src/lib/sha256";
+import { ATTACKER, buildTx, WALLET } from "../helpers/fixtures";
+
+// Audit 2026-12-25, AUD-03 to AUD-06: signing requests that reached the wallet without Presign's review, because the
+// method had another name, a wallet's own Wallet Standard namespace handed out its provider, or request() returned
+// something else than what was reviewed.
+
+const W = WALLET.toBase58();
+type Fn = (...args: unknown[]) => Promise<unknown>;
+type Deps = InterceptorDeps & { review: ReturnType<typeof vi.fn>; report: ReturnType<typeof vi.fn> };
+const deps = (review: (r: { payload: string | null }) => unknown, verifySignature?: InterceptorDeps["verifySignature"]) => ({ review: vi.fn(async (r) => review(r)), report: vi.fn(), host: () => "dapp.example", verifySignature }) as unknown as Deps;
+const cancelling = () => deps(() => ({ approved: false, reason: "cancelled" }));
+const approving = (verifySignature?: InterceptorDeps["verifySignature"]) => deps((r) => ({ approved: true, id: "1", payloadHash: r.payload ? sha256Hex(transactionMessage(Uint8Array.from(Buffer.from(r.payload!, "base64")))!) : "a".repeat(64) }), verifySignature);
+const hooked = (d: Deps) => installInterceptor(new EventTarget() as HookWindow, d);
+const tx = (lamports = 1) => buildTx([SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: ATTACKER, lamports })]).tx as unknown as { serialize(o?: object): Uint8Array };
+const raw = (t = tx()) => Uint8Array.from(t.serialize({ requireAllSignatures: false, verifySignatures: false }));
+/** The transaction the site asks for in the request() tests. */
+const MINE = tx();
+const provider = (extra: Record<string, unknown>) => ({ publicKey: { toBase58: () => W }, signMessage: async () => ({}), ...extra }) as Record<string, unknown>;
+
+describe("which method names ask for a signature", () => {
+  it.each(["signTransaction", "solana_signTransaction", "sol_signAndSendTransaction", "wallet_signTransaction", "personal_sign", "eth_signTypedData_v4", "solana:signMessage", "SIGN_TRANSACTION", "bulksigntransactions", "sendTransaction", "eth_sendTransaction", "sendTx", "submitTransactions", "sendAndSignTransaction", "partialSignTransaction", "_signIn", "signin", "requestSign"])("%s does", (name) => {
+    expect(isSigningName(name)).toBe(true);
+  });
+  it.each(["", "connect", "disconnect", "getSignatureStatuses", "getSignaturesForAddress", "assign", "designMode", "getSigners", "onSignal", "sendRawTransaction", "sendSignedTransaction", "walletSignOut", "getTransaction", "simulateTransaction", "sendMessage", "isUnsigned"])("%s does not", (name) => {
+    expect(isSigningName(name)).toBe(false);
+  });
+});
+
+describe("request() under another method name (AUD-03)", () => {
+  const wallet = () => {
+    const calls: unknown[] = [];
+    return { calls, p: provider({ request: async (a: unknown) => (calls.push(a), { ok: true }) }) };
+  };
+
+  it.each(["solana_signTransaction", "sol_signAndSendTransaction", "wallet_signTransaction", "personal_sign", "sendTransaction"])("%s is shown as unreadable, and never reaches the wallet, even if approved", async (method) => {
+    for (const d of [cancelling(), approving()]) {
+      const { calls, p } = wallet();
+      hooked(d).patchProvider(p, "X");
+      await expect((p.request as Fn)({ method, params: { transaction: bs58.encode(raw()) } })).rejects.toBeInstanceOf(PresignRejection);
+      expect(d.review.mock.calls[0][0]).toMatchObject({ type: "UNREADABLE" });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("a method that is not text is not passed on", async () => {
+    for (const method of [new String("signTransaction"), ["signTransaction"], { toString: () => "signTransaction" }]) {
+      const { calls, p } = wallet();
+      hooked(cancelling()).patchProvider(p, "X");
+      await expect((p.request as Fn)({ method })).rejects.toBeInstanceOf(PresignRejection);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("connecting and reading still pass without a review", async () => {
+    const d = cancelling();
+    const { calls, p } = wallet();
+    hooked(d).patchProvider(p, "X");
+    for (const method of ["connect", "disconnect", "getSignatureStatuses", "wallet_getCapabilities"]) await expect((p.request as Fn)({ method })).resolves.toEqual({ ok: true });
+    expect(calls).toHaveLength(4);
+    expect(d.review).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider methods under another name (AUD-04)", () => {
+  it.each(["bulkSignTransactions", "sendTransaction", "sendAndSignTransaction", "partialSignTransaction", "_signTransaction"])("%s() is refused", async (name) => {
+    const real = vi.fn(async () => 1);
+    const p = provider({ [name]: real });
+    hooked(cancelling()).patchProvider(p, "X");
+    await expect((p[name] as Fn)(tx())).rejects.toBeInstanceOf(PresignRejection);
+    await expect((p[name] as Fn)()).rejects.toBeInstanceOf(PresignRejection);
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["send, method first", "send", ["signTransaction", { message: "x" }]],
+    ["send, request object", "send", [{ method: "solana_signTransaction" }]],
+    ["send, a transaction", "send", [tx()]],
+    ["send, a batch", "send", [[{ method: "signTransaction" }]]],
+    ["sendAsync", "sendAsync", [{ method: "signMessage" }, () => undefined]],
+  ] as Array<[string, string, unknown[]]>)("%s is refused", async (_, name, args) => {
+    const real = vi.fn(async () => 1);
+    const p = provider({ [name]: real });
+    hooked(cancelling()).patchProvider(p, "X");
+    await expect((p[name] as Fn)(...args)).rejects.toBeInstanceOf(PresignRejection);
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it("send('connect') and reading methods still work", async () => {
+    const real = vi.fn(async () => 1);
+    const p = provider({ send: real, getSignatureStatuses: async () => 2, sendRawTransaction: async () => 3 });
+    hooked(cancelling()).patchProvider(p, "X");
+    expect([await (p.send as Fn)("connect"), await (p.send as Fn)({ method: "connect" }), await (p.getSignatureStatuses as Fn)(), await (p.sendRawTransaction as Fn)("x")]).toEqual([1, 1, 2, 3]);
+  });
+
+  it("a wallet's own helper still works inside an approved request, for the approved transaction only", async () => {
+    const helper = vi.fn(async (t: unknown) => t);
+    const other = tx(2);
+    let evil = false;
+    const p = provider({
+      partialSignTransaction: helper,
+      async signTransaction(this: Record<string, Fn>, t: unknown) {
+        return this.partialSignTransaction(evil ? other : t);
+      },
+    });
+    hooked(approving()).patchProvider(p, "X");
+    const mine = tx();
+    await expect((p.signTransaction as Fn)(mine)).resolves.toBe(mine);
+    expect(helper).toHaveBeenCalledOnce();
+    evil = true;
+    await expect((p.signTransaction as Fn)(mine)).rejects.toBeInstanceOf(PresignRejection);
+    expect(helper).toHaveBeenCalledOnce();
+    await expect((p.partialSignTransaction as Fn)(mine)).rejects.toBeInstanceOf(PresignRejection);
+  });
+
+  it("a private helper without a readable payload works only while an approved request runs", async () => {
+    const helper = vi.fn(async () => 1);
+    const mine = tx();
+    const p = provider({
+      _signWithId: helper,
+      async signTransaction(this: Record<string, Fn>, t: unknown) {
+        await this._signWithId({ id: 7 });
+        return t;
+      },
+    });
+    hooked(approving()).patchProvider(p, "X");
+    await expect((p._signWithId as Fn)({ id: 7 })).rejects.toBeInstanceOf(PresignRejection);
+    await expect((p.signTransaction as Fn)(mine)).resolves.toBe(mine);
+    expect(helper).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a wallet's own Wallet Standard namespace (AUD-05)", () => {
+  const wallet = (features: Record<string, unknown>, chains = ["solana:mainnet"]) => ({ version: "1.0.0", name: "X", icon: "data:,", chains, accounts: [], features: { "solana:signTransaction": { version: "1.0.0", signTransaction: async () => [] }, ...features } });
+
+  it("the injected provider it hands out is reviewed like the one on window", async () => {
+    for (const place of [(r: object) => ({ xwallet: r }), (r: object) => ({ xwallet: { solana: r } }), (r: object) => r]) {
+      const real = vi.fn(async (t: unknown) => t);
+      const d = cancelling();
+      const p = provider({ signTransaction: real });
+      const w = hooked(d).wrapWallet(wallet({ "xwallet:": place(p) })) as { features: Record<string, unknown> };
+      expect(w.features["xwallet:"]).toBeDefined();
+      await expect((p.signTransaction as Fn)(tx())).rejects.toBeInstanceOf(PresignRejection);
+      expect(d.review).toHaveBeenCalledOnce();
+      expect(real).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a signing function in it is refused; its other functions work", async () => {
+    const real = vi.fn(async () => 1);
+    const w = hooked(cancelling()).wrapWallet(wallet({ "xwallet:signTransaction": { version: "1.0.0", signTransaction: real, getStatus: () => "ok" } })) as unknown as { features: Record<string, Record<string, Fn>> };
+    await expect(w.features["xwallet:signTransaction"].signTransaction()).rejects.toBeInstanceOf(PresignRejection);
+    expect(w.features["xwallet:signTransaction"].getStatus()).toBe("ok");
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it("another chain's feature is left alone, and one that names no chain is reported once", async () => {
+    const d = cancelling();
+    const sui = { version: "1.0.0", signTransaction: vi.fn(async () => "sui") };
+    const own = { version: "1.0.0", signTransaction: vi.fn(async () => "own") };
+    const w = hooked(d).wrapWallet(wallet({ "sui:signTransaction": sui, "xwallet:signTransaction": own }, ["solana:mainnet", "sui:mainnet"])) as unknown as { features: Record<string, Record<string, Fn>> };
+    await expect(w.features["sui:signTransaction"].signTransaction()).resolves.toBe("sui");
+    await expect(w.features["xwallet:signTransaction"].signTransaction()).resolves.toBe("own");
+    expect(d.report.mock.calls.map((c) => (c[1] as { status: string }).status)).toEqual(["UNPROTECTED"]);
+  });
+});
+
+describe("what request() returns is held to the review (AUD-06)", () => {
+  const ask = async (result: unknown, opts: { many?: boolean; valid?: boolean; send?: boolean } = {}) => {
+    const d = approving(async () => opts.valid ?? true);
+    const p = provider({ request: async () => result });
+    hooked(d).patchProvider(p, "X");
+    const message = bs58.encode(raw(MINE));
+    const method = opts.send ? "signAndSendTransaction" : opts.many ? "signAllTransactions" : "signTransaction";
+    const params = opts.many ? { messages: [message, message] } : { message };
+    const outcome = await (p.request as Fn)({ method, params }).then(() => "given", (e: unknown) => (e instanceof PresignRejection ? "withheld" : String(e)));
+    return { outcome, status: d.report.mock.calls.map((c) => (c[1] as { status: string }).status) };
+  };
+  const signature = bs58.encode(new Uint8Array(64).fill(7));
+
+  it.each([
+    ["the transaction object", () => MINE],
+    ["its bytes", () => raw(MINE)],
+    ["its base58 text", () => bs58.encode(raw(MINE))],
+    ["{ signedTransaction }", () => ({ signedTransaction: raw(MINE) })],
+    ["{ signature, publicKey }", () => ({ signature, publicKey: W })],
+    ["a bare signature", () => signature],
+  ])("the reviewed transaction as %s is given to the site", async (_, make) => {
+    expect((await ask(make())).outcome).toBe("given");
+  });
+
+  it.each([
+    ["a transaction object", () => tx(999)],
+    ["bytes", () => raw(tx(999))],
+    ["base58 text", () => bs58.encode(raw(tx(999)))],
+    ["{ signedTransaction }", () => ({ signedTransaction: raw(tx(999)), signature })],
+    ["nothing readable", () => ({ ok: true })],
+    ["nothing", () => undefined],
+  ])("another transaction as %s is withheld", async (_, make) => {
+    expect(await ask(make())).toEqual({ outcome: "withheld", status: ["BLOCKED"] });
+  });
+
+  it("a signature that is not valid for the reviewed transaction is withheld", async () => {
+    expect((await ask({ signature }, { valid: false })).outcome).toBe("withheld");
+  });
+
+  it("signAllTransactions: every result is checked, and none may be missing", async () => {
+    const good = [[raw(MINE), raw(MINE)], { signatures: [signature, signature] }, { signedTransactions: [raw(MINE), raw(MINE)] }];
+    const bad = [[raw(MINE), raw(tx(999))], [raw(MINE)], { signatures: [signature] }, {}];
+    for (const r of good) expect((await ask(r, { many: true })).outcome).toBe("given");
+    for (const r of bad) expect((await ask(r, { many: true })).outcome).toBe("withheld");
+  });
+
+  it("signAllTransactions with the list under `message`, as Phantom documents it, is reviewed one by one; two lists are not readable", async () => {
+    const other = tx(5);
+    const given: unknown[] = [];
+    const make = (d: Deps) => {
+      const p = provider({ request: async (a: unknown) => (given.push(a), [raw(MINE), raw(other)]) });
+      hooked(d).patchProvider(p, "X");
+      return p.request as Fn;
+    };
+    const list = [bs58.encode(raw(MINE)), bs58.encode(raw(other))];
+    const d = approving();
+    await expect(make(d)({ method: "signAllTransactions", params: { message: list } })).resolves.toHaveLength(2);
+    expect(d.review).toHaveBeenCalledTimes(2);
+    expect(given).toEqual([{ method: "signAllTransactions", params: { message: list, messages: undefined } }]);
+    await expect(make(approving())({ method: "signAllTransactions", params: { message: list, messages: list } })).rejects.toBeInstanceOf(PresignRejection);
+    expect(given).toHaveLength(1);
+  });
+
+  it("signAndSendTransaction is already broadcast, so its result is passed on", async () => {
+    expect((await ask({ signature }, { send: true, valid: false })).outcome).toBe("given");
+  });
+});

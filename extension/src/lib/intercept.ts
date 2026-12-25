@@ -9,6 +9,7 @@ import {
   copyList,
   copyOf,
   hasOwn,
+  isSigningName,
   mapList,
   NativeProxy,
   ObjectDefineProperty,
@@ -189,6 +190,11 @@ function hasSigningSurface(p: Record<string, unknown>): boolean {
 const refusal = (what: string) => new PresignRejection(`Presign cannot review requests made through ${what} yet, so it refused this one. Nothing was sent to your wallet.`);
 const refuse = (what: string) => () => promise<never>((_, reject) => reject(refusal(what)));
 
+/** Arguments and request fields that carry what a wallet signs. */
+const PAYLOAD_KEYS = ["message", "messages", "transaction", "transactions"];
+/** Ways to call a wallet by method name next to request(): (method, params) or ({ method, params }). */
+const SEND_METHODS = ["send", "sendAsync"];
+
 /** The first `n` characters of a string (for log text). */
 function clip(s: string, n: number): string {
   let out = "";
@@ -296,6 +302,12 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       if (k === null || !(k in inFlight)) return false;
     }
     return true;
+  }
+
+  /** Whether these bytes, as a message or as a transaction, are part of an approved request whose wallet call is running. */
+  function bytesInFlight(b: Uint8Array): boolean {
+    const t = asTransactionBytes(copyOf(b));
+    return requestKey("MESSAGE", b) in inFlight || (t !== null && requestKey("TRANSACTION", t) in inFlight);
   }
 
   function report(ids: Array<string | undefined>, outcome: ReviewOutcome) {
@@ -832,8 +844,13 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     const keys = ObjectKeys(features);
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
-      if (!startsWith(key, "solana:") || !containsSign(key) || key in REVIEWED_FEATURES) continue;
       const feature = own(features, key);
+      if (!startsWith(key, "solana:")) {
+        const checked = otherFeature(key, feature, wallet, name);
+        if (checked !== feature) setOwn(out, key, checked as Feature);
+        continue;
+      }
+      if (!containsSign(key) || key in REVIEWED_FEATURES) continue;
       const refused: Feature = {};
       if (feature !== null && typeof feature === "object") {
         const props = ObjectKeys(feature);
@@ -844,6 +861,61 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       }
       setOwn(out, key, refused);
     }
+    return out;
+  }
+
+  /** Whether the wallet declares `namespace` as the namespace of another chain (sui, bitcoin, …), or declares any other chain at all (null). */
+  function servesOtherChain(wallet: object, namespace: string | null): boolean {
+    const chains = copyList(ReflectGet(wallet, "chains", wallet));
+    for (let i = 0; i < chains.length; i++) {
+      const c = chains[i];
+      if (typeof c !== "string" || startsWith(c, "solana:")) continue;
+      if (namespace === null || startsWith(c, namespace)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A feature outside "solana:" and "standard:", such as a wallet's own namespace. Some hand out the wallet's injected
+   * Solana provider: it is wrapped like the one on `window`. Signing functions of a wallet that serves only Solana are
+   * refused. Another chain's features are left alone; where a multi-chain wallet does not say which chain a signing
+   * function is for, it is reported and not refused.
+   */
+  function otherFeature(key: string, feature: unknown, wallet: object, name: string | null): unknown {
+    let prefix = "";
+    for (let i = 0; i < key.length; i++) {
+      prefix += key[i];
+      if (key[i] === ":") break;
+    }
+    if (prefix === "standard:" || feature === null || typeof feature !== "object" || servesOtherChain(wallet, prefix)) return feature;
+    const label = name ?? "Wallet";
+    const signing: string[] = [];
+    try {
+      if (looksLikeSolanaProvider(feature)) patchProvider(feature, label);
+      const props = ObjectKeys(feature);
+      for (let i = 0; i < props.length; i++) {
+        const v = field(feature, props[i]);
+        if (typeof v === "function" && isSigningName(props[i])) {
+          if (!weakSetHasValue(patched, v)) push(signing, props[i]);
+        } else if (v !== null && typeof v === "object") {
+          const inner = field(v, "solana");
+          if (looksLikeSolanaProvider(v)) patchProvider(v, label);
+          if (inner !== null && typeof inner === "object" && looksLikeSolanaProvider(inner)) patchProvider(inner, label);
+        }
+      }
+    } catch {
+      // a hostile getter: what could be read is wrapped
+    }
+    if (signing.length === 0) return feature;
+    if (servesOtherChain(wallet, null)) {
+      if (!weakSetHasValue(flagged, feature)) {
+        weakSetAddValue(flagged, feature);
+        reportFn?.(undefined, { status: "UNPROTECTED", method: signing[0], detail: `${label}: "${clip(key, 40)}" does not say which chain it signs for, so requests through it reach the wallet without Presign's review.` });
+      }
+      return feature;
+    }
+    const out: Record<string, unknown> = { ...(feature as Record<string, unknown>) };
+    for (let i = 0; i < signing.length; i++) setOwn(out, signing[i], refuse(`"${clip(key, 40)}" ${signing[i]}()`));
     return out;
   }
 
@@ -1289,9 +1361,10 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         // One snapshot of the site's object, read once: an accessor cannot show Presign one method and the wallet another.
         const a = snapshot(args);
         const methodValue = a ? pin(a, "method") : undefined;
-        const method = typeof methodValue === "string" ? methodValue : "";
+        // A method that is not text (a String object, an array) could still read as one on the wallet's side.
+        const method = typeof methodValue === "string" ? methodValue : methodValue === undefined || methodValue === null ? "" : "sign (not text)";
         if (!a || (method !== "signTransaction" && method !== "signAllTransactions" && method !== "signAndSendTransaction" && method !== "signMessage")) {
-          if (!a || !startsWithSign(method)) return ReflectApply(orig, this, prepend(a ?? args, rest));
+          if (!a || !isSigningName(method)) return ReflectApply(orig, this, prepend(a ?? args, rest));
           return otherSignRequest(this, orig, a, method, paramsOf(a), rest);
         }
         const params = paramsOf(a);
@@ -1312,12 +1385,15 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
           });
         }
         const many = method === "signAllTransactions";
-        const raw = mapList(many ? copyList(pin(params, "messages")) : [pin(params, "message")], forWalletBytes);
+        // Phantom documents the list as `message`; `messages` is the older form. Both at once: not readable.
+        const listed = many && ArrayIsArray(pin(params, "message")) ? "message" : "messages";
+        const ambiguous = many && listed === "message" && pin(params, "messages") !== undefined;
+        const raw = mapList(ambiguous ? [] : many ? copyList(pin(params, listed)) : [pin(params, "message")], forWalletBytes);
         const bytes = mapList(raw, (m) => {
           const b = decode(m);
           return b ? asTransactionBytes(b) : null;
         });
-        const forWallet = { ...a, params: many ? { ...params, messages: mapList(raw, forWalletBytes) } : { ...params, message: forWalletBytes(raw[0]) } };
+        const forWallet = { ...a, params: many ? { ...params, [listed]: mapList(raw, forWalletBytes) } : { ...params, message: forWalletBytes(raw[0]) } };
         const keys = mapList(bytes, (b) => keyOf("TRANSACTION", b));
         const call = () => ReflectApply(orig, this, prepend<unknown>(forWallet, rest));
         if (allInFlight(keys)) return call();
@@ -1327,11 +1403,13 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
           requests: bytes.length ? mapList(bytes, (b, k) => req("TRANSACTION", b, method as ReviewMethod, providerAddress(p), null, label, k + 1, bytes.length)) : [req("UNREADABLE", null, method as ReviewMethod, providerAddress(p), null, label, 1, 1)],
           keys,
           bound: () =>
-            mapList(many ? copyList(own(walletParams(), "messages")) : [own(walletParams(), "message")], (m) => {
+            mapList(many ? copyList(own(walletParams(), listed)) : [own(walletParams(), "message")], (m) => {
               const b = decode(m);
               return b ? asTransactionBytes(b) : null;
             }),
           call,
+          // signAndSendTransaction is broadcast by the wallet: only its input can be held to the review.
+          ...(method === "signAndSendTransaction" ? {} : { verify: (out: unknown) => requestResultProblem(out, bytes, providerAddress(p), many) }),
         });
       },
     );
@@ -1352,7 +1430,6 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       // Every field the wallet might sign is pinned: absent ones as undefined, so a prototype cannot supply them.
       const snap: Record<string, unknown> = method === "signIn" ? ({ ...signInSnapshot(params) } as Record<string, unknown>) : { ...params };
       const payloads: unknown[] = [];
-      const PAYLOAD_KEYS = ["message", "messages", "transaction", "transactions"];
       for (let i = 0; i < PAYLOAD_KEYS.length; i++) {
         const k = PAYLOAD_KEYS[i];
         const v = params[k];
@@ -1367,9 +1444,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       }
       const approvedPayload = (m: unknown) => {
         const b = decode(m);
-        if (!b) return false;
-        const t = asTransactionBytes(copyOf(b));
-        return requestKey("MESSAGE", b) in inFlight || (t !== null && requestKey("TRANSACTION", t) in inFlight);
+        return b !== null && bytesInFlight(b);
       };
       let approved = payloads.length > 0;
       for (let j = 0; approved && j < payloads.length; j++) approved = approvedPayload(payloads[j]);
@@ -1393,7 +1468,24 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     const names = methodNames(p);
     for (let i = 0; i < names.length; i++) {
       const m = names[i];
-      if (startsWithSign(m) && !(m in REVIEWED_METHODS)) wrap(m, () => refuse(`${label}.${m}()`));
+      if (m in REVIEWED_METHODS) continue;
+      if (startsWithSign(m)) wrap(m, () => refuse(`${label}.${m}()`));
+      else if (isSigningName(m)) wrap(m, (orig) => refuseUnlessApproved(orig, `${label}.${m}()`, m[0] === "_"));
+    }
+    for (let i = 0; i < SEND_METHODS.length; i++) {
+      const m = SEND_METHODS[i];
+      wrap(m, (orig) => {
+        const guarded = refuseUnlessApproved(orig, `${label}.${m}()`, false);
+        return function (this: unknown, first: unknown, ...rest: unknown[]) {
+          // send(transaction): what it does with it is not known. A batch of requests: not read one by one.
+          if (ArrayIsArray(first) || copyBytes(first) || (first !== null && typeof first === "object" && typeof field(first, "serialize") === "function")) return ReflectApply(guarded, this, prepend(first, rest));
+          // Read once: the wallet gets the snapshot, so it cannot see another method than the one judged here.
+          const a = snapshot(first);
+          const name = a ? pin(a, "method") : first;
+          const signs = typeof name === "string" ? isSigningName(name) : name !== undefined && name !== null;
+          return ReflectApply(signs ? guarded : orig, this, prepend(a ?? first, rest));
+        };
+      });
     }
     let seen = weakGet(reportedLocked, provider);
     if (!seen) {
@@ -1417,6 +1509,101 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       });
     }
     return !known;
+  }
+
+  /**
+   * A signing method Presign does not review: refused, unless the wallet itself calls it while it carries out an
+   * approved request, with exactly the approved payload (passed on as a copy). A wallet's private helper (`_sign…`)
+   * may also be called during one without a payload Presign can read, so that an approved request does not break.
+   */
+  function refuseUnlessApproved(orig: Fn, what: string, isPrivate: boolean): Fn {
+    return function (this: unknown, ...args: unknown[]) {
+      const found: Array<Uint8Array | null> = [];
+      /** One argument as the wallet gets it; `found` collects the payloads in it (null: something unreadable). */
+      const take = (v: unknown, depth: number): unknown => {
+        if (typeof v === "string") {
+          const b = base58ToBytes(v);
+          if (b && byteCount(b) > 32) push(found, b); // longer than an address
+          return v;
+        }
+        if (v === null || typeof v !== "object") return v;
+        const raw = copyBytes(v);
+        if (raw) {
+          push(found, raw);
+          return copyOf(raw);
+        }
+        if (isView(v)) {
+          push(found, walletTx(v));
+          return v;
+        }
+        if (ArrayIsArray(v) && depth < 3) return mapList(copyList(v), (x) => take(x, depth + 1));
+        if (typeof field(v, "serialize") === "function") {
+          const s = sealTx(v);
+          push(found, s.bytes);
+          return s.forWallet;
+        }
+        const snap = snapshot(v)!;
+        let payload = false;
+        for (let i = 0; i < PAYLOAD_KEYS.length; i++) {
+          const x = pin(snap, PAYLOAD_KEYS[i]);
+          if (x === undefined) continue;
+          payload = true;
+          setOwn(snap, PAYLOAD_KEYS[i], depth < 3 ? take(x, depth + 1) : x);
+        }
+        const params = pin(snap, "params");
+        if (params !== undefined && depth < 3) setOwn(snap, "params", take(params, depth + 1));
+        else if (!payload) push(found, null);
+        return snap;
+      };
+      const forWallet = mapList(args, (a) => take(a, 0));
+      let read = 0;
+      let approved = ObjectKeys(inFlight).length > 0;
+      for (let i = 0; approved && i < found.length; i++) {
+        const b = found[i];
+        if (b === null) approved = isPrivate;
+        else if (!(approved = bytesInFlight(b))) break;
+        else read++;
+      }
+      if (approved && (read > 0 || isPrivate)) return ReflectApply(orig, this, forWallet);
+      return ReflectApply(refuse(what), undefined, []);
+    };
+  }
+
+  /**
+   * What request({ method: "signTransaction" / "signAllTransactions" }) returned, held to the review like the direct
+   * methods: a signed transaction must be the reviewed one, a bare signature must be valid for it. Wallets answer
+   * with either, as bytes, base58 or an object holding them; an answer with neither is withheld.
+   */
+  function requestResultProblem(out: unknown, txs: Array<Uint8Array | null>, address: string | null, many: boolean): string | null | Promise<string | null> {
+    const lists = ["signedTransactions", "transactions", "signatures"];
+    let results: unknown[] | null = many ? null : [out];
+    if (many && ArrayIsArray(out)) results = copyList(out);
+    for (let i = 0; results === null && i < lists.length; i++) {
+      const l = field(out, lists[i]);
+      if (ArrayIsArray(l)) results = copyList(l);
+    }
+    if (results === null || results.length !== txs.length) return CHANGED;
+    const one = (r: unknown, tx: Uint8Array | null): string | null | Promise<string | null> => {
+      if (tx === null) return CHANGED;
+      const inner = field(r, "signedTransaction") ?? field(r, "transaction");
+      const given = inner ?? (r !== null && typeof r === "object" && !toBytes(r) && typeof field(r, "serialize") !== "function" ? field(r, "signature") : r);
+      const b = typeof given === "string" ? base58ToBytes(given) : toBytes(given);
+      if (b && byteCount(b) === 64 && !inner) {
+        const message = transactionMessage(tx);
+        return message ? signatureProblem(message, b, address) : CHANGED;
+      }
+      return signedTxMatches(tx, b ?? serializeTx(given)) ? null : CHANGED;
+    };
+    const list = results;
+    return promise<string | null>((resolve) => {
+      let k = 0;
+      const next = (): void => {
+        if (k === list.length) return resolve(null);
+        const i = k++;
+        settle<string | null>(one(list[i], txs[i]), (bad) => (bad ? resolve(bad) : next()), () => resolve(CHANGED));
+      };
+      next();
+    });
   }
 
   /** Function-valued properties of an object and its prototypes (not Object.prototype). */
@@ -1533,18 +1720,17 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     return n;
   }
 
-  /** The Solana injected-provider interface: an object of another chain's wallet does not have both. */
   /**
    * The Solana injected-provider interface, for an object at a property Presign does not know: batch signing
    * (signAllTransactions / signAndSendAllTransactions) is Solana's, and so is signing transactions or sending them
    * next to a Solana public key or message signing. An EVM provider (request() only) or another chain's wallet
    * without these does not match, so other wallets are not reported as unprotected Solana wallets.
    */
-  const looksLikeSolanaProvider = (o: object) => {
+  function looksLikeSolanaProvider(o: object): boolean {
     const fn = (m: string) => typeof field(o, m) === "function";
     if (fn("signAllTransactions") || fn("signAndSendAllTransactions")) return true;
     return (fn("signTransaction") || fn("signAndSendTransaction")) && (fn("signMessage") || fn("signIn") || field(o, "publicKey") !== undefined);
-  };
+  }
 
   function flagUnknown(o: unknown, where: string): void {
     if (o === null || typeof o !== "object" || weakSetHasValue(patched, o) || weakSetHasValue(flagged, o) || !looksLikeSolanaProvider(o)) return;
