@@ -33,7 +33,7 @@ export function SecurityTimeline({ address }: { address: string }) {
   // Rendered with key={address} by the parent, so state starts fresh per wallet.
   useEffect(() => {
     let cancelled = false;
-    api<{ items: SignatureInfo[] }>(`/api/wallet/history?address=${encodeURIComponent(address)}&limit=15`)
+    api<{ items: SignatureInfo[] }>("/api/wallet/history", { json: { address, limit: 15 } })
       .then((r) => !cancelled && setItems(r.items))
       .catch((e) => !cancelled && setError(e instanceof ApiClientError ? e.message : "History unavailable."));
     return () => {
@@ -54,7 +54,7 @@ export function SecurityTimeline({ address }: { address: string }) {
             <span className="text-xs text-zinc-500">{s.blockTime ? new Date(s.blockTime * 1000).toLocaleString() : `slot ${s.slot}`}</span>
             <span className="font-mono text-xs text-zinc-300">{s.signature.slice(0, 10)}…</span>
             <span className={`text-xs ${TEXT[s.event.kind]}`}>{s.event.label}</span>
-            <Link href={`/transaction?input=${s.signature}&wallet=${address}`} className="text-xs text-sky-300 hover:underline">Analyze</Link>
+            <Link href={`/transaction#input=${s.signature}&wallet=${address}`} className="text-xs text-sky-300 hover:underline">Analyze</Link>
           </div>
           {s.event.evidence.length > 0 && (
             <p className="mt-0.5 break-all text-xs text-zinc-500">{s.event.evidence.join(" · ")}</p>

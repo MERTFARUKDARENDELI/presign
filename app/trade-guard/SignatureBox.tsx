@@ -9,7 +9,7 @@ import { isValidSignature } from "@/lib/validation/schemas";
 /** The link /transaction analyzes on arrival; only a well-formed signature is ever put in it. */
 export function transactionLink(signature: string): string | null {
   const s = signature.trim();
-  return isValidSignature(s) ? `/transaction?input=${encodeURIComponent(s)}` : null;
+  return isValidSignature(s) ? `/transaction#input=${encodeURIComponent(s)}` : null;
 }
 
 /** Paste a perps or prediction-market transaction signature and open its full analysis. */

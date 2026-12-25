@@ -122,7 +122,7 @@ async function executeProposal(s: State, index: bigint, member: Keypair) {
   return send([instruction], [member], lookupTableAccounts);
 }
 
-const link = (q: string) => `${PUBLIC_URL}/verify?q=${encodeURIComponent(q)}`;
+const link = (q: string) => `${PUBLIC_URL}/verify#q=${encodeURIComponent(q)}`;
 
 async function setup() {
   const s = load();

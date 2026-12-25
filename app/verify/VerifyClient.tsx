@@ -2,8 +2,7 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import { FileSearch, Loader2 } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { AiChat } from "@/components/ai/AiChat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +10,7 @@ import { GuardActionReport, GuardOverviewView } from "@/components/guard/GuardVi
 import { PolicyEditor } from "@/components/policy/PolicyEditor";
 import { PageIntro } from "@/components/layout/PageIntro";
 import { EmptyState, LoadingState, Notice } from "@/components/layout/Panel";
+import { keepInAddress, onPageLink } from "@/lib/client/page-link";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { MultisigOverview } from "@/components/multisig/MultisigOverview";
@@ -26,15 +26,11 @@ const EXAMPLES = [
 ];
 
 export default function VerifyClient() {
-  const params = useSearchParams();
-  const router = useRouter();
   const { publicKey } = useWallet();
-  const initial = params.get("q") ?? "";
-  const initialSigner = params.get("signer") ?? "";
-  const [input, setInput] = useState(initial);
-  const [signer, setSigner] = useState(initialSigner);
+  const [input, setInput] = useState("");
+  const [signer, setSigner] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
-  const [request, setRequest] = useState<{ q: string; signer: string; policy: TeamPolicy | null; id: number } | null>(() => (initial ? { q: initial, signer: initialSigner, policy: currentStoredPolicy(), id: 1 } : null));
+  const [request, setRequest] = useState<{ q: string; signer: string; policy: TeamPolicy | null; id: number } | null>(null);
   const [result, setResult] = useState<{ id: number; data: InspectResult | null; error: string | null } | null>(null);
 
   const connected = publicKey?.toBase58() ?? null;
@@ -52,10 +48,19 @@ export default function VerifyClient() {
     }
     setInputError(null);
     setInput(q);
-    const next = new URLSearchParams({ q: q.trim(), ...(s.trim() ? { signer: s.trim() } : {}) });
-    router.replace(`/verify?${next.toString()}`, { scroll: false });
+    keepInAddress("q", q.trim()); // not the member address: a shared link must not say who looked
     setRequest((r) => ({ q: q.trim(), signer: s.trim(), policy: currentStoredPolicy(), id: (r?.id ?? 0) + 1 }));
   }
+
+  // A link like /verify#q=<multisig>%20%237 is inspected immediately.
+  const openLink = useEffectEvent((link: URLSearchParams) => {
+    const q = link.get("q") ?? "";
+    const member = link.get("signer");
+    if (member) setSigner(member);
+    else if (q === request?.q) return keepInAddress("q", q); // Back, to the address run() wrote
+    run(q, member ?? signer);
+  });
+  useEffect(() => onPageLink(["q", "signer"], openLink), []);
 
   useEffect(() => {
     if (!request) return;

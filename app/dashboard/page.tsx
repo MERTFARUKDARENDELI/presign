@@ -59,7 +59,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!request) return;
     let cancelled = false;
-    api<WalletSecurityScan>(`/api/wallet/scan?address=${encodeURIComponent(request.address)}`)
+    api<WalletSecurityScan>("/api/wallet/scan", { json: { address: request.address } })
       .then((s) => {
         if (cancelled) return;
         setResult({ id: request.id, scan: s, error: null });

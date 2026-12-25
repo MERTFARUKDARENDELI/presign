@@ -41,7 +41,7 @@ const ENDPOINTS = [
   { method: "POST", path: "/api/transaction/analyze", body: '{ "input": "<base64 | base58 | signature>", "walletAddress"?: "<signer>", "policy"?: {…} }', does: "Decode, simulate and risk-check a transaction. Squads approvals include the proposal's vault instructions, simulation and authority changes." },
   { method: "POST", path: "/api/multisig/inspect", body: '{ "input": "<Squads link | address | <multisig> #<n>>", "signer"?: "<member>", "policy"?: {…} }', does: "Inspect a proposal without a transaction to sign, a multisig's setup and recent proposals, or a Presign Guard and its scheduled actions." },
   { method: "POST", path: "/api/guard/prepare", body: '{ "kind": "veto" | "execute", "action": "<action>", "signer": "<wallet>" }', does: "Unsigned veto (guardians) or execute (anyone, after the delay) transaction for a Guard action, with a preparedToken; sign it in your wallet, then submit it with that token via /api/transaction/submit." },
-  { method: "GET", path: "/api/token?mint=<mint>", body: "—", does: "Token security signals: authorities, Token-2022 extensions, concentration, age, metadata links." },
+  { method: "POST", path: "/api/token", body: '{ "mint": "<mint>" }', does: "Token security signals: authorities, Token-2022 extensions, concentration, age, metadata links. GET /api/token?mint=<mint> answers the same, but a web address is kept in server logs; a body is not." },
   { method: "GET", path: "/api/health", body: "—", does: "Cluster and configured data sources (no secrets)." },
   { method: "POST", path: "/api/presign/connect", body: '{ "target"?: "https://<dapp>", "name"?: "<label>", "returnUrl"?: "https://<dapp>/<callback>" }', does: "Pre-connect checks before any wallet opens: Presign origin, HTTPS, session, request structure, target domain (unknown is never safe), expiry. Returns a session-bound connection token." },
   { method: "POST", path: "/api/presign/nonce → /connect/verify", body: '{ "walletAddress" } → { "walletAddress", "message", "signature", "nonceToken" }', does: "Wallet ownership: a one-time message that authorizes nothing, verified with ed25519; the nonce is spent." },
@@ -249,7 +249,7 @@ npm run watchtower            # add -- --once for a single cycle (cron)`}</Code>
 • Drift Protocol v2 updateAdmin → H7Pi…7ZgL (NOT controlled by the multisig)
 • CRITICAL: Admin moves outside the multisig
 • HIGH: No time lock
-Verify before signing: https://<your-presign-host>/verify?q=…`}</Code>
+Verify before signing: https://<your-presign-host>/verify#q=…`}</Code>
       </Section>
 
       <Section id="presign-guard" title="Presign Guard (on-chain)">

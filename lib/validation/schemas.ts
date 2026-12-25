@@ -51,6 +51,11 @@ export const historyLimitSchema = z
   .transform((v) => Math.min(Math.max(Number.parseInt(v ?? "20", 10) || 20, 1), 50));
 export const mintAddressSchema = publicKeySchema;
 
+/** Request bodies of the lookups whose query form (?address=, ?mint=) would leave the address in server logs. */
+export const walletRequestSchema = z.object({ address: walletAddressSchema });
+export const walletHistoryRequestSchema = walletRequestSchema.extend({ limit: z.number().int().min(1).max(50).default(20) });
+export const tokenRequestSchema = z.object({ mint: mintAddressSchema });
+
 export const signatureSchema = z
   .string()
   .trim()
