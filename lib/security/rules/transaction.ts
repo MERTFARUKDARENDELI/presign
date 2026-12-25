@@ -213,6 +213,9 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     return into ? sum + m.amount : m.cpi ? sum - m.amount : sum;
   }, 0n);
 
+  /** Wrapped SOL the wallet's own instructions sent to others. */
+  const ownWrapped = moves.filter((m) => m.mint === WSOL_MINT && !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount }));
+
   /**
    * A payout that reaches the wallet and is sent on by an instruction of its own: the wallet ends without it, so no
    * outflow rule sees it. Reported when half of it or more goes on; a
@@ -233,7 +236,8 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
       const paid = ofMint.filter((m) => m.cpi && payoutCalls.has(m.instruction)).reduce((sum, m) => sum + own(m), 0n);
       sent(mint, paid, ofMint.filter((m) => !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount })));
     }
-    const lamports = decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) }));
+    // SOL and wrapped SOL are one asset here: wrapping in between must not hide that a payout went on.
+    const lamports = [...decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) })), ...ownWrapped];
     const keptSol = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n);
     sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n) - fromOtherCalls, lamports);
     return out;
@@ -254,7 +258,7 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     addTo(net, wallet, fee);
     // The wallet's share is what the payout can have given it: not SOL that other calls transferred to it or took.
     total += fee;
-    total -= fromOtherCalls;
+    total += ownWrapped.reduce((sum, m) => sum + m.amount, 0n) - fromOtherCalls;
     for (const c of effects.solChanges) {
       const gain = net.get(c.address) ?? 0n;
       if (isOwn(c.address) || gain <= 0n) continue;

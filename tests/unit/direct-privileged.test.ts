@@ -439,6 +439,20 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
       expect(rated("withdraw", [], { sol: { [W]: "8999995000", [A]: "700000000" }, change: (d) => (d.solTransfers = [send(1, W, A, "700000000"), send(2, VAULT, W, "9000000000", true)]) }).payout).toHaveLength(1);
     });
 
+    it("wrapped SOL that comes and goes beside it does not hide a payout that is sent on", () => {
+      const wsol = (instruction: number, cpi: boolean, source: string, destination: string) => ({ instruction, ...(cpi ? { cpi: true as const } : {}), program: "spl-token" as const, source, destination, authority: W, amountRaw: "9000000000", mint: WSOL, decimals: 9 });
+      const run = (sol: Record<string, string>, transfers: ReturnType<typeof send>[]) =>
+        rated("withdraw", [], {
+          sol,
+          change: (d, e) => {
+            d.solTransfers = transfers;
+            d.tokenTransfers = [wsol(1, true, VAULT, MINE), wsol(2, false, MINE, VAULT)];
+            e.tokenChanges = [token(MINE, W, WSOL, "0"), token(VAULT, POOL_PDA, WSOL, "0")];
+          },
+        }).payout;
+      expect(run({ [W]: "-5000", [A]: "700000000" }, [send(3, W, A, "700000000")])).toHaveLength(1);
+    });
+
     it("SOL another call gives the wallet does not make a redirected payout look like a fee", () => {
       const run = (instruction: number) => rated("withdraw", [], { sol: { [W]: "8999995000", [A]: "700000000" }, change: (d) => (d.solTransfers = [send(instruction, VAULT, W, "9000000000", true)]) }).payout;
       expect(run(1)).toHaveLength(1);
