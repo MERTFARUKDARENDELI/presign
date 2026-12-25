@@ -187,7 +187,7 @@ export function createHandler(apiUrl: string, fetchImpl: Fetch = fetch, policies
       }
       case "presign_check_token": {
         if (!str("mint")) throw new Error("`mint` is required.");
-        const t = await call<{ mint: string; risk: RiskAssessment }>(`/api/token?mint=${encodeURIComponent(str("mint")!)}`);
+        const t = await call<{ mint: string; risk: RiskAssessment }>("/api/token", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mint: str("mint") }) });
         return { gate: gateOf(t.risk), mint: t.mint, ...compactRisk(t.risk) };
       }
       default:

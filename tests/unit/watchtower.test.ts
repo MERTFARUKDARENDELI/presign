@@ -106,7 +106,7 @@ describe("watchtower guard diff and alerts", () => {
     const a = formatGuardAlert({ kind: "guard-action", guard: GUARD, action: "Act1on1111111111111111111111111111111111111", index: "1", status: "Pending", eta: String(1000 + 5 * 3600), memo: "<b>rotate</b>" }, "https://presign.example", 1000, inspection);
     expect(a.text).toContain("Executes in 5h 0m unless a guardian vetoes.");
     expect(a.text).toContain("setAuthority(MintTokens) → H7Pi…7ZgL (NOT controlled by the multisig or guard)");
-    expect(a.text).toContain("Review or veto: https://presign.example/verify?q=Act1on");
+    expect(a.text).toContain("Review or veto: https://presign.example/verify#q=Act1on");
     expect(a.html).not.toContain("<b>rotate</b>");
   });
 });

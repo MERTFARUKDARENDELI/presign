@@ -2,8 +2,7 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import { Activity, Loader2 } from "lucide-react";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,25 +15,23 @@ import { EmptyState, LoadingState, Notice } from "@/components/layout/Panel";
 import { NextSteps } from "@/components/transaction/NextSteps";
 import { CLIENT_CLUSTER } from "@/components/providers/WalletProviders";
 import { DRIFT_EXPLOIT_TXS } from "@/lib/demo/drift";
+import { keepInAddress, onPageLink } from "@/lib/client/page-link";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { api, ApiClientError } from "@/lib/client/api";
 import { MAX_TX_INPUT_LENGTH } from "@/lib/transaction/limits";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
-import { isValidPublicKey } from "@/lib/validation/schemas";
+import { isValidPublicKey, isValidSignature } from "@/lib/validation/schemas";
+
+/** Only the signature of a public transaction stays in the address, never one that is not on chain, or the wallet. */
+const showInAddress = (tx: string) => keepInAddress("input", isValidSignature(tx) ? tx : null);
 
 export default function TransactionClient() {
-  const params = useSearchParams();
   const { publicKey } = useWallet();
-  const initialInput = params.get("input") ?? "";
-  const initialWallet = params.get("wallet") ?? "";
-  const [input, setInput] = useState(initialInput);
-  const [wallet, setWallet] = useState(initialWallet);
+  const [input, setInput] = useState("");
+  const [wallet, setWallet] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
-  // A link like /transaction?input=<sig> analyzes immediately.
-  const [request, setRequest] = useState<{ input: string; wallet: string; policy: TeamPolicy | null; id: number } | null>(() =>
-    initialInput ? { input: initialInput, wallet: initialWallet, policy: currentStoredPolicy(), id: 1 } : null,
-  );
+  const [request, setRequest] = useState<{ input: string; wallet: string; policy: TeamPolicy | null; id: number } | null>(null);
   const [result, setResult] = useState<{ id: number; analysis: TransactionAnalysis | null; error: string | null } | null>(null);
 
   // Prefill the perspective wallet with the connected wallet (render-time adjustment).
@@ -52,8 +49,20 @@ export default function TransactionClient() {
       return;
     }
     setInputError(null);
+    showInAddress(tx.trim());
     setRequest((r) => ({ input: tx.trim(), wallet: w.trim(), policy: currentStoredPolicy(), id: (r?.id ?? 0) + 1 }));
   }
+
+  // A link like /transaction#input=<sig> is analyzed immediately.
+  const openLink = useEffectEvent((link: URLSearchParams) => {
+    const tx = link.get("input") ?? "";
+    const from = link.get("wallet");
+    if (from) setWallet(from);
+    else if (tx === request?.input) return showInAddress(tx); // Back, to the address analyze() wrote
+    setInput(tx);
+    analyze(tx, from ?? wallet);
+  });
+  useEffect(() => onPageLink(["input", "wallet"], openLink), []);
 
   useEffect(() => {
     if (!request) return;

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import VerifyClient from "./VerifyClient";
 
 export const metadata: Metadata = {
@@ -8,9 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function VerifyPage() {
-  return (
-    <Suspense>
-      <VerifyClient />
-    </Suspense>
-  );
+  return <VerifyClient />;
 }

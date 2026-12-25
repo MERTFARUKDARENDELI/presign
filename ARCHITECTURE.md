@@ -170,8 +170,8 @@ configured number of trusted proxy hops (`lib/api/trusted-proxy.ts`), a global d
 | `/api/transaction/status` | GET | — | Signature status |
 | `/api/multisig/inspect` | POST | `inspect` (`lib/multisig/inspect.ts`) | Proposal, multisig or guard (by account kind) |
 | `/api/guard/prepare` | POST | `prepareGuardTransaction` (`lib/guard/prepare.ts`) | Unsigned veto / execute / cancel for the user's wallet |
-| `/api/token` | GET | `lib/token/scanner.ts` | Token risk |
-| `/api/wallet`, `/api/wallet/scan`, `/api/wallet/history` | GET | `lib/wallet/scan.ts`, `lib/solana/history.ts` | Public-address-only wallet tools |
+| `/api/token` | GET, POST | `lib/token/scanner.ts` | Token risk |
+| `/api/wallet`, `/api/wallet/scan`, `/api/wallet/history` | GET, POST (the pages use POST: addresses stay out of request logs) | `lib/wallet/scan.ts`, `lib/solana/history.ts` | Public-address-only wallet tools |
 | `/api/cleanup/prepare`, `/api/cleanup/submit` | POST | `lib/cleanup/*` | Burn / close / revoke (reclaim rent) |
 | `/api/presign/session` | GET, DELETE | `ensureSession` (`lib/presign/tokens.ts`) | Session cookie |
 | `/api/presign/connect` | POST | `createConnection` (`lib/presign/connection.ts`) | Validated connection request, domain analysis |

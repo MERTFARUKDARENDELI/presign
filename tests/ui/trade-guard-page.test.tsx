@@ -46,7 +46,7 @@ describe("the signature box", () => {
     render(<SignatureBox />);
     fireEvent.change(screen.getByLabelText("Transaction signature"), { target: { value: `  ${SIG} ` } });
     fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
-    expect(push).toHaveBeenCalledWith(`/transaction?input=${SIG}`);
+    expect(push).toHaveBeenCalledWith(`/transaction#input=${SIG}`);
   });
 
   it("refuses anything else and says why; nothing is navigated to", () => {

@@ -114,7 +114,7 @@ export default function TradeGuardPage() {
             )}
             <p className="mt-3 text-xs text-zinc-500">{s.source}</p>
             {s.signature && (
-              <Link href={`/transaction?input=${encodeURIComponent(s.signature)}`} className="mt-2 inline-block text-sm text-violet-300 underline underline-offset-4 hover:text-violet-200">
+              <Link href={`/transaction#input=${encodeURIComponent(s.signature)}`} className="mt-2 inline-block text-sm text-violet-300 underline underline-offset-4 hover:text-violet-200">
                 Analyze this transaction live{s.withoutPolicy ? " (the risk rules; your device's policy, if you set one)" : ""}
               </Link>
             )}

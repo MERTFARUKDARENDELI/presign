@@ -144,7 +144,7 @@ export function seenByKeyboard(name: unknown, at: Date) {
 
 export function verifyLink(baseUrl: string, multisig: string, index?: string): string {
   const q = index ? `${multisig} #${index}` : multisig;
-  return `${baseUrl.replace(/\/$/, "")}/verify?q=${encodeURIComponent(q)}`;
+  return `${baseUrl.replace(/\/$/, "")}/verify#q=${encodeURIComponent(q)}`;
 }
 
 /** Formats one event. `inspection` is the full proposal inspection for new proposals, when it could be loaded. */

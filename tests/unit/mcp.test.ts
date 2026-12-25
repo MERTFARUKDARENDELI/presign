@@ -36,9 +36,13 @@ describe("MCP protocol", () => {
   });
 
   it("check_token never maps an incomplete analysis to no_known_risk", async () => {
-    const handle = createHandler("http://x", vi.fn<Fetch>(async () => ok({ mint: "M", risk: risk("SAFE", "PARTIAL") })));
+    const fetchImpl = vi.fn<Fetch>(async () => ok({ mint: "M", risk: risk("SAFE", "PARTIAL") }));
+    const handle = createHandler("http://x", fetchImpl);
     const res = await handle({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "presign_check_token", arguments: { mint: "11111111111111111111111111111111" } } });
     expect((res!.result as { structuredContent: { gate: string } }).structuredContent.gate).toBe("require_human_review");
+    // The mint goes in the body: a query would end up in the server's request log.
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://x/api/token");
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]!.body))).toEqual({ mint: "11111111111111111111111111111111" });
     const complete = createHandler("http://x", vi.fn<Fetch>(async () => ok({ mint: "M", risk: risk("SAFE") })));
     const r2 = await complete({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "presign_check_token", arguments: { mint: "11111111111111111111111111111111" } } });
     expect((r2!.result as { structuredContent: { gate: string } }).structuredContent.gate).toBe("no_known_risk");
