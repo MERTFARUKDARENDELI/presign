@@ -150,6 +150,7 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
     ["placePerpOrder", "authority"],
     ["claim", "claimant"],
     ["openPosition", "funder"],
+    ["registerVoter", "payer"],
     ["liquidUnstake", "getMsolFromAuthority"],
     ["collectFees", "positionAuthority"],
     ["collectFeesV2", "positionAuthority"],
@@ -167,6 +168,13 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
     ["collectProtocolFees", "collectAuthority"],
     ["withdrawProtocolFees", "owner"],
     ["setMaxDeposit", "authority"],
+    ["approve", "payer"],
+    ["registerThing", "authority"],
+    ["sync", "poolOwner"],
+    ["withdraw", "adminAuthority"],
+    ["withdraw", "governanceAuthority"],
+    ["withdraw", "treasuryAuthority"],
+    ["deposit", "superadmin"],
     ["updateUserDelegate", "authority"],
     ["mintTokens", "admin"],
     ["closeVault", "protocolAdmin"],
@@ -183,10 +191,80 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
     expect(r.gate).toBe("block");
   });
 
+  it.each([
+    ["handOver", "newAdmin"],
+    ["deposit", "pendingOwner"],
+    ["sync", "governance"],
+  ])("%s that names a new holder in %s is a hand-over, whatever it is called", async (name, arg) => {
+    expect((await rate(name, "payer", { name: arg, value: ATTACKER })).admin).toEqual(["TX_ADMIN_AUTHORITY_TRANSFER:0:HIGH"]);
+    expect((await rate(name, "payer", { name: arg, value: WALLET })).admin).toEqual([]);
+  });
+
+  it("an everyday call that lets another key act for the wallet needs a human; the wallet's own key does not", async () => {
+    expect((await rate("deposit", "authority", { name: "delegate", value: ATTACKER })).admin).toEqual(["TX_ADMIN_ACTION:0:MEDIUM"]);
+    expect((await rate("deposit", "authority", { name: "delegate", value: WALLET })).admin).toEqual([]);
+  });
+
+  it("an ordinary `owner` argument is no hand-over", async () => {
+    expect((await rate("deposit", "payer", { name: "owner", value: ATTACKER })).admin).toEqual([]);
+  });
+
   it("the evidence names the wallet's key, never a multisig vault", async () => {
     const labels = (await rate("mintTokens", "admin")).risk.evidence.map((e) => e.label).join(" ");
     expect(labels).toContain('your key is the account "admin"');
     expect(labels).not.toContain("multisig");
+  });
+});
+
+describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
+  const MINT = key(60).toBase58();
+  const [VAULT, MINE, THEIRS, POOL_PDA] = [key(61), key(62), key(63), key(64)].map((k) => k.toBase58());
+  type Move = { to: string; amount: string; authority?: string };
+  function rated(name: string, moves: Move[], opts: { sol?: Record<string, string>; owners?: Record<string, string> } = {}) {
+    const ix = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([1]) });
+    const d = decodeTransaction(VersionedTransaction.deserialize(buildTx([ix]).bytes));
+    d.instructions[0].type = `anchor:${name}`;
+    d.undecodedInstructions = [];
+    d.tokenTransfers = moves.map((m) => ({ instruction: 0, cpi: true, program: "spl-token", source: VAULT, destination: m.to, authority: m.authority ?? POOL_PDA, amountRaw: m.amount, mint: MINT, decimals: 6 }));
+    const owners: Record<string, string> = opts.owners ?? { [MINE]: W, [THEIRS]: A };
+    const sol = { [W]: "-5000", ...opts.sol };
+    const effects: TransactionEffects = {
+      source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1, slot: 1, preStateSlot: 1, preStateConsistency: { kind: "EXACT", laterSlot: null, concurrent: [] }, stale: false, blockhashValid: true, feeLamports: "5000",
+      solChanges: Object.entries(sol).map(([address, deltaLamports]) => ({ address, preLamports: "1000000000", postLamports: (1_000_000_000n + BigInt(deltaLamports)).toString(), deltaLamports })),
+      tokenChanges: moves.filter((m) => owners[m.to]).map((m) => ({ tokenAccount: m.to, owner: owners[m.to], mint: MINT, decimals: 6, preRaw: "0", postRaw: m.amount, deltaRaw: m.amount })),
+      accountChanges: [], notes: [],
+    };
+    const r = evaluateTransactionRisk({ decoded: d, effects, wallet: W, effectsStatus: "COMPLETE" });
+    return { payout: r.signals.filter((s) => s.code.startsWith("TX_PAYOUT")).map((s) => `${s.code}:${s.severity}`), gate: gateFor(r.level, r.status, r.signals), risk: r };
+  }
+
+  it.each(["withdraw", "claim", "collectFees", "decreaseLiquidityV2", "closePosition"])("%s paid to another owner needs a human, and the evidence names the receiver", (name) => {
+    const r = rated(name, [{ to: THEIRS, amount: "500" }]);
+    expect(r.payout).toEqual(["TX_PAYOUT_NOT_TO_WALLET:0:MEDIUM"]);
+    expect(r.gate).toBe("require_human_review");
+    expect(r.risk.evidence.map((e) => e.observed).join(" ")).toContain(A);
+  });
+
+  it("SOL released to someone else is caught too", () => {
+    expect(rated("withdraw", [], { sol: { [A]: "700000" } }).payout).toHaveLength(1);
+  });
+
+  it("a receiver whose owner cannot be read is caught when the wallet gains nothing", () => {
+    expect(rated("withdraw", [{ to: THEIRS, amount: "500" }], { owners: {}, sol: { [THEIRS]: "2039280" } }).payout).toHaveLength(1);
+  });
+
+  it("a small gain elsewhere in the transaction does not hide it", () => {
+    expect(rated("withdraw", [{ to: THEIRS, amount: "500" }], { sol: { [W]: "1" } }).payout).toHaveLength(1);
+  });
+
+  it.each([
+    ["withdraw", [{ to: "MINE", amount: "500" }], {}],
+    ["claim", [{ to: "MINE", amount: "500" }, { to: "THEIRS", amount: "5" }], {}],
+    ["collectFees", [], {}],
+    ["withdraw", [], { sol: { [WALLET.toBase58()]: "900000" } }],
+    ["deposit", [{ to: "THEIRS", amount: "500" }], {}],
+  ] as Array<[string, Move[], { sol?: Record<string, string> }]>)("%s: paid to the wallet, nothing to pay, or no payout call: no signal (case %#)", (name, moves, opts) => {
+    expect(rated(name, moves.map((m) => ({ ...m, to: m.to === "MINE" ? MINE : THEIRS })), opts).payout).toEqual([]);
   });
 });
 

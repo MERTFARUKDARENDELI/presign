@@ -1,4 +1,4 @@
-import { findPrivilegedActions } from "@/lib/multisig/privileged";
+import { findPrivilegedActions, toSnake } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
 import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
@@ -105,6 +105,44 @@ function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev
     } else {
       signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} is named like an administrative or settings change made with your key's authority (names state intent). Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
     }
+  }
+}
+
+/** IDL names of calls that pay the caller back (`withdraw`, `claimReward`, `decreaseLiquidityV2`). */
+const PAYOUT_IX = /^(withdraw|claim|collect|harvest|redeem|(liquid_)?unstake|decrease|remove|close)(_|\d|$)/;
+
+/**
+ * A withdrawal or claim this wallet signs should pay this wallet. A dApp can name another receiver in the same
+ * ordinary-looking call, and nothing leaves the wallet itself, so no outflow rule sees it (audit 2026-12-25, AUD-01).
+ * Raised when such a call moves tokens to accounts of someone else and none to the wallet, or when the wallet gains
+ * nothing in the whole transaction while another account does. Not raised without a successful simulation: the
+ * analysis is not complete then.
+ */
+function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects, wallet: string, ownerOf: (tokenAccount: string) => string | null, effSource: "ONCHAIN_RPC" | "SIMULATION", ev: EvFn, signals: RiskSignal[]) {
+  const payouts = [...decoded.instructions, ...decoded.innerInstructions].filter(
+    (i) => i.type.startsWith("anchor:") && PAYOUT_IX.test(toSnake(i.type.slice("anchor:".length))) && i.accounts.some((a) => a.address === wallet && (a.signer || i.parentIndex !== undefined)),
+  );
+  if (payouts.length === 0) return;
+  const { solDelta, tokenDeltas } = walletNetChanges(wallet, effects.solChanges, effects.tokenChanges);
+  const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
+  const walletGains = solDelta + fee > 0n || [...tokenDeltas.values()].some((t) => t.delta > 0n);
+  const othersGain = [
+    ...effects.tokenChanges.filter((t) => t.owner !== wallet && BigInt(t.deltaRaw) > 0n).map((t) => `${t.deltaRaw} raw units of ${t.mint} to ${t.owner ?? t.tokenAccount}`),
+    ...effects.solChanges.filter((c) => c.address !== wallet && BigInt(c.deltaLamports) > 0n).map((c) => `${c.deltaLamports} lamports to ${c.address}`),
+  ];
+  const seen = new Set<number>();
+  for (const call of payouts) {
+    const top = call.parentIndex ?? call.index;
+    if (seen.has(top)) continue;
+    // Tokens released by the program, not the wallet's own tokens handed in (a receipt token on redeem).
+    const released = decoded.tokenTransfers.filter((t) => t.instruction === top && t.cpi === true && t.authority !== wallet && BigInt(t.amountRaw) > 0n);
+    const receivers = released.map((t) => ownerOf(t.destination));
+    const elsewhere = receivers.length > 0 && receivers.every((o) => o !== null && o !== wallet);
+    if (!elsewhere && (walletGains || othersGain.length === 0)) continue;
+    seen.add(top);
+    const observed = elsewhere ? released.map((t, k) => `${t.amountRaw} raw units to ${receivers[k]}`) : othersGain;
+    const id = ev({ source: effSource, label: `Instruction #${top} ${call.programName} ${call.type.slice("anchor:".length)}: who is paid`, observed: observed.join("; ").slice(0, 300), condition: "a withdrawal or claim pays the wallet that signs it" });
+    signals.push({ code: `TX_PAYOUT_NOT_TO_WALLET:${top}`, title: "The payout does not reach your wallet", description: `${call.programName} ${call.type.slice("anchor:".length)} is named like a withdrawal or claim, but in the simulation your wallet is not the one that is paid. Check that you know the receiver.`, severity: "MEDIUM", evidenceIds: [id] });
   }
 }
 
@@ -322,6 +360,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
       statuses.push("PARTIAL");
     } else {
       evaluateEffects(effects, input, ev, signals, statuses, effSource);
+      payoutSignals(decoded, effects, wallet, ownerOf, effSource, ev, signals);
     }
   }
 
