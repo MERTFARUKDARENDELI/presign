@@ -197,17 +197,16 @@ const ID_KEYS = bare({ id: true, requestId: true, type: true, method: true, netw
 /** Fields of such a call that hold an address. */
 const ADDRESS_KEYS = bare({ account: true, address: true, publicKey: true, pubkey: true, signer: true, owner: true, feePayer: true } as Record<string, true>);
 /**
- * Text that could be an encoded transaction (at least 100 bytes): that many characters of base58, base64, base64url or
- * hex and nothing else. White space does not count, because decoders skip it.
+ * Text long enough to be an encoded transaction (at least 100 bytes, so at least as many letters and digits in base58,
+ * base64, hex or a list of byte values). What stands between them does not matter: decoders skip different things, so
+ * no other reading of a long text is trusted here, prose included.
  */
 const ENCODED_TX_LENGTH = 100;
 function couldBeEncoded(v: string): boolean {
   let n = 0;
   for (let i = 0; i < v.length; i++) {
     const c = v[i];
-    if (c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v") continue;
-    if (!((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "+" || c === "/" || c === "-" || c === "_" || c === "=")) return false;
-    n++;
+    if ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9")) n++;
   }
   return n >= ENCODED_TX_LENGTH;
 }
