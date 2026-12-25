@@ -129,6 +129,67 @@ describe("SOL-001 — privileged actions in a plain transaction", () => {
   });
 });
 
+/** Audit 2026-12-25, AUD-01: every IDL-decoded call a wallet signed was an "administrative action" (MEDIUM). */
+describe("AUD-01 — an ordinary call is not an administrative action", () => {
+  const rate = async (name: string, signerName: string, arg?: { name: string; value: PublicKey }) => {
+    const snake = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const idl = { name: "drift", version: "2.150.0", instructions: [{ name, accounts: [{ name: signerName, isMut: true, isSigner: true }, { name: "state", isMut: true, isSigner: false }], args: arg ? [{ name: arg.name, type: "publicKey" }] : [] }] };
+    serve(DRIFT, await withIdl(DRIFT, idl));
+    const r = await analyzeTransaction(buildTx([ixFor(DRIFT, snake, arg?.value ?? null)]).base64);
+    expect(r.decoded.instructions[0].type).toBe(`anchor:${name}`);
+    return { admin: r.risk.signals.filter((s) => s.code.startsWith("TX_ADMIN")).map((s) => `${s.code}:${s.severity}`), gate: r.gate, risk: r.risk };
+  };
+
+  it.each([
+    ["route", "userTransferAuthority"],
+    ["sharedAccountsRoute", "userTransferAuthority"],
+    ["swapV2", "tokenAuthority"],
+    ["swap", "payer"],
+    ["deposit", "authority"],
+    ["withdraw", "owner"],
+    ["placePerpOrder", "authority"],
+    ["claim", "claimant"],
+    ["openPosition", "funder"],
+    ["liquidUnstake", "getMsolFromAuthority"],
+    ["collectFees", "positionAuthority"],
+    ["collectFeesV2", "positionAuthority"],
+    ["claimPositionFee", "owner"],
+    ["updateFeesAndRewards", "payer"],
+  ])("%s signed as %s raises no admin signal", async (name, signer) => {
+    const r = await rate(name, signer);
+    expect(r.admin).toEqual([]);
+    expect(r.gate).toBe("no_known_risk");
+  });
+
+  it.each([
+    ["pause", "authority"],
+    ["updatePerpFeeStructure", "authority"],
+    ["collectProtocolFees", "collectAuthority"],
+    ["withdrawProtocolFees", "owner"],
+    ["setMaxDeposit", "authority"],
+    ["updateUserDelegate", "authority"],
+    ["mintTokens", "admin"],
+    ["closeVault", "protocolAdmin"],
+    ["execute", "upgradeAuthority"],
+  ])("%s signed as %s still needs a human (MEDIUM)", async (name, signer) => {
+    const r = await rate(name, signer);
+    expect(r.admin).toEqual(["TX_ADMIN_ACTION:0:MEDIUM"]);
+    expect(r.gate).toBe("require_human_review");
+  });
+
+  it("an authority handed to another key stays HIGH whatever the signer is called", async () => {
+    const r = await rate("setAuthority", "payer", { name: "newAuthority", value: ATTACKER });
+    expect(r.admin).toEqual(["TX_ADMIN_AUTHORITY_TRANSFER:0:HIGH"]);
+    expect(r.gate).toBe("block");
+  });
+
+  it("the evidence names the wallet's key, never a multisig vault", async () => {
+    const labels = (await rate("mintTokens", "admin")).risk.evidence.map((e) => e.label).join(" ");
+    expect(labels).toContain('your key is the account "admin"');
+    expect(labels).not.toContain("multisig");
+  });
+});
+
 describe("SOL-002 — rent deposits into accounts an unverified program owns", () => {
   const POOL = key(78);
   function rated(owner: string, space: bigint) {

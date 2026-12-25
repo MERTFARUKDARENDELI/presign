@@ -84,13 +84,14 @@ function idlCompletenessCheck(decoded: DecodedTransaction, ev: EvFn, statuses: A
  * Privileged actions the wallet authorizes directly, outside a multisig: an Anchor instruction (named from its
  * program's IDL) that hands an admin / authority / owner role to another key, removes it, or changes protocol
  * settings, signed by this wallet (or, in a program call, given this wallet's account). The same classification as
- * a multisig payload (lib/multisig/privileged.ts), with the wallet as the only controlled key. Built-in authority
- * changes (BPF loader, SPL Token, System) have their own rules above.
+ * a multisig payload (lib/multisig/privileged.ts), with the wallet as the only controlled key, except that the
+ * wallet's signature alone is no sign of privilege: every transaction has it. Built-in authority changes (BPF loader,
+ * SPL Token, System) have their own rules above.
  */
 function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev: EvFn, signals: RiskSignal[]) {
   const involves = (i: DecodedInstruction) =>
     i.type.startsWith("anchor:") && (i.parentIndex === undefined ? i.accounts.some((a) => a.signer && a.address === wallet) : i.accounts.some((a) => a.address === wallet));
-  const actions = findPrivilegedActions(decoded, "", new Set([wallet]), new Set(), involves);
+  const actions = findPrivilegedActions(decoded, "", new Set([wallet]), new Set(), involves, "wallet");
   for (const [i, p] of actions.entries()) {
     if (p.newAuthority !== undefined && p.control === "multisig") continue; // stays with this wallet
     const id = actionEvidence(p, ev);
@@ -102,7 +103,7 @@ function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev
     } else if (p.newAuthority !== undefined) {
       signals.push({ code: `TX_ADMIN_AUTHORITY_TRANSFER:${i}`, title: "Admin authority handed to another key", description: `${what} makes ${p.newAuthority} the new holder of a role your key holds (read from the program's own IDL: names state intent). Whoever holds it controls the program's privileged functions — confirm the new key through a separate channel.`, severity: "HIGH", evidenceIds: [id] });
     } else {
-      signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} changes protocol settings with your key's authority. Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
+      signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} is named like an administrative or settings change made with your key's authority (names state intent). Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
     }
   }
 }

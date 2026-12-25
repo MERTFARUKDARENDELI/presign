@@ -19,6 +19,16 @@ const ADMIN_ACCOUNT = /^(admin|authority|owner|governance|governor|guardian|supe
 /** Administrative (non-transfer) instruction names worth a signer's attention. */
 const ADMIN_IX = /(admin|authority|owner|upgrade|governance|guardian|pause|emergency|whitelist|allowlist|blacklist|oracle|config|param|fee|freeze|migrate|withdraw_(fees|protocol|treasury|insurance))/;
 
+/**
+ * For a plain wallet (no multisig) the signer's IDL name decides less: ordinary DeFi calls name the paying user
+ * `authority`, `owner` or `userTransferAuthority`. Only these names say "privileged role" without doubt.
+ */
+const UNAMBIGUOUS_ADMIN_ACCOUNT = /(^|_)(admin|governance|governor|guardian)$|^(new_)?(upgrade|program|protocol|global|config|freeze|pause|emergency)_authority$/;
+/** Names that change settings or grant rights (`updateUserDelegate`, `setMaxDeposit`), whatever the signer is called. */
+const SETTER_IX = /^(set|update|change|configure|grant|revoke|delegate|assign)_/;
+/** A liquidity provider collecting their own fees, or the permissionless accounting before it; not protocol fees. */
+const OWN_FEES_IX = /^(?!.*(protocol|treasury|insurance|admin|platform|partner|fund))((collect|claim|harvest)_(\w+_)?fees?(_v?\d+)?|update_fees_and_rewards)$/;
+
 const toSnake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 export function controlOf(address: string | null, controlled: ReadonlySet<string>, members: ReadonlySet<string>): AuthorityControl {
@@ -28,7 +38,10 @@ export function controlOf(address: string | null, controlled: ReadonlySet<string
   return "outside";
 }
 
-function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySet<string>, members: ReadonlySet<string>): PrivilegedAction | null {
+/** Whose keys `controlled` holds: a multisig and its vaults, or the one wallet that signs a plain transaction. */
+export type AuthorityHolder = "multisig" | "wallet";
+
+function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySet<string>, members: ReadonlySet<string>, holder: AuthorityHolder): PrivilegedAction | null {
   const base = { origin, programId: ix.programId, programName: ix.programName };
   const f = ix.info;
   switch (ix.type) {
@@ -70,6 +83,14 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
       source: "ANCHOR_IDL",
     };
   }
+  if (holder === "wallet") {
+    // Every transaction is signed by its wallet, so the signature alone says nothing about privilege: a swap or a
+    // deposit is not an administrative action (audit 2026-12-25, AUD-01).
+    const admin = ix.accounts.find((a) => a.address !== null && controlled.has(a.address) && UNAMBIGUOUS_ADMIN_ACCOUNT.test(toSnake(a.name)));
+    const named = (ADMIN_IX.test(snake) || SETTER_IX.test(snake)) && !OWN_FEES_IX.test(snake);
+    if (!admin && !named) return null;
+    return { ...base, kind: "admin-action", action: name, target: null, control: null, authorityField: admin ? `your key is the account "${admin.name}"` : "instruction name", source: "ANCHOR_IDL" };
+  }
   // A call the multisig itself signs is an exercise of its authority, whatever the instruction is named;
   // so is a call whose IDL names its signer as the program's admin or authority.
   const signedByMultisig = ix.accounts.some((a) => a.signer && a.address !== null && controlled.has(a.address));
@@ -86,14 +107,15 @@ export function findPrivilegedActions(
   controlled: ReadonlySet<string>,
   members: ReadonlySet<string>,
   filter: (ix: DecodedInstruction) => boolean = () => true,
+  holder: AuthorityHolder = "multisig",
 ): PrivilegedAction[] {
   const out: PrivilegedAction[] = [];
   for (const ix of decoded.instructions.filter(filter)) {
-    const p = classify(ix, `${originPrefix}instruction ${ix.index}`, controlled, members);
+    const p = classify(ix, `${originPrefix}instruction ${ix.index}`, controlled, members, holder);
     if (p) out.push(p);
   }
   for (const ix of decoded.innerInstructions.filter(filter)) {
-    const p = classify(ix, `${originPrefix}internal call of instruction ${ix.parentIndex ?? "?"}`, controlled, members);
+    const p = classify(ix, `${originPrefix}internal call of instruction ${ix.parentIndex ?? "?"}`, controlled, members, holder);
     if (p) out.push(p);
   }
   return out;
