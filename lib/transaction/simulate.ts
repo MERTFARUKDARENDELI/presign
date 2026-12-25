@@ -280,7 +280,12 @@ export async function fetchExecutedTransaction(signature: string) {
   if (!t.meta || !Array.isArray(t.transaction) || typeof t.transaction[0] !== "string") {
     throw new AppError("RPC_ERROR", "RPC returned an incomplete transaction.");
   }
-  const bytes = Uint8Array.from(atob(t.transaction[0]), (c) => c.charCodeAt(0));
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(t.transaction[0]), (c) => c.charCodeAt(0));
+  } catch {
+    throw new AppError("RPC_ERROR", "RPC returned a transaction that could not be read.");
+  }
   return { bytes, meta: t.meta, slot: t.slot, blockTime: t.blockTime };
 }
 

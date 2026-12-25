@@ -24,7 +24,12 @@ export interface SubmitResult extends SendResult {
  * owner's ed25519 signature is valid. Any mismatch is a SECURITY_BLOCK.
  */
 export async function submitSignedCleanup(signedBase64: string, expectedMessageHash: string, intent: CleanupIntent, beforeSend?: () => Promise<void>): Promise<SubmitResult> {
-  const bytes = Uint8Array.from(atob(signedBase64), (c) => c.charCodeAt(0));
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(signedBase64), (c) => c.charCodeAt(0));
+  } catch {
+    throw new AppError("INVALID_TRANSACTION", "Signed transaction could not be parsed.");
+  }
 
   const hash = await messageHashOf(bytes).catch(() => null);
   if (hash !== expectedMessageHash) {

@@ -88,3 +88,9 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     To publish one, set `status: final` in its front matter and run
     `UPDATE_LEGAL=1 npx vitest run tests/unit/legal.test.tsx`; its page then renders and the footer links it. The
     privacy policy URL is needed for the Chrome Web Store listing (A8-11).
+21. **Gemini backup (a decision).** Production holds a Gemini key back because the paid tier was never confirmed
+    (`/api/health`: `aiBackupHeldBack`), so the backup has never written an explanation there. Either
+    (a) remove the backup: delete `GEMINI_API_KEY` from both Vercel projects, then the code and Google's entry in the
+    privacy texts in one PR (recommended: explanations are optional, never change a verdict, and one provider fewer
+    receives users' findings); (b) use it: enable billing on the key's Google project, set `GEMINI_PAID_TIER=true`,
+    redeploy, check `/api/ai/diagnose`, and keep Google in the privacy texts; or (c) leave it off and delete only the key.

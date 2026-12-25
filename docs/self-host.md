@@ -14,6 +14,10 @@ curl -s http://localhost:3000/api/health
 node scripts/ops/smoke.mjs https://presign.example.internal   # the production profile: every setting below in place
 ```
 
+The web image has a Docker health check: `docker ps` shows `healthy` while the server answers. Docker only reports it.
+Restarting an unhealthy container is up to your orchestrator. It says nothing about settings: use `/api/health` and
+`smoke.mjs` for those.
+
 Put TLS in front (a reverse proxy or load balancer). Every security check assumes HTTPS, and the cookies are
 `Secure`. Settings are passed at run time (`--env-file`). None is built into the image, and `.dockerignore` keeps
 environment files out of the build.
@@ -55,6 +59,9 @@ docker build -f Dockerfile.watchtower -t presign-watchtower .
 docker run -d --name watchtower -v watchtower-data:/data -e WATCH_DB=/data/watchtower.db \
   -e PRESIGN_API_URL=https://presign.example.internal -e TELEGRAM_BOT_TOKEN=… presign-watchtower
 ```
+
+Watchtower serves no port, so its image has no health check. Watch its log instead: it writes a `cycle.done` line on every
+poll (`POLL_SECONDS`, 30 by default) and exits on a fatal error, so run it with a restart policy.
 
 Run exactly one Watchtower per bot token. Keep `/data` on a volume, and back it up (`docs/ops/backups.md`).
 

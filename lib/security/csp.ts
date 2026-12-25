@@ -9,17 +9,18 @@
  * script without it, no eval outside development. Styles may be inline (UI
  * components set style attributes; a nonce would disable that, and styles
  * cannot run code). The only other hosts are the public Solana RPC endpoints
- * the wallet adapter uses for cluster detection, and the local websocket of the
- * Android Mobile Wallet Adapter.
+ * the wallet adapter uses for cluster detection and, for an Android browser
+ * only, the local websocket a mobile wallet listens on (`localWebsocket`: the
+ * Mobile Wallet Adapter picks a random port, so no single port can be named).
  */
-export function buildCsp(nonce: string, isDev: boolean): string {
+export function buildCsp(nonce: string, isDev: boolean, localWebsocket = isDev): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*",
+    `connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com${localWebsocket ? " ws://localhost:*" : ""}`,
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",
