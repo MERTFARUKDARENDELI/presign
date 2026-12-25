@@ -22,7 +22,20 @@ describe("Content Security Policy", () => {
   });
 
   it("the page may talk only to itself and the public Solana RPC the wallet adapter uses", () => {
-    expect(directive(buildCsp("n", false), "connect-src")).toBe("connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*");
+    expect(directive(buildCsp("n", false), "connect-src")).toBe("connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com");
+  });
+
+  it("only an Android browser may open the local websocket a mobile wallet listens on (AUD-18)", () => {
+    const sources = (userAgent?: string) => {
+      const request = new NextRequest("https://presign-app.vercel.app/verify", userAgent ? { headers: { "user-agent": userAgent } } : undefined);
+      return directive(proxy(request).headers.get("content-security-policy")!, "connect-src").split(" ");
+    };
+    expect(sources("Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36")).toContain("ws://localhost:*");
+    for (const other of [
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1",
+      undefined,
+    ]) expect(sources(other).join(" ")).not.toMatch(/localhost/);
   });
 
   it("allows exactly the endpoints the wallet context is given (plan A5-01: Solana 1.0 renamed the mainnet host)", () => {

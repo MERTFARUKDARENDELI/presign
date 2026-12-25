@@ -19,4 +19,8 @@ ENV NODE_ENV=production
 USER node
 EXPOSE 3000
 STOPSIGNAL SIGTERM
+# Any answer below 500 counts: with every client on one budget (no PRESIGN_TRUSTED_PROXY_HOPS) other traffic can get the
+# check a 429, and a server that says so is running. The image has no curl.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"]

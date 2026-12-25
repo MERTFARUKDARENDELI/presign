@@ -164,6 +164,13 @@ describe("submitSignedCleanup — prepared = signed = sent", () => {
     expect(sendCalls()[0][1]).toEqual([b64, expect.anything()]);
   });
 
+  it("refuses text that is not base64 as an invalid transaction, not as an internal error", async () => {
+    const err = await settle(submitSignedCleanup("not base64!", await confirmedHash(), intent)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("INVALID_TRANSACTION");
+    expect(sendCalls()).toHaveLength(0);
+  });
+
   it("blocks a signed transaction that differs from the prepared one (message hash mismatch)", async () => {
     const other = buildTx([createBurnCheckedInstruction(WALLET_ATA, MINT, WALLET, 999_999n, 6), createCloseAccountInstruction(WALLET_ATA, WALLET, WALLET)]);
     await expectBlocked(submitSignedCleanup(signedBase64(other.tx, OWNER), await confirmedHash(), intent));

@@ -59,6 +59,11 @@ describe("transactions newer than v0 (mainnet now carries v1)", () => {
     });
     await expect(analyzeTransaction("5".repeat(88))).rejects.toMatchObject({ code: "RPC_ERROR" });
   });
+
+  it("an RPC answer whose transaction is not base64 is an RPC error, not an internal one", async () => {
+    rpc.mockImplementation((async () => ({ result: { slot: 1, blockTime: null, meta: {}, transaction: ["not base64!", "base64"] }, source: "helius", fallbackUsed: false })) as never);
+    await expect(analyzeTransaction("5".repeat(88))).rejects.toMatchObject({ code: "RPC_ERROR" });
+  });
 });
 
 

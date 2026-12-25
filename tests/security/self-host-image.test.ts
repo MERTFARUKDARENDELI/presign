@@ -69,6 +69,11 @@ describe("self-host image (plan A3-20)", () => {
     for (const p of secretLike) expect(docker, `.gitignore ${p}`).toContain(`**/${p.replace(/^\/+|\/+$/g, "").replace(/^\*\*\//, "")}`);
   });
 
+  it("reports its own health: the server answers, whatever /api/health says about settings or rate limits", () => {
+    expect(web).toMatch(/^HEALTHCHECK [^\n]*\\\r?\n +CMD \["node", "-e", "fetch\('http:\/\/127\.0\.0\.1:3000\/api\/health'\)[^\n]*r\.status < 500/m);
+    expect(read(".github/workflows/ci.yml")).toMatch(/docker inspect -f '\{\{\.State\.Health\.Status\}\}' presign/);
+  });
+
   it("CI builds the image and checks it starts and serves its pages", () => {
     const ci = read(".github/workflows/ci.yml");
     expect(ci).toMatch(/self-host:[\s\S]*docker build -t presign-self-host:ci \.[\s\S]*node scripts\/ops\/smoke\.mjs http:\/\/localhost:3000 --profile basic/);
