@@ -89,7 +89,7 @@ describe("A5-01 — mainnet and mainnet-beta are the same cluster", () => {
     vi.resetModules();
     vi.stubEnv("NEXT_PUBLIC_SOLANA_CLUSTER", "testnet");
     expect((await import("@/components/providers/WalletProviders")).CLIENT_CLUSTER_VALID).toBe(false);
-  });
+  }, 60_000); // loads the whole wallet module graph twice; vitest's default of 5 s is too short under full-suite load
 
   it("people are shown Solana's current name", () => {
     expect(clusterLabel("mainnet-beta")).toBe("mainnet");

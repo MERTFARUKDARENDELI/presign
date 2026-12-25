@@ -1,6 +1,6 @@
 # Presign — Development roadmap
 
-Last updated: 2026-12-03. Source: the founders' master plan v1.0 of 2026-11-30 (24 stages, 295 items,
+Last updated: 2026-12-25. Source: the founders' master plan v1.0 of 2026-11-30 (24 stages, 295 items,
 `A<stage>-<n>` ids), which lives **locally** in `docs/internal/presign-master-plan.md` (excluded from git; share it
 privately). This file is the public, engineering-level summary; when it and the plan disagree, ask the plan's owner
 and fix this file. Current state: [PROJECT_STATUS.md](PROJECT_STATUS.md). How the code is built:
@@ -22,7 +22,7 @@ founder's review).
 | A2 | Domain and trust anchor | A2-04 signed approvals and A2-06 hostile-origin e2e merged. A2-01/02/03/05 wait on the domain purchase |
 | A3 | Product foundation | Doable items merged (A3-01, 09–14, 17, 19, 20, 22). A3-02..08, 15, 16, 18, 21 wait on ADR-004 (database) or A4 |
 | A4 | Company, legal, compliance | Drafts and retention merged; lawyer / accountant decisions with the owner |
-| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 merged to `main` (PR #21, `51b3d1a`, 2026-12-03); A5-04..A5-14 next |
+| **A5** | **Solana network compatibility, dependencies** | **In progress:** A5-01, A5-02, A5-03 merged to `main` (PR #21, `51b3d1a`, 2026-12-03); A5-13 in PR #49; the rest of A5-04..A5-14 not started |
 | A6–A23 | See §4–§6 | Not started (a few items exist partly in code; the plan marks them `DOĞRULA` / `TAMAMLA`) |
 
 ---
@@ -33,25 +33,28 @@ In order. P0 items block users or production safety.
 
 1. **P0 — Production extension approvals. Done 2026-12-04.** The owner set a key per project in Vercel, PR #26
    pinned the public keys, and on `cc309d9` both sites report `approvalSigning: "configured"` with a green
-   post-deploy run. Remaining: the manual extension check on production, part of A8-02.
+   post-deploy run. The production extension accepted real approvals with Phantom on 2026-12-06/07; the other wallets
+   are A8-02.
    (`docs/ops/manual-follow-up.md` item 14)
-2. **P0 — Protect `main`.** Branch protection with required checks (`web`, `audit`, `guard`, `extension-e2e`,
+2. **P0 — Protect `main`.** Still open on 2026-12-25. Branch protection with required checks (`web`, `audit`,
+   `guard`, `extension-e2e`,
    `self-host`) and CODEOWNERS review; ideally deploys gated on CI (A1-02, manual-follow-up item 6). Two developers
    pushing in parallel makes this urgent.
 3. **A5-01..A5-03 are in `main`.** Merged through
    [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`), by the
-   owner's decision before the other founder's review; these handoff documents follow with PR #20. A5-04..A5-14 come
-   in later PRs from `main` (the plan rule: one stage per PR, stacked when needed).
+   owner's decision before the other founder's review. A5-13 is in PR #49; the rest of A5-04..A5-14 come in later PRs
+   from `main` (the plan rule: one stage per PR, stacked when needed).
 4. **Dependabot triage:** #19 TypeScript 7.0.2 (fails the web job — investigate or close), #13 / #14 Guard test
    crates (fail the Guard job — likely API changes in solana-message 6 / solana-keypair 4), #12 anchor-lang 1.2.2,
-   #15 npm minor/patch group, #16 Anthropic SDK 1.x (major: check `lib/ai/client.ts`), #17 `@types/node` 26,
-   #18 ESLint 10. One PR at a time; `npm run audit:gate` after each.
+   #46 npm minor/patch group (Next.js 16.5.1 among them; replaces #15), #47 GitHub Actions, #16 Anthropic SDK 1.x
+   (major: check `lib/ai/client.ts`), #17 `@types/node` 26, #18 ESLint 10. One PR at a time; `npm run audit:gate`
+   after each.
 5. **Founder decisions that unblock engineering:** approve or amend ADR-001..004; ADR-004 unblocks the whole account /
    organization / API-key / billing stack (A3-02 → A3-03..08 → A20).
 6. **Domain (A2-01)** → DNS/CT monitoring (A2-02), canonical origin and 308s (A2-03), new origins in the extension
    with old ones kept during the move (A2-05) → prerequisite for the Chrome Web Store (A8-11).
 7. **Guard devnet upgrade** to the current veto rule (owner approval; run the demo again afterwards).
-8. Close PR #4 (already contained in `main`) and prune stale branches / worktrees (manual-follow-up item 13).
+8. Prune stale branches / worktrees (manual-follow-up item 13).
 
 ---
 
@@ -171,6 +174,7 @@ NFT decoders, agent gate, SDK; Q2 2027 → co-signer pilot, mobile prototype.
 ## 8. Not in the plan (flagged)
 
 - **"Presign Trade Guard"** (perps and prediction-market orders) was built on 2026-12-02/03 for the Solana Perps &
-  Prediction Markets hackathon on branch `hackathon/trade-guard`; it has no plan item yet. It is a separate module
+  Prediction Markets hackathon and merged on 2026-12-06 (PR #39, live on both sites); it has no plan item yet.
+  It is a separate module
   (`lib/trade/`, `lib/security/rules/trade.ts`, `lib/policy/trading.ts`) and does not change the gate semantics.
   Whether it stays in the product after the hackathon is for both founders to decide.

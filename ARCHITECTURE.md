@@ -1,9 +1,7 @@
 # Presign — Architecture
 
-Snapshot of the code at `026703a` (branch `plan/a5-network-compat`, 2026-12-02). The three A5 commits on top of
-`e5bed08` (A5-01 mainnet naming, A5-02 CPI call tree, A5-03 v1 limits) were **merged into `main` through PR #21 on
-2026-12-03** (merge commit `51b3d1a`). Where this document and the code disagree, the code wins; fix the document in the
-same PR.
+Written from the code at `026703a` (2026-12-02); Trade Guard, versions, deployments and test figures brought up to
+`ce6340c` on 2026-12-25. Where this document and the code disagree, the code wins; fix the document in the same PR.
 
 Contents: 1 Tech stack · 2 System overview · 3 Deployments · 4 Frontend · 5 Backend and API · 6 Analysis pipeline ·
 7 Squads multisig inspection · 8 Secure Connect and the pre-sign review · 9 Browser extension · 10 AI layer ·
@@ -22,7 +20,7 @@ Versions are the ranges in `package.json`; "locked" is what `package-lock.json` 
 | Technology | Version | Used for |
 |---|---|---|
 | Node.js | `>=24` (`engines`); Docker images `node:24.22.3-slim` (pinned by digest) | Runtime for Next.js, Watchtower, MCP, scripts. Watchtower/MCP run `.ts` directly (type stripping) |
-| Next.js | `16.4.5` (App Router, Turbopack) | Pages and API routes (`app/`), `proxy.ts` for CSP nonce and canonical-origin redirect |
+| Next.js | `16.4.5` (App Router, Turbopack; Dependabot PR #46 to 16.5.1 open) | Pages and API routes (`app/`), `proxy.ts` for CSP nonce and canonical-origin redirect |
 | React / React DOM | `19.2.8` | UI |
 | TypeScript | `^5` (locked 5.9.3; Dependabot PR #19 to 7.0.2 fails CI) | Everything except the Guard program |
 | Tailwind CSS | `^4` (`@tailwindcss/postcss`) + `tw-animate-css` | Styling |
@@ -31,7 +29,7 @@ Versions are the ranges in `package.json`; "locked" is what `package-lock.json` 
 | @solana/web3.js | `^1.99.0` (v1, deliberately; `@solana/kit` migration is plan A5-09) | Transactions, messages, RPC types |
 | @solana/spl-token | `^0.4.15` | SPL Token / Token-2022 layouts |
 | @solana/wallet-adapter-base / -react | `^0.9.28` / `^0.15.40` | Wallet connection in the web app (Wallet Standard discovery, `wallets={[]}`) |
-| @anthropic-ai/sdk | `^0.131.0` (Dependabot PR #16 to 1.10.0 open) | Claude explanations and the chat agent |
+| @anthropic-ai/sdk | `^0.131.0` (Dependabot PR #16 to 1.x open) | Claude explanations and the chat agent |
 | Google Gemini | REST (`generativelanguage.googleapis.com`), no SDK | Backup explainer for pre-sign reviews only |
 | @noble/curves | `^2.4.0` | Ed25519 (approval-confirmation signatures, signature checks) |
 | bs58, buffer | `^6` | Encoding |
@@ -103,7 +101,7 @@ wallet keys anywhere.
 | Watchtower (Railway) | project `presign-watchtower`, `Dockerfile.watchtower` | asks `PRESIGN_API_URL` (last seen: devnet instance) | Telegram bot `@presign_watchtower_bot`; redeploys from `main` |
 | Staging | planned Vercel project `presign-staging` (`PRESIGN_ENVIRONMENT=staging`) | — | Not created yet (owner, A3-01) |
 
-Live `/api/health` on 2026-12-04 (both sites, commit `cc309d9`): helius true, AI `CONFIGURED`, `aiBackup` false
+Live `/api/health` on 2026-12-25 (both sites, commit `ce6340c`): helius true, AI `CONFIGURED`, `aiBackup` false
 (held back: `GEMINI_PAID_TIER` not set), session secret set, shared store configured and reachable,
 `singleUse: "shared"`, `approvalSigning: "configured"`, `canonicalOrigin: null`. See `PROJECT_STATUS.md`.
 
@@ -125,7 +123,8 @@ token data (`RUGCHECK_API_KEY`, `RUGCHECK_DISABLED`), Guard (`NEXT_PUBLIC_GUARD_
 
 Next.js App Router. Server components by default; interactive parts are `*Client.tsx` client components.
 Wallet connection: `components/providers/WalletProviders.tsx` (wallet-adapter with Wallet Standard discovery, so
-Phantom / Solflare / Backpack appear when installed; only Phantom has been exercised for real, on devnet).
+Phantom / Solflare / Backpack appear when installed; only Phantom has been exercised for real: devnet, and
+one mainnet transaction through the extension).
 
 | Route | File | Purpose |
 |---|---|---|
@@ -138,6 +137,7 @@ Phantom / Solflare / Backpack appear when installed; only Phantom has been exerc
 | `/dashboard` | `components/dashboard/*` | Wallet dashboard: assets, token risk, security timeline (per tab), history |
 | `/extension/review` | `app/extension/review/ExtensionReviewClient.tsx` | The review page the browser extension opens before the wallet |
 | `/docs`, `/rules` | `app/docs/page.tsx`, `app/rules/page.tsx` | API / gate / MCP / Watchtower / policy docs; rule catalog from `lib/security/catalog.ts` |
+| `/trade-guard` | `app/trade-guard/` | Trade Guard demo scenarios with their verdict before and now; no wallet |
 | `/terms`, `/privacy`, `/privacy/kvkk` | `app/terms`, `app/privacy` | Legal texts from `lib/legal/texts.generated.ts`; 404 while `status` is not `final` |
 
 Key components: `components/presign/SigningReview.tsx` (the evidence-first review and the Cancel / Sign /
@@ -231,7 +231,7 @@ input (base64 / base58 bytes or a signature)        lib/transaction/input.ts  pa
 - **Signals** have a code, a
   severity, a category and evidence (source such as `ONCHAIN_RPC`, observed value, rule); for example
   `TX_UNLIMITED_APPROVAL`, `TX_CPI_DEPTH_UNVERIFIED`. Authority changes use
-  `MS_AUTHORITY_LEAVES_MULTISIG` / `_TO_SINGLE_KEY` / `_REMOVED` / `_INTERNAL` / `_TO_GUARD`. About 125 rules are
+  `MS_AUTHORITY_LEAVES_MULTISIG` / `_TO_SINGLE_KEY` / `_REMOVED` / `_INTERNAL` / `_TO_GUARD`. 147 rules are
   catalogued in `lib/security/catalog.ts` and rendered at `/rules`.
 - **Machine gate** (`gateFor`): HIGH/CRITICAL → `block`; MEDIUM, UNKNOWN, not COMPLETE, or a LOW signal listed in
   `LOW_SIGNALS_NEEDING_REVIEW` → `require_human_review`; otherwise `no_known_risk`. Overviews of a multisig's or a
@@ -501,6 +501,9 @@ lib/
   solana/             RPC client (limits, breaker), cluster config, accounts, DAS, history, send, wallet
   squads/             Squads v4 constants, Borsh, decoders, PDAs
   token/, wallet/     original token and wallet scanners
+  trade/              Trade Guard: order decoders (Jupiter Perps and Prediction, Phoenix, DFlow), price references
+                      (signed Pyth price, Doves oracle account), order summary; rules in security/rules/trade.ts,
+                      phoenix-flows.ts and dflow-flows.ts, limits in policy/trading.ts
   transaction/        input, limits, decoder, CPI tree, Token-2022, offline signers, simulate, effects,
                       analyze, submit, submissions (idempotent relays), explain
   validation/         zod schemas
@@ -510,7 +513,8 @@ guard/                Anchor workspace: programs/presign-guard (lib.rs, tests/gu
 watchtower/           alerting service (§13)
 mcp/                  MCP server (§14)
 scripts/              audit gate, extension build/package, e2e (local runner, mock RPC, no-network shim),
-                      ops (approval key, smoke), devnet Guard demo, research (census, hash check)
+                      ops (approval key, smoke), devnet Guard demo, Trade Guard and MCP agent demos,
+                      research (census, hash check)
 tests/                unit, integration, security, ui, extension, fixtures (real mainnet / devnet bytes),
                       helpers, stubs, setup.ts
 docs/                 adr/, api/, guides/, legal/, ops/, product/, research/, security/, status/, business/,
@@ -547,13 +551,13 @@ Most critical functions (change only with tests and the matching skill loaded):
 
 ## 20. Testing architecture
 
-- Vitest (`vitest.config.mts`, setup `tests/setup.ts`): 1,442 tests in 105 files pass on `026703a` (2026-12-02,
-  local, ~18 s). No network: RPC mocked at the edge; `scripts/e2e/no-network.mjs` can prove it.
+- Vitest (`vitest.config.mts`, setup `tests/setup.ts`): 1,883 tests in 126 files pass (2026-12-25,
+  local). No network: RPC mocked at the edge; `scripts/e2e/no-network.mjs` can prove it.
 - Security tests guard the architecture itself: route inputs and envelope, outbound hosts, claims, invisible
   characters, no server signing, log redaction, CSP, cluster config, Claude hooks.
 - Drift fixtures are real mainnet bytes; Squads and Guard discriminators are recomputed from names in tests.
 - Extension e2e in real Chrome (`scripts/extension-e2e.mjs`, isolated by `scripts/e2e/local.mjs` with a mock RPC and
-  fake wallets): 96/96 checks locally on 2026-12-01; a CI job runs it headless.
+  fake wallets): 105/105 checks locally on 2026-12-06; a CI job runs it headless.
 - Guard: 11 LiteSVM tests (`cargo test -p presign-guard`), IDL checked against the TS codec.
 - Mutation testing (Stryker, `npm run test:mutation`, not in CI) over `lib/security/**` and `lib/agent/gate.ts`;
   property tests (fast-check), e.g. on the CPI call tree.
