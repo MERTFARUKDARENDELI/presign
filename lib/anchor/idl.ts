@@ -7,7 +7,9 @@ import { BorshReader, hex } from "@/lib/squads/borsh";
  * authority: it names the instruction and its arguments, it does not prove
  * what the program does. Arguments are decoded in order until a type is not
  * understood; everything after that stays null and the result is marked
- * incomplete — values are never guessed.
+ * incomplete — values are never guessed. Bytes left after the last argument
+ * make it incomplete too: the program receives them, and the IDL does not
+ * say what they mean (an outdated IDL, or one that hides an argument).
  */
 
 type IdlType =
@@ -59,8 +61,10 @@ export interface AnchorDecodedInstruction {
   name: string;
   accountNames: string[];
   args: AnchorArg[];
-  /** False when some arguments could not be decoded (unsupported type or short data). */
+  /** False when some arguments could not be decoded (unsupported type or short data), or bytes were left over. */
   complete: boolean;
+  /** Bytes after the last argument, when every argument was read; 0 otherwise. */
+  undescribedBytes: number;
 }
 
 const MAX_DEPTH = 4;
@@ -180,5 +184,6 @@ export function decodeAnchorInstruction(idl: AnchorIdl, index: Map<string, IdlIn
     }
     args.push({ name: a.name, type: typeName(a.type), value });
   }
-  return { name: def.name, accountNames: flattenAccounts(def.accounts), args, complete };
+  const undescribedBytes = complete ? r.remaining : 0;
+  return { name: def.name, accountNames: flattenAccounts(def.accounts), args, complete: complete && undescribedBytes === 0, undescribedBytes };
 }

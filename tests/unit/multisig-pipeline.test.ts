@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { PublicKey, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearIdlCache, idlAddress, parseIdlAccount } from "@/lib/anchor/source";
+import { gateFor } from "@/lib/agent/gate";
+import { clearIdlCache, enrichWithAnchorIdl, idlAddress, parseIdlAccount } from "@/lib/anchor/source";
 import { decodeAnchorInstruction, indexIdl, type AnchorIdl } from "@/lib/anchor/idl";
 import { briefSourceFromAnalysis, buildSignerBrief } from "@/lib/multisig/brief";
 import { rpcCall } from "@/lib/solana/client";
@@ -18,6 +19,7 @@ import { evaluateTransactionRisk, rentExemptMinimum } from "@/lib/security/rules
 import { analyzeTransaction } from "@/lib/transaction/analyze";
 import { decodeTransaction } from "@/lib/transaction/decoder";
 import { bytesToBase64 } from "@/lib/transaction/input";
+import type { TransactionEffects } from "@/lib/transaction/types";
 import drift from "../fixtures/drift-2026-04-01.json";
 import { buildTx, key, WALLET } from "../helpers/fixtures";
 
@@ -313,6 +315,41 @@ describe("Anchor IDL decoding", () => {
     const d = decodeAnchorInstruction(idl, indexIdl(idl), data)!;
     expect(d.complete).toBe(false);
     expect(d.args.map((a) => a.value)).toEqual(["5", null, null]);
+  });
+
+  // Found while fixing AUD-01 (2026-12-25): the program receives these bytes, and the decode was called complete.
+  it("bytes after the last argument make the decode incomplete, and the arguments stay readable", () => {
+    const exact = updateAdmin(ATTACKER_ADMIN);
+    expect(decodeAnchorInstruction(DRIFT_IDL, index, exact)).toMatchObject({ complete: true, undescribedBytes: 0 });
+    for (const extra of [[0], [1, 2, 3], Array.from({ length: 32 }, () => 7)]) {
+      const d = decodeAnchorInstruction(DRIFT_IDL, index, Uint8Array.from([...exact, ...extra]))!;
+      expect(d).toMatchObject({ complete: false, undescribedBytes: extra.length });
+      expect(d.args).toEqual([{ name: "admin", type: "publicKey", value: ATTACKER_ADMIN }]);
+    }
+    // Also when the IDL names no argument at all; short data stays incomplete without a count.
+    const bare = { instructions: [{ name: "ping", accounts: [], args: [] }] } as unknown as AnchorIdl;
+    expect(decodeAnchorInstruction(bare, indexIdl(bare), sha8("global:ping"))).toMatchObject({ complete: true, undescribedBytes: 0 });
+    expect(decodeAnchorInstruction(bare, indexIdl(bare), Uint8Array.from([...sha8("global:ping"), 9]))).toMatchObject({ complete: false, undescribedBytes: 1 });
+    expect(decodeAnchorInstruction(DRIFT_IDL, index, exact.subarray(0, 20))).toMatchObject({ complete: false, undescribedBytes: 0 });
+  });
+
+  it("such an instruction makes the analysis PARTIAL, says why, and stops automated signers", async () => {
+    const run = async (extra: number[]) => {
+      clearIdlCache();
+      serve({ accounts: new Map([[await idlAddress(DRIFT), { data: idlAccount(DRIFT_IDL), owner: DRIFT }]]) });
+      const ix = new TransactionInstruction({ programId: new PublicKey(DRIFT), keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([...updateAdmin(WALLET.toBase58()), ...extra]) });
+      const decoded = decodeTransaction(VersionedTransaction.deserialize(buildTx([ix]).bytes));
+      await enrichWithAnchorIdl(decoded);
+      const effects: TransactionEffects = { source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1_000, slot: 101, preStateSlot: 100, stale: false, blockhashValid: true, feeLamports: "5000", solChanges: [], tokenChanges: [], accountChanges: [], notes: [] };
+      return evaluateTransactionRisk({ decoded, effects, wallet: WALLET.toBase58(), effectsStatus: "COMPLETE" });
+    };
+    const named = (r: Awaited<ReturnType<typeof run>>) => r.evidence.find((e) => e.label === "Instructions named only from an IDL")?.observed;
+    const exact = await run([]);
+    expect([named(exact), exact.status]).toEqual([undefined, "COMPLETE"]);
+    const r = await run([1, 2, 3]);
+    expect(named(r)).toBe("anchor:updateAdmin (3 byte(s) the IDL does not describe)");
+    expect(r.status).toBe("PARTIAL");
+    expect(gateFor(r.level, r.status, r.signals)).toBe("require_human_review");
   });
 
   it("uses explicit discriminators of the 0.30+ IDL format and renders Option::None", () => {

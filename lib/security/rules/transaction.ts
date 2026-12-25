@@ -63,7 +63,7 @@ function memoLinkSignals(decoded: DecodedTransaction, ev: EvFn, signals: RiskSig
 /**
  * An instruction named from an on-chain Anchor IDL is decoded by name and argument layout only. That is
  * enough to read an identified program's intent, not to verify what an unidentified program does — its
- * author wrote the IDL — and a decode that stopped early (`_complete` false) did not read every argument.
+ * author wrote the IDL — and a decode that stopped early or left bytes over (`_complete` false) did not read all of it.
  * Either way the analysis is not complete.
  */
 export { idlUnverifiedInstructions };
@@ -75,7 +75,7 @@ function idlCompletenessCheck(decoded: DecodedTransaction, ev: EvFn, statuses: A
   ev({
     source: "ANCHOR_IDL",
     label: "Instructions named only from an IDL",
-    observed: unverified.map((i) => `${i.type} (${i.programTrust === "unknown" ? "unidentified program" : "arguments not fully decoded"})`).join(", ").slice(0, 300),
+    observed: unverified.map((i) => `${i.type} (${i.programTrust === "unknown" ? "unidentified program" : i.info._undescribedBytes ? `${i.info._undescribedBytes} byte(s) the IDL does not describe` : "arguments not fully decoded"})`).join(", ").slice(0, 300),
     condition: "an IDL states intent; an unidentified program's own IDL, or a partial decode, is not verified behavior",
   });
 }
