@@ -58,6 +58,22 @@ describe("request() under another method name (AUD-03)", () => {
     }
   });
 
+  it("request('signTransaction', …) with the name as text is refused; request('connect') passes", async () => {
+    const { calls, p } = wallet();
+    hooked(cancelling()).patchProvider(p, "X");
+    for (const first of ["signTransaction", "solana_signMessage", bs58.encode(raw())]) await expect((p.request as Fn)(first, { message: "x" })).rejects.toBeInstanceOf(PresignRejection);
+    expect(calls).toEqual([]);
+    await expect((p.request as Fn)("connect")).resolves.toEqual({ ok: true });
+  });
+
+  it("the wallet gets the reviewed payload only, not another one next to it", async () => {
+    const { calls, p } = wallet();
+    hooked(approving()).patchProvider(p, "X");
+    const message = bs58.encode(raw(MINE));
+    await (p.request as Fn)({ method: "signTransaction", params: { message, transaction: bs58.encode(raw(tx(9))), options: 1 } }).catch(() => undefined);
+    expect(calls).toEqual([{ method: "signTransaction", params: { message, options: 1 } }]);
+  });
+
   it("connecting and reading still pass without a review", async () => {
     const d = cancelling();
     const { calls, p } = wallet();
@@ -89,6 +105,14 @@ describe("provider methods under another name (AUD-04)", () => {
     const p = provider({ [name]: real });
     hooked(cancelling()).patchProvider(p, "X");
     await expect((p[name] as Fn)(...args)).rejects.toBeInstanceOf(PresignRejection);
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it.each([[{ params: { tx: "x" } }], [new String("signTransaction")], ["a b"], ["x".repeat(65)], [undefined], [() => 1]])("send(%s) names no plain method: refused", async (arg) => {
+    const real = vi.fn(async () => 1);
+    const p = provider({ send: real });
+    hooked(cancelling()).patchProvider(p, "X");
+    await expect((p.send as Fn)(arg)).rejects.toBeInstanceOf(PresignRejection);
     expect(real).not.toHaveBeenCalled();
   });
 
@@ -134,6 +158,29 @@ describe("provider methods under another name (AUD-04)", () => {
     await expect((p.signTransaction as Fn)(mine)).resolves.toBe(mine);
     expect(helper).toHaveBeenCalledOnce();
   });
+
+  it("while a request is approved, a page cannot use a private helper for something Presign cannot read or did not approve", async () => {
+    const helper = vi.fn(async () => 1);
+    const unapproved = raw(tx(3));
+    class Holder {
+      tx = unapproved;
+    }
+    const attacks: unknown[] = [unapproved, { tx: unapproved }, { deep: { tx: unapproved } }, { a: { b: { c: { d: unapproved } } } }, Buffer.from(unapproved).toString("base64"), { t: Buffer.from(unapproved).toString("hex") }, bs58.encode(unapproved), Array.from(unapproved), new Holder(), () => unapproved, tx(3)];
+    const results: unknown[] = [];
+    const p = provider({
+      _signRaw: helper,
+      async signTransaction(this: Record<string, Fn>, t: unknown) {
+        for (const a of attacks) results.push(await this._signRaw(a).catch((e: unknown) => e));
+        return t;
+      },
+    });
+    hooked(approving()).patchProvider(p, "X");
+    const mine = tx();
+    await expect((p.signTransaction as Fn)(mine)).resolves.toBe(mine);
+    expect(results).toHaveLength(attacks.length);
+    for (const r of results) expect(r).toBeInstanceOf(PresignRejection);
+    expect(helper).not.toHaveBeenCalled();
+  });
 });
 
 describe("a wallet's own Wallet Standard namespace (AUD-05)", () => {
@@ -157,6 +204,32 @@ describe("a wallet's own Wallet Standard namespace (AUD-05)", () => {
     const w = hooked(cancelling()).wrapWallet(wallet({ "xwallet:signTransaction": { version: "1.0.0", signTransaction: real, getStatus: () => "ok" } })) as unknown as { features: Record<string, Record<string, Fn>> };
     await expect(w.features["xwallet:signTransaction"].signTransaction()).rejects.toBeInstanceOf(PresignRejection);
     expect(w.features["xwallet:signTransaction"].getStatus()).toBe("ok");
+    expect(real).not.toHaveBeenCalled();
+  });
+
+  it("signing functions that are nested or inherited are refused too, and the rest keeps working", async () => {
+    const real = vi.fn(async () => 1);
+    class Feature {
+      #status = "ok";
+      signTransaction = undefined as unknown;
+      async signAll() {
+        return real();
+      }
+      getStatus() {
+        return this.#status;
+      }
+    }
+    const feature = new Feature();
+    delete feature.signTransaction;
+    const nested = { api: { signTransaction: real, partialSign: real, ping: () => "pong" } };
+    const helperOnly = { api: { bulkSign: real } };
+    const w = hooked(cancelling()).wrapWallet(wallet({ "xwallet:a": feature, "xwallet:b": nested, "xwallet:c": helperOnly })) as unknown as { features: Record<string, Record<string, Fn> & { api: Record<string, Fn> }> };
+    await expect(w.features["xwallet:a"].signAll()).rejects.toBeInstanceOf(PresignRejection);
+    expect(w.features["xwallet:a"].getStatus()).toBe("ok");
+    await expect(w.features["xwallet:b"].api.signTransaction(tx())).rejects.toBeInstanceOf(PresignRejection);
+    await expect(w.features["xwallet:b"].api.partialSign(tx())).rejects.toBeInstanceOf(PresignRejection);
+    expect(w.features["xwallet:b"].api.ping()).toBe("pong");
+    await expect(w.features["xwallet:c"].api.bulkSign()).rejects.toBeInstanceOf(PresignRejection);
     expect(real).not.toHaveBeenCalled();
   });
 
@@ -230,7 +303,7 @@ describe("what request() returns is held to the review (AUD-06)", () => {
     await expect(make(d)({ method: "signAllTransactions", params: { message: list } })).resolves.toHaveLength(2);
     expect(d.review).toHaveBeenCalledTimes(2);
     expect(given).toEqual([{ method: "signAllTransactions", params: { message: list, messages: undefined } }]);
-    await expect(make(approving())({ method: "signAllTransactions", params: { message: list, messages: list } })).rejects.toBeInstanceOf(PresignRejection);
+    for (const params of [{ message: list, messages: list }, { message: list[1], messages: list }, { message: list, messages: "x" }]) await expect(make(approving())({ method: "signAllTransactions", params })).rejects.toBeInstanceOf(PresignRejection);
     expect(given).toHaveLength(1);
   });
 
