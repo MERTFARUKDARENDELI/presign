@@ -11,6 +11,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # Dependencies first, from the lockfile exactly; no package install scripts run.
 COPY package.json package-lock.json ./
+COPY vendor ./vendor
 RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build && chown -R node:node /app/.next

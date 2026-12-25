@@ -1,16 +1,4 @@
 {
   "_comment": "High / critical advisories the dependency gate (scripts/audit-gate.mjs) accepts, each for a stated reason, until it is fixable or its review date. Only exact advisory ids; no package-wide or severity-wide exceptions.",
-  "advisories": [
-    {
-      "id": "GHSA-3gc7-fjrx-p6mg",
-      "package": "bigint-buffer@1.1.5",
-      "severity": "high",
-      "scope": "production and development tree",
-      "path": "@solana/spl-token@0.4.15 > @solana/buffer-layout-utils@0.3.0 > bigint-buffer; dev: @sqds/multisig > @solana/spl-token@0.3.11 > @solana/buffer-layout-utils@0.2.0 > bigint-buffer",
-      "impact": "Buffer overflow in toBigIntLE(). It is in the server bundle: spl-token's layouts read u64 fields with it, from fixed-size slices of account and instruction data. On the machine that ran the 2026-10-10 checks its native addon was not built and the pure-JavaScript fallback ran ('bigint: Failed to load bindings'); whether the addon is built on Vercel is not verified.",
-      "reason": "No fixed release exists: 1.1.5 is the latest bigint-buffer. npm's only suggested fix is @solana/spl-token@0.1.8, a major downgrade to a release without the standalone instruction builders and decoder Presign imports (decodeInstruction, createTransferCheckedInstruction, createInitializeAccount3Instruction, createSetAuthorityInstruction, …).",
-      "removeWhen": "@solana/buffer-layout-utils or @solana/spl-token stop depending on bigint-buffer, or a fixed bigint-buffer is released.",
-      "reviewBy": "2027-01-10"
-    }
-  ]
+  "advisories": []
 }

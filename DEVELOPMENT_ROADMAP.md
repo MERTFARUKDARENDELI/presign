@@ -71,7 +71,7 @@ In order. P0 items block users or production safety.
 | A5-10 | Encrypted amounts (Token-2022 confidential transfer, Helius Privacy Rings): `TX_CONFIDENTIAL_AMOUNT_UNVERIFIABLE`, PARTIAL, never 0 | YENİ | `lib/transaction/token2022.ts`, `lib/security/rules/` | `TX_TOKEN2022_CONFIDENTIAL` exists today; check overlap first |
 | A5-11 | Rent change: compare `DEFAULT_WALLET_RENT_EXEMPT_MINIMUM` and reclaim estimates with chain | DOĞRULA | `lib/cleanup/reclaim.ts`, `prepare.ts` | |
 | A5-12 | Direct mapping activation followed in Guard tests | DOĞRULA | `guard/` | |
-| A5-13 | Exit path for allowlisted advisories (`bigint-buffer`, review by 2027-01-10) | GÜNCELLE | `scripts/audit-allowlist.json` | Decide before the date |
+| A5-13 | Exit path for allowlisted advisories (`bigint-buffer`, review by 2027-01-10) | TESTING | `vendor/bigint-buffer`, `scripts/audit-allowlist.json` | Replaced by a pure JavaScript version; the allowlist is empty |
 | A5-14 | Next, React, MCP SDK, Anthropic SDK updates (Dependabot, grouped) | GÜNCELLE | `package.json` | Overlaps §2 item 4 |
 
 ---

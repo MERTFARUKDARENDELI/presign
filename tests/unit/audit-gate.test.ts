@@ -83,7 +83,7 @@ describe("the dependency gate", () => {
 
   it("the committed allowlist gives every exception all its reasons and a future review date", () => {
     const list = JSON.parse(readFileSync("scripts/audit-allowlist.json", "utf8")) as { advisories: Array<Record<string, string>> };
-    expect(list.advisories.length).toBeGreaterThan(0);
+    expect(Array.isArray(list.advisories)).toBe(true); // empty since bigint-buffer was replaced (plan A5-13)
     for (const e of list.advisories) {
       expect(e.id).toMatch(/^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$/);
       expect(["high", "critical"]).toContain(e.severity);
