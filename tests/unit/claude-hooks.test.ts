@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,16 @@ function decisionOf(out: unknown): Decision {
 
 const file = (tool: string, file_path: string) => ({ tool_name: tool, tool_input: { file_path } });
 const shell = (command: string, tool = "Bash") => ({ tool_name: tool, tool_input: { command } });
+
+// The hook asks git for each alias, so these tests start real processes (about 0.1 s each on Windows, several times that
+// under full-suite load). The aliases are written to the file in one go instead of one `git config` process each.
+const GIT_PROCESS_TIMEOUT = 60_000;
+function repoWithAliases(prefix: string, aliases: Record<string, string>): string {
+  const repo = mkdtempSync(path.join(os.tmpdir(), prefix));
+  expect(spawnSync("git", ["init", "-q"], { cwd: repo }).status).toBe(0);
+  appendFileSync(path.join(repo, ".git", "config"), `[alias]\n${Object.entries(aliases).map(([name, value]) => `\t${name} = "${value}"\n`).join("")}`);
+  return repo;
+}
 
 describe("protect-secrets hook", () => {
   it.each([
@@ -308,15 +318,15 @@ describe("guard-commands hook", () => {
   });
 
   it("follows an alias chain and asks for a shell alias", () => {
-    const repo = mkdtempSync(path.join(os.tmpdir(), "hook-alias-chain-"));
+    const repo = repoWithAliases("hook-alias-chain-", {
+      p1: "p2",
+      p2: "push origin main",
+      sh: "!echo hi",
+      st: "status -s",
+      opt: "-c x.y=z push origin main",
+      ext: "nonexistent-tool",
+    });
     try {
-      spawnSync("git", ["init", "-q"], { cwd: repo });
-      spawnSync("git", ["config", "alias.p1", "p2"], { cwd: repo });
-      spawnSync("git", ["config", "alias.p2", "push origin main"], { cwd: repo });
-      spawnSync("git", ["config", "alias.sh", "!echo hi"], { cwd: repo });
-      spawnSync("git", ["config", "alias.st", "status -s"], { cwd: repo });
-      spawnSync("git", ["config", "alias.opt", "-c x.y=z push origin main"], { cwd: repo });
-      spawnSync("git", ["config", "alias.ext", "nonexistent-tool"], { cwd: repo });
       expect(decisionOf(guardCommands({ ...shell("git p1"), cwd: repo }))).toBe("ask");
       expect(decisionOf(guardCommands({ ...shell("git sh"), cwd: repo }))).toBe("ask");
       expect(decisionOf(guardCommands({ ...shell("git opt"), cwd: repo }))).toBe("ask");
@@ -325,19 +335,17 @@ describe("guard-commands hook", () => {
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
-  });
+  }, GIT_PROCESS_TIMEOUT);
 
   it("asks before a git alias that pushes", () => {
-    const repo = mkdtempSync(path.join(os.tmpdir(), "hook-alias-"));
+    const repo = repoWithAliases("hook-alias-", { ship: "push origin main" });
     try {
-      spawnSync("git", ["init", "-q"], { cwd: repo });
-      spawnSync("git", ["config", "alias.ship", "push origin main"], { cwd: repo });
       expect(decisionOf(guardCommands({ ...shell("git ship"), cwd: repo }))).toBe("ask");
       expect(decisionOf(guardCommands({ ...shell("git status"), cwd: repo }))).toBe("allow");
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
-  });
+  }, GIT_PROCESS_TIMEOUT);
 
   it("finds Anchor.toml in a parent directory, like Anchor does", () => {
     const out = guardCommands({ ...shell("anchor test"), cwd: path.resolve("guard/programs/presign-guard") }) as { hookSpecificOutput: { permissionDecisionReason: string } };
