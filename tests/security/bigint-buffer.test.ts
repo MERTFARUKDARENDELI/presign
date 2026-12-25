@@ -63,3 +63,16 @@ describe("bigint-buffer is Presign's own JavaScript version", () => {
     expect(() => createTransferCheckedInstruction(a, b, c, d, 2n ** 64n, 6)).toThrow(RangeError);
   });
 });
+
+describe("the self-host image gets the local package", () => {
+  it("every path the Dockerfile copies by name is let through by .dockerignore", () => {
+    const allowed = readFileSync(".dockerignore", "utf8").split(/\r?\n/).filter((l) => l.startsWith("!")).map((l) => l.slice(1));
+    const copied = [...readFileSync("Dockerfile", "utf8").matchAll(/^COPY (.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/).slice(0, -1)).filter((p) => p !== ".");
+    expect(copied).toContain("vendor");
+    for (const path of copied) expect(allowed.some((a) => a === path || a.startsWith(`${path}/`)), path).toBe(true);
+    // The lockfile resolves the package from this directory, so exactly it has to be in the context.
+    const local = Object.values((JSON.parse(readFileSync("package.json", "utf8")) as { dependencies: Record<string, string> }).dependencies).filter((v) => v.startsWith("file:")).map((v) => v.slice(5));
+    expect(local.length).toBeGreaterThan(0);
+    for (const path of local) expect(allowed).toContain(path);
+  });
+});
