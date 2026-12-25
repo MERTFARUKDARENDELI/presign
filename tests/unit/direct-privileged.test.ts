@@ -293,7 +293,7 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
   const MINT = key(60).toBase58();
   const [VAULT, MINE, THEIRS, POOL_PDA] = [key(61), key(62), key(63), key(64)].map((k) => k.toBase58());
   type Move = { to: string; amount: string; from?: string };
-  function rated(name: string, moves: Move[], opts: { sol?: Record<string, string>; owners?: Record<string, string>; tip?: string; change?: (d: DecodedTransaction, e: TransactionEffects) => void } = {}) {
+  function rated(name: string, moves: Move[], opts: { sol?: Record<string, string>; owners?: Record<string, string>; tip?: string; tokenAccountOwners?: Record<string, string>; change?: (d: DecodedTransaction, e: TransactionEffects) => void } = {}) {
     const ix = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([1]) });
     const d = decodeTransaction(VersionedTransaction.deserialize(buildTx([ix]).bytes));
     d.instructions[0].type = `anchor:${name}`;
@@ -312,7 +312,7 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
       accountChanges: [], notes: [],
     };
     opts.change?.(d, effects);
-    const r = evaluateTransactionRisk({ decoded: d, effects, wallet: W, effectsStatus: "COMPLETE" });
+    const r = evaluateTransactionRisk({ decoded: d, effects, wallet: W, effectsStatus: "COMPLETE", ...(opts.tokenAccountOwners ? { tokenAccountOwners: opts.tokenAccountOwners } : {}) });
     return { payout: r.signals.filter((s) => s.code.startsWith("TX_PAYOUT")).map((s) => `${s.code}:${s.severity}`), gate: gateFor(r.level, r.status, r.signals), risk: r };
   }
 
@@ -441,16 +441,20 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
 
     it("wrapped SOL that comes and goes beside it does not hide a payout that is sent on", () => {
       const wsol = (instruction: number, cpi: boolean, source: string, destination: string) => ({ instruction, ...(cpi ? { cpi: true as const } : {}), program: "spl-token" as const, source, destination, authority: W, amountRaw: "9000000000", mint: WSOL, decimals: 9 });
-      const run = (sol: Record<string, string>, transfers: ReturnType<typeof send>[]) =>
+      const run = (mints: Array<string | null>, balances: boolean) =>
         rated("withdraw", [], {
-          sol,
+          sol: { [W]: "-5000", [A]: "700000000" },
+          tokenAccountOwners: { [MINE]: W },
           change: (d, e) => {
-            d.solTransfers = transfers;
-            d.tokenTransfers = [wsol(1, true, VAULT, MINE), wsol(2, false, MINE, VAULT)];
-            e.tokenChanges = [token(MINE, W, WSOL, "0"), token(VAULT, POOL_PDA, WSOL, "0")];
+            d.solTransfers = [send(3, W, A, "700000000")];
+            d.tokenTransfers = [{ ...wsol(1, true, VAULT, MINE), mint: mints[0] }, { ...wsol(2, false, MINE, VAULT), mint: mints[1] }];
+            e.tokenChanges = balances ? [token(MINE, W, WSOL, "0"), token(VAULT, POOL_PDA, WSOL, "0")] : [];
           },
         }).payout;
-      expect(run({ [W]: "-5000", [A]: "700000000" }, [send(3, W, A, "700000000")])).toHaveLength(1);
+      expect(run([WSOL, WSOL], true)).toHaveLength(1);
+      // A plain transfer names no mint: known from the balances, or from the other transfer of the same account.
+      expect(run([null, null], true)).toHaveLength(1);
+      expect(run([WSOL, null], false)).toHaveLength(1);
     });
 
     it("SOL another call gives the wallet does not make a redirected payout look like a fee", () => {

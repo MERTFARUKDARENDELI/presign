@@ -146,7 +146,20 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     (i) => i.type.startsWith("anchor:") && PAYOUT_IX.test(toSnake(i.type.slice("anchor:".length))) && i.accounts.some((a) => a.address === wallet && (a.signer || i.parentIndex !== undefined)),
   );
   if (payouts.length === 0) return;
-  const mintOf = (account: string) => effects.tokenChanges.find((c) => c.tokenAccount === account)?.mint ?? null;
+  // A plain transfer names no mint. It is known from the account's balance, or from another transfer that touches it.
+  const mints = new Map(effects.tokenChanges.map((c) => [c.tokenAccount, c.mint]));
+  for (let found = true; found; ) {
+    found = false;
+    for (const t of decoded.tokenTransfers) {
+      const mint = t.mint ?? mints.get(t.source) ?? mints.get(t.destination);
+      for (const account of [t.source, t.destination]) {
+        if (!mint || mints.has(account)) continue;
+        mints.set(account, mint);
+        found = true;
+      }
+    }
+  }
+  const mintOf = (account: string) => mints.get(account) ?? null;
   const isOwn = (account: string) => account === wallet || ownerOf(account) === wallet;
   const moves = tokenMoves(decoded, mintOf);
   const payoutCalls = new Set(payouts.map((i) => i.parentIndex ?? i.index));
@@ -239,7 +252,9 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     // SOL and wrapped SOL are one asset here: wrapping in between must not hide that a payout went on.
     const lamports = [...decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) })), ...ownWrapped];
     const keptSol = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n);
-    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n) - fromOtherCalls, lamports);
+    // A transfer out of an unknown token may be that wrapped SOL going back: then what came in is not taken off.
+    const unknownOut = moves.some((m) => m.mint === null && !m.cpi && m.from !== null && isOwn(m.from));
+    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n) - (unknownOut && fromOtherCalls > 0n ? 0n : fromOtherCalls), lamports);
     return out;
   };
 
