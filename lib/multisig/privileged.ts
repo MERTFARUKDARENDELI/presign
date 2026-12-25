@@ -37,6 +37,8 @@ const NEW_HOLDER_ACCOUNT = /^new_?(admin|authority|owner|governance|guardian)$/i
 const NEW_HOLDER_ACCOUNT_WALLET = /^(new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)$/;
 /** A name that can only mean the next holder; a plain `admin` may also be the present one. */
 const NEXT_HOLDER = /^(new|pending)_/;
+/** Argument types that cannot hold a key: numbers, flags and text, optional or not. */
+const NO_KEY_TYPE = /^(C?Option<)?([ui]\d+|f\d+|bool|string)>?$/;
 const OPTIONAL_KEY = /^C?Option<publicKey>$/;
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** Arguments that name a key which may then act for the wallet. */
@@ -95,10 +97,10 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
   const chosen = naming.find((h) => controlOf(h.next, controlled, members) === "outside") ?? naming.find((h) => controlOf(h.next, controlled, members) !== "multisig") ?? naming[0];
   // A wallet that keeps the role hands nothing over, but the same call may still change settings or name a delegate.
   // Kept only where the call says so: a field for the next holder names the wallet, or its one key argument does. With
-  // another key beside a plain `admin`, or an optional new holder left empty, who holds the role next is not known.
+  // a plain `admin`, any other argument that is or may hold a key (one left empty, a struct, a list) leaves open who
+  // holds the role next.
   const stays = holder === "wallet" && chosen !== undefined && controlOf(chosen.next, controlled, members) === "multisig";
-  const emptyHolder = Object.keys(types).some((a) => OPTIONAL_KEY.test(types[a]) && !keyArgs.includes(a) && AUTHORITY_ARG.test(a));
-  const certain = stays && (NEXT_HOLDER.test(chosen.name) || (!emptyHolder && keyArgs.every((a) => controlled.has(f[a] ?? ""))));
+  const certain = stays && (NEXT_HOLDER.test(chosen.name) || Object.keys(types).every((a) => (keyArgs.includes(a) ? controlled.has(f[a] ?? "") : NO_KEY_TYPE.test(types[a] ?? ""))));
   const kept = stays && (certain || !isTransfer);
   if (stays && !kept) {
     return { ...base, kind: "admin-transfer", action: name, target: ix.accounts.find((a) => a.writable)?.address ?? null, newAuthority: undefined, control: null, authorityField: null, source: "ANCHOR_IDL" };

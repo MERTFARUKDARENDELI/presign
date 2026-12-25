@@ -149,9 +149,10 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
   const mintOf = (account: string) => effects.tokenChanges.find((c) => c.tokenAccount === account)?.mint ?? null;
   const isOwn = (account: string) => account === wallet || ownerOf(account) === wallet;
   const moves = tokenMoves(decoded, mintOf);
+  const payoutCalls = new Set(payouts.map((i) => i.parentIndex ?? i.index));
 
   /** Who else gained, when that is more than a fee-like share of what the wallet did not pay itself. */
-  const judge = (unit: string, net: Net, ownShare = 0n): string[] => {
+  const judge = (unit: string, net: Net, ownShare?: bigint): string[] => {
     let own = 0n;
     let others = 0n;
     const gained: Array<[string, bigint]> = [];
@@ -163,7 +164,8 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
       }
     }
     if (own < 0n) others += own;
-    const wallets = own > ownShare ? own : ownShare;
+    const share = ownShare ?? own;
+    const wallets = share > 0n ? share : 0n;
     if (others <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || others * 100n <= (others + wallets) * PAYOUT_FEE_SHARE_PCT) return [];
     return gained.map(([a, n]) => `${n} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} to ${ownerOf(a) ?? a}`);
   };
@@ -201,6 +203,32 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     return judgeAll(byUnit);
   };
 
+  /**
+   * A payout that reaches the wallet and is sent on by an instruction of its own: the wallet ends without it, so no
+   * outflow rule sees it. Reported when more than half goes on. What the wallet moves into a program (staking a
+   * claimed reward, a swap) is that program's call: an unidentified one makes the analysis incomplete anyway.
+   */
+  const sentOn = (): string[] => {
+    const out: string[] = [];
+    const sent = (unit: string, paid: bigint, kept: bigint, transfers: Array<{ to: string; amount: bigint }>) => {
+      const total = transfers.reduce((sum, t) => sum + t.amount, 0n);
+      if (paid <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || total * 2n <= paid || total <= kept) return;
+      out.push(...transfers.map((t) => `${t.amount} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} sent on to ${ownerOf(t.to) ?? t.to}`));
+    };
+    for (const mint of new Set(moves.map((m) => m.mint))) {
+      if (mint === null) continue;
+      const own = (m: (typeof moves)[number]) => (m.to && isOwn(m.to) ? m.amount : 0n) - (m.from && isOwn(m.from) ? m.amount : 0n);
+      const ofMint = moves.filter((m) => m.mint === mint);
+      const paid = ofMint.filter((m) => m.cpi && payoutCalls.has(m.instruction)).reduce((sum, m) => sum + own(m), 0n);
+      const kept = effects.tokenChanges.filter((c) => c.mint === mint && isOwn(c.tokenAccount)).reduce((sum, c) => sum + BigInt(c.deltaRaw), 0n);
+      sent(mint, paid, kept, ofMint.filter((m) => !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount })));
+    }
+    const lamports = decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) }));
+    const keptSol = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n);
+    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n), keptSol, lamports);
+    return out;
+  };
+
   /** SOL that changed hands outside wrapped-SOL transfers, after the wallet's fee and what it sent in its own instructions. */
   const solElsewhere = (): string[] => {
     const wrapped = new Set(effects.tokenChanges.filter((c) => c.mint === WSOL_MINT).map((c) => c.tokenAccount));
@@ -214,7 +242,17 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     }
     const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
     addTo(net, wallet, fee);
+    // The wallet's share is what the payout can have given it: not SOL that other calls transferred to it or took.
     total += fee;
+    const flows = [
+      ...decoded.solTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, from: t.from as string | null, to: t.to as string | null, amount: BigInt(t.lamports) })),
+      ...moves.filter((m) => m.mint === WSOL_MINT),
+    ].filter((m) => !payoutCalls.has(m.instruction));
+    for (const m of flows) {
+      const [out, into] = [m.from !== null && isOwn(m.from), m.to !== null && isOwn(m.to)];
+      if (into && !out) total -= m.amount;
+      else if (out && !into && m.cpi) total += m.amount; // the wallet's own instructions are handled below
+    }
     for (const c of effects.solChanges) {
       const gain = net.get(c.address) ?? 0n;
       if (isOwn(c.address) || gain <= 0n) continue;
@@ -227,7 +265,7 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
       const rentPaid = least(rent, between(true) > 0n ? between(true) : 0n);
       addTo(net, c.address, -(sent + rent));
       addTo(net, wallet, sent + rentPaid);
-      total += sent + rentPaid;
+      total += sent;
     }
     return judge("SOL", net, total);
   };
@@ -237,7 +275,7 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     const top = call.parentIndex ?? call.index;
     if (seen.has(top)) continue;
     // Findings over the whole transaction are reported once, with the first payout call.
-    const observed = [...redirected(top), ...(seen.size === 0 ? [...tokensElsewhere(), ...solElsewhere()] : [])];
+    const observed = [...redirected(top), ...(seen.size === 0 ? [...tokensElsewhere(), ...solElsewhere(), ...sentOn()] : [])];
     seen.add(top);
     if (observed.length === 0) continue;
     const what = `${call.programName} ${call.type.slice("anchor:".length)}`;

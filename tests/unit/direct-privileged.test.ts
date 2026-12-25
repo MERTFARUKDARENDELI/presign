@@ -265,7 +265,12 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
     });
 
     it("an optional new holder left empty is not the wallet keeping the role", async () => {
-      expect(await run("setAdmin", [key32("admin"), optional("newAdmin")], [mine, none])).toEqual(["TX_ADMIN_CHANGE_UNKNOWN_TARGET:0:HIGH"]);
+      for (const name of ["newAdmin", "successor"]) expect(await run("setAdmin", [key32("admin"), optional(name)], [mine, none])).toEqual(["TX_ADMIN_CHANGE_UNKNOWN_TARGET:0:HIGH"]);
+    });
+
+    it.each([["a list of keys", { vec: "publicKey" }, [Buffer.from([1, 0, 0, 0]), ATTACKER.toBuffer()]], ["32 bytes", { array: ["u8", 32] }, [ATTACKER.toBuffer()]], ["bytes", "bytes", [Buffer.from([32, 0, 0, 0]), ATTACKER.toBuffer()]], ["a struct that cannot be read", { defined: "Params" }, [ATTACKER.toBuffer()]]] as Array<[string, unknown, Buffer[]]>)("%s beside a plain `admin` may name the new holder; a number cannot", async (_, type, data) => {
+      expect(await run("setAdmin", [key32("admin"), { name: "extra", type }], [mine, ...data])).toEqual(["TX_ADMIN_CHANGE_UNKNOWN_TARGET:0:HIGH"]);
+      expect(await run("setAdmin", [key32("admin"), { name: "delay", type: "u8" }], [mine, Buffer.from([1])])).toEqual([]);
     });
 
     it.each(["newAdmin", "pendingAdmin", "newGovernor", "newSuperAdmin", "pendingSuperAdmin"])("the next holder in the account %s counts", async (account) => {
@@ -408,6 +413,26 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
       expect(rated("withdraw", [{ to: VAULT, from: MINE, amount: "1" }, { to: THEIRS, amount: "500" }]).payout).toHaveLength(1);
       // A receipt token handed in and nothing else of it moved: that is the wallet's own payment.
       expect(rated("withdraw", [{ to: VAULT, from: MINE, amount: "500" }]).payout).toEqual([]);
+    });
+
+    it("a payout that reaches the wallet and is sent on by the next instruction is caught; keeping most of it is not", () => {
+      const run = (amount: string) =>
+        rated("withdraw", [{ to: MINE, amount: "500" }], {
+          change: (d, e) => {
+            d.tokenTransfers.push({ instruction: 1, program: "spl-token", source: MINE, destination: THEIRS, authority: W, amountRaw: amount, mint: MINT, decimals: 6 });
+            e.tokenChanges = [token(MINE, W, MINT, String(500 - Number(amount))), token(THEIRS, A, MINT, amount)];
+          },
+        }).payout;
+      expect(run("500")).toHaveLength(1);
+      expect(run("300")).toHaveLength(1);
+      expect(run("100")).toEqual([]);
+      expect(rated("withdraw", [], { sol: { [W]: "-5000", [A]: "700000000" }, tip: "700000000" }).payout).toHaveLength(1);
+    });
+
+    it("SOL another call gives the wallet does not make a redirected payout look like a fee", () => {
+      const run = (instruction: number) => rated("withdraw", [], { sol: { [W]: "8999995000", [A]: "700000000" }, change: (d) => (d.solTransfers = [send(instruction, VAULT, W, "9000000000", true)]) }).payout;
+      expect(run(1)).toHaveLength(1);
+      expect(run(0)).toEqual([]);
     });
 
     it("rent the wallet pays for someone's new token account is not a payout", () => {
