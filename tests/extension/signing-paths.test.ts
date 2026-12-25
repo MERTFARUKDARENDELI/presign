@@ -198,10 +198,13 @@ describe("provider methods and texts that could be read two ways", () => {
       hooked(deps((r) => ({ approved: true, id: "1", payloadHash: sha256Hex(Uint8Array.from(Buffer.from(r.payload!, "base64"))) }))).patchProvider(p, "X");
       await (p.signMessage as Fn)(new TextEncoder().encode(text)).catch(() => undefined);
     };
-    for (const text of [bs58.encode(raw(tx(3))), Buffer.from(raw(tx(3))).toString("base64"), Buffer.from(raw(tx(3))).toString("hex")]) await run(text);
+    for (const encoded of [bs58.encode(raw(tx(3))), Buffer.from(raw(tx(3))).toString("base64"), Buffer.from(raw(tx(3))).toString("base64url"), Buffer.from(raw(tx(3))).toString("hex")]) {
+      for (const text of [encoded, ` ${encoded}`, `${encoded}\n`, `${encoded.slice(0, 20)} ${encoded.slice(20)}`, encoded.replace(/(.{40})/g, "$1\r\n")]) await run(text);
+    }
     expect(helper).not.toHaveBeenCalled();
     await run("Sign in to dapp.example");
-    expect(helper).toHaveBeenCalledOnce();
+    await run("I accept the terms of dapp.example, dated 2026-12-25, and confirm that this account belongs to me. This costs nothing.");
+    expect(helper).toHaveBeenCalledTimes(2);
   });
 
   it("a provider's signing method behind a getter is reported as not protected", () => {

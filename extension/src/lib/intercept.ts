@@ -196,8 +196,21 @@ const PAYLOAD_KEYS = ["message", "messages", "transaction", "transactions"];
 const ID_KEYS = bare({ id: true, requestId: true, type: true, method: true, network: true, cluster: true, chain: true } as Record<string, true>);
 /** Fields of such a call that hold an address. */
 const ADDRESS_KEYS = bare({ account: true, address: true, publicKey: true, pubkey: true, signer: true, owner: true, feePayer: true } as Record<string, true>);
-/** A transaction is at least 100 bytes: text this long without a space could be one, in whatever encoding. */
+/**
+ * Text that could be an encoded transaction (at least 100 bytes): that many characters of base58, base64, base64url or
+ * hex and nothing else. White space does not count, because decoders skip it.
+ */
 const ENCODED_TX_LENGTH = 100;
+function couldBeEncoded(v: string): boolean {
+  let n = 0;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v") continue;
+    if (!((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "+" || c === "/" || c === "-" || c === "_" || c === "=")) return false;
+    n++;
+  }
+  return n >= ENCODED_TX_LENGTH;
+}
 /** Option values and method names a helper call may carry as text. */
 const OPTION_WORDS = bare({ "": true, utf8: true, "utf-8": true, hex: true, base58: true, base64: true, processed: true, confirmed: true, finalized: true, legacy: true, mainnet: true, "mainnet-beta": true, devnet: true, testnet: true, signTransaction: true, signAllTransactions: true, signAndSendTransaction: true, signMessage: true, signIn: true } as Record<string, true>);
 /** More plain values than this in one helper call could be bytes under another shape. */
@@ -1575,9 +1588,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
           if (b && bytesInFlight(b)) push(found, b); // the approved payload as base58
           else {
             // Or an approved text, unless the wallet could read it as an encoded transaction instead.
-            let spaced = false;
-            for (let i = 0; !spaced && i < v.length; i++) spaced = v[i] === " ";
-            if (v.length >= ENCODED_TX_LENGTH && !spaced) unread = true;
+            if (couldBeEncoded(v)) unread = true;
             push(found, utf8(v));
           }
           return v;
