@@ -55,7 +55,7 @@ const provider = () => {
     }
     async request(args: unknown) {
       calls.push(["request", args]);
-      return { ok: true };
+      return { signature: new Uint8Array(64) };
     }
   })();
   hook.patchProvider(p, "Test");
@@ -261,6 +261,124 @@ describe("re-entrancy and replayed decisions, over the real page channel", () =>
     release();
     await first;
     expect(got).toEqual([bytesToBase64(txBytes(1))]);
+  });
+
+  // AUD-07: the approved bytes are let through again because a wallet calls its own API; that must not cover another account.
+  const OTHER_ACCOUNT = ATTACKER.toBase58();
+  /** A provider whose first signing call stays in the wallet until `release`. */
+  function slowProvider(address: string | null) {
+    const got: string[] = [];
+    let release!: () => void;
+    const inWallet = new Promise<void>((r) => (release = r));
+    const call = (name: string) => async (x: Uint8Array | { method: string }) => {
+      got.push("method" in x ? `${name}:${x.method}` : name);
+      await inWallet;
+      return x;
+    };
+    const p = { publicKey: address ? { toBase58: () => address } : null, signTransaction: call("signTransaction"), signAndSendTransaction: call("signAndSendTransaction"), signMessage: call("signMessage"), request: call("request"), _signWithSeed: call("_signWithSeed") };
+    return { p: p as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>, got, release };
+  }
+  const requests: Array<[string, Uint8Array, unknown[]]> = [
+    ["signTransaction", txBytes(1), [txBytes(1)]],
+    ["signAndSendTransaction", txBytes(1), [txBytes(1)]],
+    ["signMessage", text("hello"), [text("hello")]],
+    ["request", text("hello"), [{ method: "signMessage", params: { message: text("hello") } }]],
+    ["request", text("hello"), [{ method: "signOffchainMessage", params: { message: text("hello") } }]],
+  ];
+  /** Approves a call on one provider and, while it runs, calls `method` on a second one ("same": on the first). */
+  const inFlight = async (second: string | null | "same", [method, , args]: (typeof requests)[number]) => {
+    const { sent, decide, hook: h } = channel();
+    const a = slowProvider(W);
+    const b = second === "same" ? a : slowProvider(second);
+    h.patchProvider(a.p, "A");
+    if (b !== a) h.patchProvider(b.p, "B");
+    const isTx = method === "signTransaction" || method === "signAndSendTransaction";
+    const first = a.p[isTx ? "signTransaction" : "signMessage"](isTx ? txBytes(1) : text("hello")).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    decide(0);
+    await vi.waitFor(() => expect(a.got).toHaveLength(1));
+    void b.p[method](...args).catch(() => undefined);
+    await tick();
+    await tick();
+    a.release();
+    b.release();
+    await first;
+    return { reviews: sent.length, reached: b.got.length - (b === a ? 1 : 0) };
+  };
+  it.each(requests)("while approved bytes are in the wallet, %s with the same bytes for another account is reviewed", async (...r) => {
+    expect(await inFlight(OTHER_ACCOUNT, r)).toEqual({ reviews: 2, reached: 0 });
+  });
+  it("a wallet's own signing helper takes the approved bytes for that account only", async () => {
+    const helper: (typeof requests)[number] = ["_signWithSeed", text("hello"), [text("hello")]];
+    expect(await inFlight(OTHER_ACCOUNT, helper)).toEqual({ reviews: 1, reached: 0 }); // refused: Presign has no review for it
+    expect(await inFlight(W, helper)).toEqual({ reviews: 1, reached: 1 });
+    // The same for a helper called without any payload.
+    const bare: (typeof requests)[number] = ["_signWithSeed", text("hello"), [{ id: "1" }]];
+    expect(await inFlight(OTHER_ACCOUNT, bare)).toEqual({ reviews: 1, reached: 0 });
+    expect(await inFlight("same", bare)).toEqual({ reviews: 1, reached: 1 });
+  });
+  it.each(requests)("%s with the same bytes on another provider that names no account is reviewed", async (...r) => {
+    expect(await inFlight(null, r)).toEqual({ reviews: 2, reached: 0 });
+  });
+  it.each(requests)("%s with the same bytes on the same provider, or for the same account, is the wallet's own call", async (...r) => {
+    expect(await inFlight("same", r)).toEqual({ reviews: 1, reached: 1 });
+    expect(await inFlight(W, r)).toEqual({ reviews: 1, reached: 1 });
+  });
+  it("the same provider naming another account by then, or a second object sharing its prototype, is reviewed", async () => {
+    const { sent, decide, hook: h } = channel();
+    const got: string[] = [];
+    class Wallet {
+      constructor(public address: string) {}
+      get publicKey() {
+        return { toBase58: () => this.address };
+      }
+      signTransaction(...args: unknown[]): Promise<unknown> {
+        if (args.length) got.push(this.address);
+        return new Promise(() => undefined);
+      }
+    }
+    const a = new Wallet(W);
+    const b = new Wallet(OTHER_ACCOUNT);
+    h.patchProvider(a, "A");
+    h.patchProvider(b, "B");
+    void a.signTransaction(txBytes(1)).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    decide(0);
+    await vi.waitFor(() => expect(got).toEqual([W]));
+    void a.signTransaction(txBytes(1)).catch(() => undefined); // the wallet's own repeat
+    expect(got).toEqual([W, W]);
+    void b.signTransaction(txBytes(1)).catch(() => undefined);
+    a.address = OTHER_ACCOUNT;
+    void a.signTransaction(txBytes(1)).catch(() => undefined);
+    // A made-up receiver that names the reviewed account does not vouch for the provider either.
+    void Reflect.apply(a.signTransaction, { publicKey: { toBase58: () => W } }, [txBytes(1)]).catch(() => undefined);
+    await tick();
+    await tick();
+    expect(sent).toHaveLength(4);
+    expect(got).toEqual([W, W]);
+  });
+  it("a sign-in for the reviewed address on another account's provider is reviewed: the site's own input proves nothing", async () => {
+    const { sent, decide, hook: h } = channel();
+    const signIns: string[] = [];
+    const make = (address: string) => ({
+      publicKey: { toBase58: () => address },
+      signIn: () => (signIns.push(address), new Promise<unknown>(() => undefined)),
+      request: () => (signIns.push(address), new Promise<unknown>(() => undefined)),
+    });
+    const [a, b] = [make(W), make(OTHER_ACCOUNT)] as unknown as Array<Record<string, (x: unknown) => Promise<unknown>>>;
+    h.patchProvider(a, "A");
+    h.patchProvider(b, "B");
+    const input = { domain: "dapp.example", address: W, nonce: "abc12345" };
+    void a.signIn(input).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    decide(0);
+    await vi.waitFor(() => expect(signIns).toEqual([W]));
+    void b.signIn(input).catch(() => undefined);
+    void b.request({ method: "signIn", params: input }).catch(() => undefined);
+    await tick();
+    await tick();
+    expect(sent).toHaveLength(3);
+    expect(signIns).toEqual([W]);
   });
 
   it("a decision replayed after it was used changes nothing: the wallet is asked once", async () => {

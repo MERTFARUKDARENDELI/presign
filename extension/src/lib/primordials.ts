@@ -164,6 +164,46 @@ export function containsWord(s: string, word: string): boolean {
   return false;
 }
 
+const isUpper = (c: string): boolean => c in TO_LOWER;
+/** Words that start with "sign" and ask for no signature. */
+const NOT_SIGNING: Record<string, true> = bare({ signature: true, signatures: true, signer: true, signers: true, signed: true, signal: true, signals: true });
+/** Names written in one case, where the words cannot be told apart. */
+const SIGNING_PHRASES = ["signtransaction", "signalltransactions", "signandsend", "signmessage", "signtypeddata", "sendtransaction"];
+
+/**
+ * Whether a method name asks for a signature: a word "sign" anywhere in it (solana_signTransaction, personal_sign,
+ * bulkSignTransactions), or sending a transaction, which a wallet signs first. Reading names are not: getSignatureStatuses,
+ * signer, assign, sendRawTransaction and sendSignedTransaction (signed already), signOut.
+ */
+export function isSigningName(s: string): boolean {
+  if (startsWithSign(s)) return true;
+  const words: string[] = [];
+  let word = "";
+  for (let i = 0; i <= s.length; i++) {
+    const c = i < s.length ? s[i] : "";
+    const letter = c !== "" && (isUpper(c) || (c >= "a" && c <= "z"));
+    // A new word: after a separator, or where a capital follows a small letter.
+    if (word !== "" && (!letter || (isUpper(c) && !isUpper(s[i - 1])))) {
+      push(words, word);
+      word = "";
+    }
+    if (letter) word += lower(c);
+  }
+  let sends = false;
+  let transaction = false;
+  let ready = false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (startsWith(w, "sign") && !(w in NOT_SIGNING) && words[i + 1] !== "out" && w !== "signout") return true;
+    if (w === "send" || w === "submit" || w === "broadcast") sends = true;
+    if (w === "transaction" || w === "transactions" || w === "tx" || w === "txs") transaction = true;
+    if (w === "raw" || w === "signed") ready = true;
+  }
+  if (sends && transaction) return !ready;
+  for (let i = 0; i < SIGNING_PHRASES.length; i++) if (containsWord(s, SIGNING_PHRASES[i])) return true;
+  return false;
+}
+
 /** UTF-8 bytes of a primitive string. */
 export function utf8(s: string): Uint8Array {
   if (!encoder || !encode) throw new NativeTypeError("TextEncoder is not available");

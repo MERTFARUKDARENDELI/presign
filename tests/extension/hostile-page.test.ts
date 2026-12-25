@@ -960,7 +960,7 @@ function hardenedProvider(log: Logged[]): Record<string, unknown> {
     }
     request(args: { method: string; params?: Record<string, unknown> }) {
       record(`in:request:${args.method}`, args.params ? (args.params.message ?? args.params.messages ?? null) : null);
-      return ok({ ok: true });
+      return ok({ signature: ZEROS(), publicKey: this.publicKey });
     }
   };
   return new Provider() as unknown as Record<string, unknown>;
