@@ -148,6 +148,15 @@ describe("POST /api/cleanup/submit", () => {
       const again = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", body)));
       expect(again.status).toBe(200);
       expect(again.body.data).toMatchObject({ signature: "sig-c", status: "confirmed", replayed: true, postVerification: { checked: false } });
+      // Without the token, or with one for another message, the earlier result is not told (audit 2026-12-25, PS-SEC-03).
+      for (const token of [undefined, "x.y", sealCleanupToken("b".repeat(64), intent), sealCleanupToken(hash, { ...intent, amountRaw: "1" })]) {
+        const stranger = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { ...body, cleanupToken: token }, "10.9.8.7")));
+        expect([400, 409]).toContain(stranger.status);
+        expect(stranger.text).not.toContain("sig-c");
+      }
+      // The holder of the token still gets it after the token ran out.
+      const late = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { ...body, cleanupToken: sealCleanupToken(hash, intent, Date.now() - 3_600_000) }, "10.9.8.6")));
+      expect(late.body.data).toMatchObject({ signature: "sig-c", replayed: true });
       // Other bytes with the spent token match no earlier result and are refused as before.
       const other = await json(await cleanupSubmitRoute(post("/api/cleanup/submit", { ...body, signedTransaction: buildTx(buildCleanupInstructions(intent)).base64 })));
       expect(other.status).toBe(409);
