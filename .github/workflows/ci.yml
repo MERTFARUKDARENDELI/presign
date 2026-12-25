@@ -49,6 +49,28 @@ jobs:
       # with its path, impact, reason, removal condition and an unexpired review date. Locally: npm run audit:gate
       - run: node scripts/audit-gate.mjs
 
+  cargo-audit:
+    name: Guard dependency advisories (cargo audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The release archive, checked against the SHA-256 GitHub publishes for the cargo-audit v0.23.0 asset.
+      - name: Install cargo-audit 0.23.0, checksum verified
+        env:
+          AUDIT_URL: https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/cargo-audit.tgz" "$AUDIT_URL"
+          echo "$AUDIT_SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/cargo-audit" && tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP/cargo-audit" --strip-components=1
+      # Blocking: a RustSec vulnerability in guard/Cargo.lock fails this job unless guard/.cargo/audit.toml accepts that
+      # exact advisory with its reason. Locally, in guard/: cargo audit
+      - run: '"$RUNNER_TEMP/cargo-audit/cargo-audit" audit'
+        working-directory: guard
+
   guard:
     name: Guard program — build and LiteSVM tests
     runs-on: ubuntu-24.04

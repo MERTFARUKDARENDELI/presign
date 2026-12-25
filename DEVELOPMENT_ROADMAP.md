@@ -66,7 +66,7 @@ In order. P0 items block users or production safety.
 | A5-05 | sBPFv3 (SIMD-0500) build chain for Guard | GÜNCELLE | `.github/workflows/ci.yml`, `guard/rust-toolchain.toml` | Required for new deploys once the gate is active |
 | A5-06 | Show the sBPF version on the program page | YENİ | `lib/verify/upgrade.ts` | |
 | A5-07 | Weekly network watch (solana.com/upgrades, SIMDs, Agave / Firedancer, feature gates) | YENİ | `docs/ops/network-watch.md` (new) | Also tracks SIMD-0268 activation |
-| A5-08 | Advisory tracking (RustSec, Solana changelog, OSV); `cargo audit` in CI | YENİ | CI | |
+| A5-08 | Advisory tracking (RustSec, Solana changelog, OSV); `cargo audit` in CI | YENİ | CI | `cargo audit` job added 2026-12-25; tracking the Solana changelog and OSV not started |
 | A5-09 | `@solana/web3.js` v1 → `@solana/kit`, gradually: ADR first, new code with kit, then module by module | KARAR + GÜNCELLE | `lib/solana/` | Do not start without the ADR (CLAUDE.md rule 1) |
 | A5-10 | Encrypted amounts (Token-2022 confidential transfer, Helius Privacy Rings): `TX_CONFIDENTIAL_AMOUNT_UNVERIFIABLE`, PARTIAL, never 0 | YENİ | `lib/transaction/token2022.ts`, `lib/security/rules/` | `TX_TOKEN2022_CONFIDENTIAL` exists today; check overlap first |
 | A5-11 | Rent change: compare `DEFAULT_WALLET_RENT_EXEMPT_MINIMUM` and reclaim estimates with chain | DOĞRULA | `lib/cleanup/reclaim.ts`, `prepare.ts` | |
