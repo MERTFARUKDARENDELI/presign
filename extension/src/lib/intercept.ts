@@ -192,8 +192,12 @@ const refuse = (what: string) => () => promise<never>((_, reject) => reject(refu
 
 /** Arguments and request fields that carry what a wallet signs. */
 const PAYLOAD_KEYS = ["message", "messages", "transaction", "transactions"];
-/** Fields of a wallet's own helper call that describe the request and hold no payload. */
-const ABOUT_KEYS = bare({ id: true, requestId: true, type: true, method: true, origin: true, name: true, network: true, cluster: true, chain: true } as Record<string, true>);
+/** Fields of a wallet's own helper call that hold an identifier, never a payload. */
+const ID_KEYS = bare({ id: true, requestId: true, type: true, method: true, network: true, cluster: true, chain: true } as Record<string, true>);
+/** Fields of such a call that hold an address. */
+const ADDRESS_KEYS = bare({ account: true, address: true, publicKey: true, pubkey: true, signer: true, owner: true, feePayer: true } as Record<string, true>);
+/** A transaction is at least 100 bytes: text this long without a space could be one, in whatever encoding. */
+const ENCODED_TX_LENGTH = 100;
 /** Option values and method names a helper call may carry as text. */
 const OPTION_WORDS = bare({ "": true, utf8: true, "utf-8": true, hex: true, base58: true, base64: true, processed: true, confirmed: true, finalized: true, legacy: true, mainnet: true, "mainnet-beta": true, devnet: true, testnet: true, signTransaction: true, signAllTransactions: true, signAndSendTransaction: true, signMessage: true, signIn: true } as Record<string, true>);
 /** More plain values than this in one helper call could be bytes under another shape. */
@@ -1500,7 +1504,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
     }
 
     // Default deny: any other signing method on the provider (own or inherited) is refused, never handed through.
-    const names = methodNames(p);
+    const names = methodNames(p, true); // one behind a getter cannot be wrapped: reported
     for (let i = 0; i < names.length; i++) {
       const m = names[i];
       if (m in REVIEWED_METHODS) continue;
@@ -1547,7 +1551,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
   /**
    * A signing method Presign does not review: refused, unless the wallet itself calls it while it carries out an
    * approved request, with exactly the approved payload (passed on as a copy). A wallet's private helper (`_sign…`)
-   * may also be called during one without any payload (a flag, an address, `{ id }`), so that an approved request does
+   * may also be called during one without any payload (a flag, `{ id }`, `{ address }`), so that an approved request does
    * not break. Everything else must be the approved payload: any other text, bytes in whatever shape, and what
    * Presign cannot read are refused there too.
    */
@@ -1557,16 +1561,25 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       let unread = false;
       let plain = 0;
       const harmlessText = (v: string, key: string | null): boolean => {
-        if (v in OPTION_WORDS || (key !== null && key in ABOUT_KEYS)) return true;
-        const b = base58ToBytes(v);
-        return b !== null && byteCount(b) === 32; // an address
+        if (v in OPTION_WORDS) return true;
+        if (key === null) return false;
+        if (key in ID_KEYS) return isMethodName(v);
+        const b = key in ADDRESS_KEYS ? base58ToBytes(v) : null;
+        return b !== null && byteCount(b) === 32;
       };
       /** One argument as the wallet gets it: read once, with the payloads in it copied and collected in `found`. */
       const take = (v: unknown, depth: number, key: string | null = null): unknown => {
         if (typeof v === "string") {
           if (harmlessText(v, key)) return v;
           const b = base58ToBytes(v);
-          push(found, b && bytesInFlight(b) ? b : utf8(v)); // the approved payload as base58, or an approved text
+          if (b && bytesInFlight(b)) push(found, b); // the approved payload as base58
+          else {
+            // Or an approved text, unless the wallet could read it as an encoded transaction instead.
+            let spaced = false;
+            for (let i = 0; !spaced && i < v.length; i++) spaced = v[i] === " ";
+            if (v.length >= ENCODED_TX_LENGTH && !spaced) unread = true;
+            push(found, utf8(v));
+          }
           return v;
         }
         if (v === null || typeof v !== "object") {

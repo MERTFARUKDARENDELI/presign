@@ -150,7 +150,7 @@ describe("provider methods under another name (AUD-04)", () => {
       _signWithId: helper,
       async signTransaction(this: Record<string, Fn>, t: unknown) {
         await this._signWithId({ id: 7 });
-        await this._signWithId({ requestId: "req 17", encoding: "base58", account: W, silent: true }, "signTransaction");
+        await this._signWithId({ requestId: "req-17", encoding: "base58", account: W, silent: true }, "signTransaction");
         return t;
       },
     });
@@ -163,10 +163,11 @@ describe("provider methods under another name (AUD-04)", () => {
   it("while a request is approved, a page cannot use a private helper for something Presign cannot read or did not approve", async () => {
     const helper = vi.fn(async () => 1);
     const unapproved = raw(tx(3));
+    const A32 = ATTACKER.toBase58(); // 32 bytes that are an address, or a hash to sign
     class Holder {
       tx = unapproved;
     }
-    const attacks: unknown[] = [unapproved, { tx: unapproved }, { deep: { tx: unapproved } }, { a: { b: { c: { d: unapproved } } } }, Buffer.from(unapproved).toString("base64"), { t: Buffer.from(unapproved).toString("hex") }, bs58.encode(unapproved), Array.from(unapproved), { ...unapproved }, { length: 3, 0: 1, 1: 2, 2: 3 }, [1, 2, 3], Object.fromEntries(Array.from(unapproved).map((b, i) => [`b${i}`, b])), "login nonce 17", "login", "signin-17", { message: "login" }, bs58.encode(Buffer.from("login nonce 17")), bs58.encode(new Uint8Array(40).fill(7)), new Holder(), () => unapproved, tx(3)];
+    const attacks: unknown[] = [unapproved, { tx: unapproved }, { deep: { tx: unapproved } }, { a: { b: { c: { d: unapproved } } } }, Buffer.from(unapproved).toString("base64"), { t: Buffer.from(unapproved).toString("hex") }, bs58.encode(unapproved), Array.from(unapproved), { ...unapproved }, { length: 3, 0: 1, 1: 2, 2: 3 }, [1, 2, 3], Object.fromEntries(Array.from(unapproved).map((b, i) => [`b${i}`, b])), "login nonce 17", "login", "signin-17", A32, { message: A32 }, ...["id", "requestId", "type", "method", "network", "cluster", "chain", "origin", "name"].flatMap((k) => [{ [k]: "login nonce 17" }, { [k]: bs58.encode(unapproved) }, { [k]: Buffer.from(unapproved).toString("base64") }]), { message: "login" }, bs58.encode(Buffer.from("login nonce 17")), bs58.encode(new Uint8Array(40).fill(7)), new Holder(), () => unapproved, tx(3)];
     const results: unknown[] = [];
     const p = provider({
       _signRaw: helper,
@@ -181,6 +182,33 @@ describe("provider methods under another name (AUD-04)", () => {
     expect(results).toHaveLength(attacks.length);
     for (const r of results) expect(r).toBeInstanceOf(PresignRejection);
     expect(helper).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider methods and texts that could be read two ways", () => {
+  it("an approved text that is also an encoded transaction does not carry that transaction", async () => {
+    const helper = vi.fn(async () => 1);
+    const run = async (text: string) => {
+      const p = provider({
+        _signText: helper,
+        async signMessage(this: Record<string, Fn>) {
+          return this._signText(text);
+        },
+      });
+      hooked(deps((r) => ({ approved: true, id: "1", payloadHash: sha256Hex(Uint8Array.from(Buffer.from(r.payload!, "base64"))) }))).patchProvider(p, "X");
+      await (p.signMessage as Fn)(new TextEncoder().encode(text)).catch(() => undefined);
+    };
+    for (const text of [bs58.encode(raw(tx(3))), Buffer.from(raw(tx(3))).toString("base64"), Buffer.from(raw(tx(3))).toString("hex")]) await run(text);
+    expect(helper).not.toHaveBeenCalled();
+    await run("Sign in to dapp.example");
+    expect(helper).toHaveBeenCalledOnce();
+  });
+
+  it("a provider's signing method behind a getter is reported as not protected", () => {
+    const d = cancelling();
+    const p = Object.defineProperty(provider({}), "bulkSignTransactions", { get: () => async () => 1, configurable: true, enumerable: true });
+    hooked(d).patchProvider(p, "X");
+    expect(d.report.mock.calls.map((c) => c[1])).toContainEqual(expect.objectContaining({ status: "UNPROTECTED" }));
   });
 });
 
