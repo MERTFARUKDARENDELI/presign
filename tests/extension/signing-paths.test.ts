@@ -150,13 +150,14 @@ describe("provider methods under another name (AUD-04)", () => {
       _signWithId: helper,
       async signTransaction(this: Record<string, Fn>, t: unknown) {
         await this._signWithId({ id: 7 });
+        await this._signWithId({ requestId: "req 17", encoding: "base58", account: W, silent: true }, "signTransaction");
         return t;
       },
     });
     hooked(approving()).patchProvider(p, "X");
     await expect((p._signWithId as Fn)({ id: 7 })).rejects.toBeInstanceOf(PresignRejection);
     await expect((p.signTransaction as Fn)(mine)).resolves.toBe(mine);
-    expect(helper).toHaveBeenCalledOnce();
+    expect(helper).toHaveBeenCalledTimes(2);
   });
 
   it("while a request is approved, a page cannot use a private helper for something Presign cannot read or did not approve", async () => {
@@ -165,7 +166,7 @@ describe("provider methods under another name (AUD-04)", () => {
     class Holder {
       tx = unapproved;
     }
-    const attacks: unknown[] = [unapproved, { tx: unapproved }, { deep: { tx: unapproved } }, { a: { b: { c: { d: unapproved } } } }, Buffer.from(unapproved).toString("base64"), { t: Buffer.from(unapproved).toString("hex") }, bs58.encode(unapproved), Array.from(unapproved), new Holder(), () => unapproved, tx(3)];
+    const attacks: unknown[] = [unapproved, { tx: unapproved }, { deep: { tx: unapproved } }, { a: { b: { c: { d: unapproved } } } }, Buffer.from(unapproved).toString("base64"), { t: Buffer.from(unapproved).toString("hex") }, bs58.encode(unapproved), Array.from(unapproved), { ...unapproved }, { length: 3, 0: 1, 1: 2, 2: 3 }, [1, 2, 3], Object.fromEntries(Array.from(unapproved).map((b, i) => [`b${i}`, b])), "login nonce 17", "login", "signin-17", { message: "login" }, bs58.encode(Buffer.from("login nonce 17")), bs58.encode(new Uint8Array(40).fill(7)), new Holder(), () => unapproved, tx(3)];
     const results: unknown[] = [];
     const p = provider({
       _signRaw: helper,
@@ -205,6 +206,23 @@ describe("a wallet's own Wallet Standard namespace (AUD-05)", () => {
     await expect(w.features["xwallet:signTransaction"].signTransaction()).rejects.toBeInstanceOf(PresignRejection);
     expect(w.features["xwallet:signTransaction"].getStatus()).toBe("ok");
     expect(real).not.toHaveBeenCalled();
+  });
+
+  it("signing functions behind a getter are refused too, or reported when they cannot be", async () => {
+    const real = vi.fn(async () => 1);
+    const feature = Object.defineProperty({ ping: () => "pong" }, "signTransaction", { get: () => real, enumerable: true, configurable: true });
+    class Base {
+      get signAll() {
+        return real;
+      }
+    }
+    const d = cancelling();
+    const w = hooked(d).wrapWallet(wallet({ "xwallet:a": feature, "xwallet:b": new Base(), "xwallet:c": { api: new Base() } })) as unknown as { features: Record<string, Record<string, Fn>> };
+    await expect(w.features["xwallet:a"].signTransaction(tx())).rejects.toBeInstanceOf(PresignRejection);
+    await expect(w.features["xwallet:b"].signAll(tx())).rejects.toBeInstanceOf(PresignRejection);
+    void w.features["xwallet:c"];
+    expect(real).not.toHaveBeenCalled();
+    expect(d.report.mock.calls.map((c) => c[1])).toContainEqual(expect.objectContaining({ status: "UNPROTECTED", method: "signAll" }));
   });
 
   it("signing functions that are nested or inherited are refused too, and the rest keeps working", async () => {
