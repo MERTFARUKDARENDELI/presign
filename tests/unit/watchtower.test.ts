@@ -73,6 +73,8 @@ describe("watchtower alerts", () => {
 
   it("escapes untrusted text in Telegram HTML", () => {
     expect(escapeHtml("<b>&")).toBe("&lt;b&gt;&amp;");
+    expect(escapeHtml('a" href="https://evil.example')).toBe("a&quot; href=&quot;https://evil.example");
+    expect(formatAlert({ kind: "new-proposal", multisig: MS, index: "9", status: "Active" }, 'https://x/"y', null).html).toContain('<a href="https://x/&quot;y/verify?q=');
     const hostile = { ...inspection, risk: { ...inspection.risk, signals: [{ severity: "HIGH", title: "<script>x</script>" }] } } as unknown as ProposalInspection;
     expect(formatAlert({ kind: "new-proposal", multisig: MS, index: "9", status: "Active" }, "http://x", hostile).html).not.toContain("<script>");
   });

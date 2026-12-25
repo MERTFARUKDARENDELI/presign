@@ -55,7 +55,7 @@ function simulate(base64, addresses) {
 
 export function startMockRpc({ port = 0, log } = {}) {
   const issued = new Set();
-  const counts = {};
+  const counts = new Map(); // keyed by a method name the client chose, so not a plain object
   const unknown = new Set();
   const handlers = {
     getLatestBlockhash: () => {
@@ -81,7 +81,7 @@ export function startMockRpc({ port = 0, log } = {}) {
   };
   const answer = (req) => {
     const method = String(req?.method);
-    counts[method] = (counts[method] ?? 0) + 1;
+    counts.set(method, (counts.get(method) ?? 0) + 1);
     if (log) appendFileSync(log, `${JSON.stringify({ method })}\n`);
     const handler = Object.hasOwn(handlers, method) ? handlers[method] : null;
     if (!handler) {
@@ -111,7 +111,7 @@ export function startMockRpc({ port = 0, log } = {}) {
   });
   return new Promise((resolve) =>
     server.listen(port, "127.0.0.1", () =>
-      resolve({ url: `http://127.0.0.1:${server.address().port}`, counts, unknown, close: () => new Promise((r) => server.close(r)) }),
+      resolve({ url: `http://127.0.0.1:${server.address().port}`, counts: () => Object.fromEntries(counts), unknown, close: () => new Promise((r) => server.close(r)) }),
     ),
   );
 }

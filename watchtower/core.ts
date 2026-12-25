@@ -75,8 +75,9 @@ export function diffOverview(state: WatchState, o: MultisigOverview, alertExisti
 
 const VERDICT_ICON: Record<string, string> = { CRITICAL: "🛑", HIGH: "🔶", MEDIUM: "⚠️", LOW: "🔹", SAFE: "✅", UNKNOWN: "❔" };
 
+/** For element text and double-quoted attribute values (the links' href). Telegram reads &quot; back as a plain quote. */
 export function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // Control characters plus zero-width and bidi-override characters. Built from code points so the source holds no
