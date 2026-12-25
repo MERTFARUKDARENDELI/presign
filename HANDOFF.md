@@ -1,6 +1,6 @@
 # Presign — Project handoff
 
-Written 2026-12-02 from the code (`026703a`, branch `plan/a5-network-compat`), the repository's own documents,
+Written 2026-12-02, last updated 2026-12-25 (`main` at `ce6340c`), from the code, the repository's own documents,
 the live `/api/health` endpoints, GitHub (PRs, CI) and the history of earlier Claude Code sessions on this project.
 Purpose: a new Claude session (Mert's or Tarık's) should be able to work on Presign like a developer who has been
 on the project from the start. Facts that could not be confirmed are marked **[unverified]**.
@@ -100,6 +100,10 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 | 2026-11-30 → 12-02 | Plan stages A0–A4 executed and merged (PRs #5–#11 on 2026-12-02, deployed); A5-01..03 committed on `plan/a5-network-compat` (pushed 2026-12-03) |
 | 2026-12-02 | Decision to develop in parallel with two developers and separate Claude sessions; these handoff documents |
 | 2026-12-03 | A5-01..03 merged to `main` through PR #21 (merge commit `51b3d1a`), by the owner's decision before the other founder's review; these handoff documents follow with PR #20 |
+| 2026-12-04 | Production approval keys pinned and live (PR #26); lane split confirmed |
+| 2026-12-06 | Trade Guard merged and deployed (PR #39); first run of the production extension with Phantom, on devnet; approve-time expiry check (PR #43) |
+| 2026-12-07 | First mainnet transaction through the extension (Phantom, jup.ag); fix for wallets that listen before the hook (PR #44, `ce6340c`) |
+| 2026-12-25 | Internal audit of `ce6340c`; its first fixes opened as PRs #48–#54 |
 
 ## 4. Technical decisions (and why)
 
@@ -146,12 +150,11 @@ the Vercel team, the Railway project and the GitHub settings; which of these Tar
 
 | Work | Branch / place | State | Owner |
 |---|---|---|---|
-| Stage A5 (A5-01..03 in `main`) | Merged through [PR #21](https://github.com/MERTFARUKDARENDELI/presign/pull/21) on 2026-12-03 (merge commit `51b3d1a`) | Next: A5-04..A5-14, on new branches from `main` | Mert (Lane A; lane split confirmed by both founders 2026-12-04) |
-| A8-02 real-wallet e2e | not started (new branch from `main` when it starts) | Assigned 2026-12-04, not started; test limits in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) | Tarık (Lane B) |
-| These handoff docs | `main` | Merged through PR #20 on 2026-12-03 (`1f21c58`); kept current with each PR | — |
-| Production approval keys | `main` | Done: PR #26 merged 2026-12-04; both sites report `approvalSigning` configured. The key id in a real approval is checked at the first live wallet test | Mert (owner) |
-| Dependabot PRs #12–#19 | GitHub | #13, #14, #19 fail CI | unassigned |
-| Presign Trade Guard (perps and prediction orders, for the Solana Perps & Prediction Markets hackathon; submission target 2026-12-08) | `main`: merged through [PR #39](https://github.com/MERTFARUKDARENDELI/presign/pull/39) on 2026-12-06 (`4b74be9`), live on both sites (`/trade-guard`) | Jupiter Perps / Prediction, Phoenix Perps and DFlow decoders, trade rules with evidence, `trading` policy limits, Pyth-signed price checks, MCP agent demo. Not tried in a wallet yet: Mert signs the devnet and mainnet tests (checklist in the owner's notes). Videos and the application form: Tarık | Mert (Lane A); videos and submission: Tarık |
+| Fixes from the 2026-12-25 audit | PRs [#48](https://github.com/MERTFARUKDARENDELI/presign/pull/48), [#49](https://github.com/MERTFARUKDARENDELI/presign/pull/49), [#50](https://github.com/MERTFARUKDARENDELI/presign/pull/50), [#51](https://github.com/MERTFARUKDARENDELI/presign/pull/51), [#52](https://github.com/MERTFARUKDARENDELI/presign/pull/52), [#53](https://github.com/MERTFARUKDARENDELI/presign/pull/53), [#54](https://github.com/MERTFARUKDARENDELI/presign/pull/54) | Open, CI green, not merged. Merging deploys production. After #49 everyone runs `npm ci`; #51 changes the extension's signing path and has not been tried with a real wallet | Mert; review: Tarık |
+| Stage A5 | `main` has A5-01..03 (PR #21) | A5-13 is in PR #49; the rest of A5-04..A5-14 not started, on new branches from `main` | Mert (Lane A; lane split confirmed by both founders 2026-12-04) |
+| A8-02 real-wallet e2e | `main` has the isolated local harness and the [evidence log](docs/status/a8-02-real-wallets.md) (PR #25) | The five flows on three wallets are not done. Phantom runs of 2026-12-06/07 (devnet, and one mainnet transaction) are recorded in `PROJECT_STATUS.md`; test limits in [DEVELOPMENT_ROADMAP.md §5](DEVELOPMENT_ROADMAP.md) | Tarık (Lane B) |
+| Dependabot PRs #12–#14, #16–#19, #46, #47 | GitHub | #13, #14, #19 fail CI; the others pass and are not reviewed | unassigned |
+| Presign Trade Guard (perps and prediction orders, built for the Solana Perps & Prediction Markets hackathon) | `main`: merged through [PR #39](https://github.com/MERTFARUKDARENDELI/presign/pull/39) on 2026-12-06 (`4b74be9`), live on both sites (`/trade-guard`) | Jupiter Perps / Prediction, Phoenix Perps and DFlow decoders, trade rules with evidence, `trading` policy limits, Pyth-signed price checks, MCP agent demo. Tried in a wallet once: a Jupiter Prediction buy on mainnet (2026-12-07). **[unverified]** whether the submission (target 2026-12-08) was sent and its result | Mert (Lane A); submission: Tarık |
 | Trade Guard follow-ups | [PR #41](https://github.com/MERTFARUKDARENDELI/presign/pull/41) (Tarık's notes 1–3 on #39) and [PR #40](https://github.com/MERTFARUKDARENDELI/presign/pull/40) (status docs) | Merged 2026-12-06 after Tarık's review (`488f32b`, `8d2ab76`); live on both sites. Note 4 (carried over from #22) is listed in `PROJECT_STATUS.md` | Mert; review: Tarık |
 
 ## 7. Starting a new session (checklist)

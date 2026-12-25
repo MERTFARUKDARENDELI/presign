@@ -89,7 +89,7 @@ The numbering is fixed: code comments and tests cite "CLAUDE.md rule 2" and "rul
    - `lib/security/catalog.ts` (the `/rules` page; `tests/unit/catalog.test.ts` keeps it in sync with the rules).
    - Generated files: `public/openapi.json` (from `lib/api/openapi.ts`) and `lib/legal/texts.generated.ts` (from
      `docs/legal/*.md`); regenerate them, never hand-edit, and expect the drift tests to fail otherwise.
-   - `package.json` / `package-lock.json`: one dependency change per PR; the Dependabot PRs (#12–#19) are open.
+   - `package.json` / `package-lock.json`: one dependency change per PR; several Dependabot PRs are open (`gh pr list`).
    - `.claude/` (hooks, skills, agents, settings) is shared tooling: change it only in its own PR.
 6. **Private material stays local.** `docs/internal/` (master plan, productization report, owner checklists),
    `docs/colosseum/` and two hackathon pitch files are excluded through `.git/info/exclude`, which is **not**
@@ -106,7 +106,7 @@ npm ci                         # Node >= 24 (engines); npm only
 npm run dev                    # http://localhost:3000 (cluster from .env.local)
 npm run typecheck              # next typegen && tsc --noEmit
 npm run lint                   # eslint over app, components, lib, tests, watchtower, mcp, scripts, extension/src
-npm test                       # vitest, no network (RPC mocked at the edge); ~1,440 tests, ~20 s
+npm test                       # vitest, no network (RPC mocked at the edge); ~1,880 tests, ~30 s
 npm run build                  # next build (Turbopack)
 npm run build:extension        # extension/dist (production); build:extension:dev for the e2e build
 npm run audit:gate             # fails on a high/critical advisory without an entry in scripts/audit-allowlist.json
