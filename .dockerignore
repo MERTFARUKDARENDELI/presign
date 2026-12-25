@@ -13,6 +13,7 @@
 !components
 !lib
 !public
+!vendor/bigint-buffer
 !extension/src
 !docs/research/multisig-census.json
 # Secret-like files never, at any depth, even inside a directory listed above (later lines win).

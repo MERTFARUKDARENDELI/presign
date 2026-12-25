@@ -1,0 +1,10 @@
+{
+  "name": "@presign/bigint-buffer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pure JavaScript stand-in for bigint-buffer: the same four functions, no native addon, no dependencies.",
+  "license": "Apache-2.0",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "sideEffects": false
+}

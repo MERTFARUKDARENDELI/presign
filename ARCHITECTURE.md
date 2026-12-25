@@ -540,7 +540,7 @@ Most critical functions (change only with tests and the matching skill loaded):
 - SSRF: fixed outbound hosts only; URL-sourced IDLs refused; metadata URIs never loaded by the UI.
 - Integrity: sealed tokens, single use through the shared store, payload hash binding, Ed25519 approval
   confirmations with pinned keys, idempotent relays keyed by the signed bytes' hash.
-- Supply chain: `npm run audit:gate` with a dated allowlist (`bigint-buffer` chain, review by 2027-01-10), Dependabot,
+- Supply chain: `npm run audit:gate` with a dated allowlist (empty since `bigint-buffer` was replaced by `vendor/bigint-buffer`), Dependabot,
   CodeQL, pinned Docker base images, `persist-credentials: false` in CI.
 - Repository: `SECURITY.md` (GitHub private vulnerability reporting), `public/.well-known/security.txt`,
   CODEOWNERS; branch protection on `main` is an owner setting not yet enabled.
