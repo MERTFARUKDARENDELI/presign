@@ -285,12 +285,13 @@ describe("re-entrancy and replayed decisions, over the real page channel", () =>
     ["request", text("hello"), [{ method: "signMessage", params: { message: text("hello") } }]],
     ["request", text("hello"), [{ method: "signOffchainMessage", params: { message: text("hello") } }]],
   ];
-  const inFlight = async (second: string | null, [method, , args]: (typeof requests)[number]) => {
+  /** Approves a call on one provider and, while it runs, calls `method` on a second one ("same": on the first). */
+  const inFlight = async (second: string | null | "same", [method, , args]: (typeof requests)[number]) => {
     const { sent, decide, hook: h } = channel();
     const a = slowProvider(W);
-    const b = slowProvider(second);
+    const b = second === "same" ? a : slowProvider(second);
     h.patchProvider(a.p, "A");
-    h.patchProvider(b.p, "B");
+    if (b !== a) h.patchProvider(b.p, "B");
     const isTx = method === "signTransaction" || method === "signAndSendTransaction";
     const first = a.p[isTx ? "signTransaction" : "signMessage"](isTx ? txBytes(1) : text("hello")).catch(() => undefined);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -302,7 +303,7 @@ describe("re-entrancy and replayed decisions, over the real page channel", () =>
     a.release();
     b.release();
     await first;
-    return { reviews: sent.length, reached: b.got.length };
+    return { reviews: sent.length, reached: b.got.length - (b === a ? 1 : 0) };
   };
   it.each(requests)("while approved bytes are in the wallet, %s with the same bytes for another account is reviewed", async (...r) => {
     expect(await inFlight(OTHER_ACCOUNT, r)).toEqual({ reviews: 2, reached: 0 });
@@ -311,10 +312,40 @@ describe("re-entrancy and replayed decisions, over the real page channel", () =>
     const helper: (typeof requests)[number] = ["_signWithSeed", text("hello"), [text("hello")]];
     expect(await inFlight(OTHER_ACCOUNT, helper)).toEqual({ reviews: 1, reached: 0 }); // refused: Presign has no review for it
     expect(await inFlight(W, helper)).toEqual({ reviews: 1, reached: 1 });
+    // The same for a helper called without any payload.
+    const bare: (typeof requests)[number] = ["_signWithSeed", text("hello"), [{ id: "1" }]];
+    expect(await inFlight(OTHER_ACCOUNT, bare)).toEqual({ reviews: 1, reached: 0 });
+    expect(await inFlight("same", bare)).toEqual({ reviews: 1, reached: 1 });
   });
-  it.each(requests)("%s with the same bytes for the same account, or a wallet that names none, is the wallet's own call", async (...r) => {
+  it.each(requests)("%s with the same bytes on another provider that names no account is reviewed", async (...r) => {
+    expect(await inFlight(null, r)).toEqual({ reviews: 2, reached: 0 });
+  });
+  it.each(requests)("%s with the same bytes on the same provider, or for the same account, is the wallet's own call", async (...r) => {
+    expect(await inFlight("same", r)).toEqual({ reviews: 1, reached: 1 });
     expect(await inFlight(W, r)).toEqual({ reviews: 1, reached: 1 });
-    expect(await inFlight(null, r)).toEqual({ reviews: 1, reached: 1 });
+  });
+  it("a sign-in for the reviewed address on another account's provider is reviewed: the site's own input proves nothing", async () => {
+    const { sent, decide, hook: h } = channel();
+    const signIns: string[] = [];
+    const make = (address: string) => ({
+      publicKey: { toBase58: () => address },
+      signIn: () => (signIns.push(address), new Promise<unknown>(() => undefined)),
+      request: () => (signIns.push(address), new Promise<unknown>(() => undefined)),
+    });
+    const [a, b] = [make(W), make(OTHER_ACCOUNT)] as unknown as Array<Record<string, (x: unknown) => Promise<unknown>>>;
+    h.patchProvider(a, "A");
+    h.patchProvider(b, "B");
+    const input = { domain: "dapp.example", address: W, nonce: "abc12345" };
+    void a.signIn(input).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    decide(0);
+    await vi.waitFor(() => expect(signIns).toEqual([W]));
+    void b.signIn(input).catch(() => undefined);
+    void b.request({ method: "signIn", params: input }).catch(() => undefined);
+    await tick();
+    await tick();
+    expect(sent).toHaveLength(3);
+    expect(signIns).toEqual([W]);
   });
 
   it("a decision replayed after it was used changes nothing: the wallet is asked once", async () => {
