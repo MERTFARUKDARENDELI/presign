@@ -8,7 +8,8 @@
 // - the session secret is set;
 // - single use is held in the shared store;
 // - approval signing has a real key;
-// - the main pages load and name Presign.
+// - the main pages load and name Presign;
+// - search engines may list the mainnet site, and no other deployment (X-Robots-Tag on the home page).
 //
 // With --commit, it first waits (up to 3 minutes) until the domain serves that commit (`commit` in /api/health), so the
 // check is about the new deployment, not the one before it. An open RPC circuit is printed as a warning only: it means
@@ -45,6 +46,7 @@ export async function smoke(base, { profile = "production", commit = null, fetch
   }
   const get = (path) => fetchImpl(`${origin}${path}`, { redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { "user-agent": "presign-smoke" } });
   const problems = [];
+  let environment;
   const health = async () => {
     const res = await get("/api/health");
     return { res, body: res.ok ? await res.json().catch(() => null) : null };
@@ -61,6 +63,7 @@ export async function smoke(base, { profile = "production", commit = null, fetch
       if (body?.data?.commit !== want) problems.push(`the domain still serves commit ${JSON.stringify(body?.data?.commit ?? null)}, not ${want}`);
     }
     problems.push(...(res.ok ? healthProblems(body, profile) : [`/api/health answered HTTP ${res.status}`]));
+    if (profile === "production") environment = body?.data?.environment;
     if (Array.isArray(body?.data?.rpcCircuitsOpen) && body.data.rpcCircuitsOpen.length) warn(`RPC circuits open (a provider outage, not this deployment): ${body.data.rpcCircuitsOpen.join(", ")}`);
   } catch (error) {
     problems.push(`/api/health did not answer (${error?.name ?? "error"})`);
@@ -70,6 +73,11 @@ export async function smoke(base, { profile = "production", commit = null, fetch
       const res = await get(path);
       if (res.status !== 200) problems.push(`${path} answered HTTP ${res.status}`);
       else if (!/Presign/.test(await res.text())) problems.push(`${path} does not name Presign`);
+      else if (path === "/" && environment) {
+        const hidden = /noindex/i.test(res.headers.get("x-robots-tag") ?? "");
+        if (hidden && environment === "production") problems.push("/ is hidden from search engines (X-Robots-Tag) on production");
+        if (!hidden && environment !== "production") problems.push(`/ is open to search engines (no X-Robots-Tag: noindex) on ${environment}`);
+      }
     } catch (error) {
       problems.push(`${path} did not answer (${error?.name ?? "error"})`);
     }
