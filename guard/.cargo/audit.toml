@@ -1,0 +1,14 @@
+# RustSec advisories the CI job "Guard dependency advisories" accepts, each for a stated reason (plan A5-08).
+# Exact advisory ids only. Reviewed 2026-12-25; review again by 2027-03-25, and whenever litesvm or anchor-lang moves.
+# Unmaintained, unsound and yanked crates are printed as warnings and do not fail the job.
+[advisories]
+ignore = [
+  # crypto-bigint 0.5.5, timing differences in operations meant to be constant-time. Test tree only: litesvm (the local
+  # validator the Guard tests run on) > solana-secp256k1-recover. It handles no secret of ours and is not in the program.
+  # Fixed in 0.7.6, which litesvm 0.10 does not accept.
+  "RUSTSEC-2026-0387",
+  # curve25519-dalek 4.1.3, wrong scalar multiplication in the AVX-512 backend. solana-address uses it only when it is
+  # not built for Solana, so it is in host builds and tests, never in the on-chain program (there the runtime does curve
+  # math). Fixed in 5.1.0, which solana-address 2.x does not accept.
+  "RUSTSEC-2026-0620",
+]

@@ -516,7 +516,7 @@ tests/                unit, integration, security, ui, extension, fixtures (real
 docs/                 adr/, api/, guides/, legal/, ops/, product/, research/, security/, status/, business/,
                       archive/hackathon/ (internal/ and colosseum/ are local-only)
 .claude/              hooks (secret guard, command guard, typecheck on stop), skills, review agents
-.github/              CI (ci.yml: web, audit, guard, extension-e2e, self-host), codeql.yml, post-deploy.yml,
+.github/              CI (ci.yml: web, audit, cargo-audit, guard, extension-e2e, self-host), codeql.yml, post-deploy.yml,
                       CODEOWNERS, dependabot.yml
 proxy.ts              per-request CSP nonce, canonical-origin 308 redirect
 ```
@@ -542,6 +542,7 @@ Most critical functions (change only with tests and the matching skill loaded):
   confirmations with pinned keys, idempotent relays keyed by the signed bytes' hash.
 - Supply chain: `npm run audit:gate` with a dated allowlist (`bigint-buffer` chain, review by 2027-01-10), Dependabot,
   CodeQL, pinned Docker base images, `persist-credentials: false` in CI.
+  `cargo audit` for `guard/Cargo.lock`; accepted advisories with reasons in `guard/.cargo/audit.toml`.
 - Repository: `SECURITY.md` (GitHub private vulnerability reporting), `public/.well-known/security.txt`,
   CODEOWNERS; branch protection on `main` is an owner setting not yet enabled.
 
