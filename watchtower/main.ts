@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import { parsePolicyFile, type PolicyJson } from "../lib/policy/file.ts";
 import { handleMessage, type IncomingMessage } from "./bot.ts";
 import { diffGuard, diffOverview, formatAlert, formatGuardAlert } from "./core.ts";
-import { deliver, handleSeenPress, inspectApi, RetryAfter, sendTelegram, telegram, type IoDeps, type SeenPress } from "./io.ts";
+import { deliver, handleSeenPress, inspectApi, logLine, RetryAfter, sendTelegram, telegram, type IoDeps, type SeenPress } from "./io.ts";
 import { createRateLimiter, cycleTargets, LIMITS, runLimited, type RateLimiter } from "./limits.ts";
 import { ENV_CHAT, WatchStore, type TargetKind } from "./store.ts";
 
@@ -84,7 +84,7 @@ function config() {
 type Config = ReturnType<typeof config>;
 
 function log(event: string, fields: Record<string, unknown> = {}) {
-  console.log(JSON.stringify({ at: new Date().toISOString(), event, ...fields }));
+  console.log(logLine(event, fields));
 }
 
 const deps: IoDeps = { fetch: (url, init) => fetch(url, init), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log };

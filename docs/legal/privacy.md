@@ -1,6 +1,6 @@
 ---
 status: draft
-updated: 2026-12-02
+updated: 2026-12-25
 title: Privacy and Cookie Policy
 ---
 
@@ -18,13 +18,16 @@ if one is required.]
 ## 2. What we process, and why
 
 - **Wallet addresses and the transactions or messages you ask us to review.** We process them to analyze what a
-  request would do. They are public blockchain data or data you give us. We do not store them: analysis runs in
-  memory, and only cryptographic hashes are sealed into tokens that expire within minutes.
+  request would do. An address and what it did on the blockchain are public. A transaction you have not sent yet, or a
+  message, is **not** public: it can show a payment, a deal or a position before anyone else knows of it. To simulate
+  it, we send it to our blockchain data provider. We do not store it: analysis runs in memory, and only cryptographic
+  hashes are sealed into tokens that expire within minutes.
   Legal basis: performance of the service you request [GDPR Art. 6(1)(b)].
 - **Proof that you control a wallet.** Your wallet signs a one-time message that authorizes nothing. We keep the
   verified address in a cookie for 12 hours, so approvals are only made for that wallet. Legal basis: as above.
 - **IP addresses.** We use them to limit abuse. One is kept for at most an hour, as part of a rate-limit counter, and
-  appears in our hosting provider's logs [retention]. Legal basis: our legitimate interest in keeping the service
+  appears in our hosting provider's logs [retention]. Those logs also hold the web address of each request, which
+  names the wallet, token or transaction signature you looked up. Legal basis: our legitimate interest in keeping the service
   available and secure [Art. 6(1)(f)].
 - **What you ask an AI model to explain.** Only when you ask: the findings, including text that came from the
   transaction or the site, go to Anthropic, or Google as a backup. [Provider retention and use, per our agreements
@@ -48,9 +51,12 @@ There are no analytics or advertising cookies. If that changes, we will ask for 
 
 ## 4. The browser extension
 
-The extension keeps its settings and the last 50 decisions in your browser. It sends us one kind of request: the
-confirmation of an approval you made (a token, a hash and a random challenge), without cookies. It does not read the
-pages you visit beyond the signing requests a site makes to your wallet.
+The extension keeps its settings and the last 50 decisions in your browser. When a site asks your wallet to sign, the
+extension opens Presign's review page, and that page sends us what is needed for the review: the full transaction or
+message, your wallet address, the address of the site that asked, and your wallet's name. We process it as described in
+section 2 and do not store it. The extension itself sends us one more thing: the confirmation of an approval you made (a
+token, a hash and a random challenge), without cookies. It does not read the pages you visit beyond the signing
+requests a site makes to your wallet, and sends nothing about a site that asks for no signature.
 
 ## 5. Who receives data
 
@@ -71,8 +77,8 @@ rate-limit counters, [log retention] for hosting logs. Watchtower subscriptions 
 
 You can ask for access, correction, deletion, restriction or portability of your personal data, and object to
 processing based on legitimate interest, by writing to [e-mail address]. You can complain to your data protection
-authority [the KVKK Board in Türkiye; your EU supervisory authority]. Much of what we process is public blockchain
-data, which we cannot change or remove from the blockchain.
+authority [the KVKK Board in Türkiye; your EU supervisory authority]. What is already on the blockchain is public, and
+we cannot change or remove it.
 
 ## 8. Security
 

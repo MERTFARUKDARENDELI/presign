@@ -26,6 +26,17 @@ export interface IoDeps {
   log: (event: string, fields?: Record<string, unknown>) => void;
 }
 
+/** A Solana address, wherever it stands in a text. */
+const ADDRESS = /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/g;
+
+/**
+ * One line of Watchtower's log. Addresses are shortened: a host's log would otherwise say which multisigs a customer
+ * watches (audit 2026-12-25, AUD-12). The first and last four characters are enough to find a target in the database.
+ */
+export function logLine(event: string, fields: Record<string, unknown> = {}, at: Date = new Date()): string {
+  return JSON.stringify({ at: at.toISOString(), event, ...fields }, (_, v: unknown) => (typeof v === "string" ? v.replace(ADDRESS, (a) => `${a.slice(0, 4)}…${a.slice(-4)}`) : v));
+}
+
 /** The API answered 429: wait `ms` before asking again (OPS-004). */
 export class RetryAfter extends Error {
   // A plain field, not a constructor parameter property: Node runs this file with type stripping only.
@@ -131,7 +142,9 @@ export async function postWebhook(cfg: IoConfig, alert: Alert, deps: IoDeps): Pr
 
 /** Sends one alert to every chat that watches the target; true only when every channel accepted it. */
 export async function deliver(cfg: IoConfig, chats: string[], alert: Alert, deps: IoDeps): Promise<boolean> {
-  console.log(`\n${alert.text}\n`);
+  // With no channel configured (a local run) the terminal is the channel. Otherwise the text stays out of the host's
+  // log: it names the watched multisig and what its proposal does.
+  if (chats.includes(ENV_CHAT) && !(cfg.token && cfg.envChat) && !cfg.webhook) console.log(`\n${alert.text}\n`);
   let all = true;
   for (const chat of chats) {
     // A critical alert carries a "Seen" button in Telegram (plan A3-17); webhooks get the text only.

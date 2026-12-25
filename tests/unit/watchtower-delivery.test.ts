@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isServiceRequest, SERVICE_LIMIT_FACTOR, withApi } from "@/lib/api/handler";
 import { resetRateLimits } from "@/lib/api/rate-limit";
 import { formatGuardAlert, htmlUntrusted, plainUntrusted } from "@/watchtower/core";
-import { deliver, inspectApi, postWebhook, RetryAfter, retryAfterMs, telegram, type IoConfig, type IoDeps } from "@/watchtower/io";
+import { deliver, inspectApi, logLine, postWebhook, RetryAfter, retryAfterMs, telegram, type IoConfig, type IoDeps } from "@/watchtower/io";
 import { ENV_CHAT } from "@/watchtower/store";
 
 // Audit 2026-10-18: OPS-002 (failed deliveries swallowed and the state saved; Telegram retry_after ignored; the bot
@@ -114,5 +114,32 @@ describe("OPS-004 — rate limits are respected, and Watchtower can have its own
     expect((await route(req())).status).toBe(200);
     vi.stubEnv("PRESIGN_SERVICE_TOKEN", "short");
     expect(isServiceRequest(req("Bearer short"))).toBe(false);
+  });
+});
+
+describe("Watchtower's log (audit 2026-12-25, AUD-12)", () => {
+  const target = "8UViNr47S8eL6J3WfDxMRa3hvLta1VDJwNWqsDgtN3Cv";
+
+  it("names no watched address in full, in a field, in an error text or nested", () => {
+    const line = logLine("poll.failed", { target, error: `Presign API: ${target} #12 not found`, more: { list: [target] } }, new Date(0));
+    expect(line).not.toContain(target);
+    expect(JSON.parse(line)).toEqual({ at: "1970-01-01T00:00:00.000Z", event: "poll.failed", target: "8UVi…N3Cv", error: "Presign API: 8UVi…N3Cv #12 not found", more: { list: ["8UVi…N3Cv"] } });
+  });
+
+  it("an alert's text is printed only when no channel is configured", async () => {
+    const print = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const { deps } = io(() => json({ ok: true, result: {} }));
+    await deliver(cfg(), [ENV_CHAT, "42"], alert, deps);
+    await deliver(cfg({ webhook: null }), [ENV_CHAT], alert, deps);
+    await deliver(cfg({ webhook: null, envChat: null }), ["42"], alert, deps);
+    expect(print).not.toHaveBeenCalled();
+    await deliver(cfg({ webhook: null, token: null, envChat: null }), [ENV_CHAT], alert, deps);
+    expect(print).toHaveBeenCalledOnce();
+    print.mockRestore();
+  });
+
+  it("leaves everything else as it is, and is the only way main.ts writes a log line", () => {
+    expect(JSON.parse(logLine("cycle.done", { targets: 3, ok: true, api: "https://presign.example" }, new Date(0)))).toEqual({ at: "1970-01-01T00:00:00.000Z", event: "cycle.done", targets: 3, ok: true, api: "https://presign.example" });
+    expect(readFileSync("watchtower/main.ts", "utf8").match(/console\.log\(.*/g)).toEqual(["console.log(logLine(event, fields));"]);
   });
 });
