@@ -15,7 +15,7 @@ a change to what is collected or sent changes this table in the same pull reques
 | Data | Source | Where it goes / is kept | How long | Why |
 |---|---|---|---|---|
 | Wallet address (public key) | Typed or pasted by the user, or read from the connected wallet | Processed in memory; sent to the RPC provider (Helius, or a public or configured RPC) and to Helius DAS for balances, tokens and history; RugCheck receives token mint addresses | Not stored by Presign | Analysis |
-| Transaction or message to review | Pasted by the user, or sent by the browser extension | Processed in memory; the RPC simulates the transaction; only hashes are sealed into short-lived tokens | Analysis token 5 min, approval 2 min, cleanup 5 min; not stored | Pre-sign review |
+| Transaction or message to review | Pasted by the user, or sent by the browser extension | Processed in memory; the configured RPC (Helius, or an operator's own fallback) simulates the transaction, never Solana's shared public endpoint while Helius is configured; only hashes are sealed into short-lived tokens | Analysis token 5 min, approval 2 min, cleanup 5 min; not stored | Pre-sign review |
 | Proof of wallet ownership | The wallet signs a one-time message that authorizes nothing | Checked, then the verified address is sealed into the `presign_wallet` cookie | 12 hours | Lets the user approve requests for that wallet |
 | Session id | Created by Presign | `presign_sid` cookie (HttpOnly, SameSite=Strict, Secure) | 12 hours | Binds reviews and approvals to one browser session |
 | IP address | The request | Part of a rate-limit counter key in the shared store (Upstash) | The counter's window: 1 minute (1 hour on one route) | Abuse protection |
