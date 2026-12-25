@@ -306,8 +306,10 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
    * Requests already approved whose wallet call is running. A wallet that
    * implements one API on top of another (Wallet Standard → injected provider,
    * signTransaction → request) re-enters the hook with the same request: that
-   * is the approved call's internals, not a new request. A record without a
-   * prototype: a site cannot make a key look present.
+   * is the approved call's internals, not a new request. Only for the account
+   * the request was reviewed for: the same bytes asked of another account
+   * (a second wallet on the page) are a new request (AUD-07). A record without
+   * a prototype: a site cannot make a key look present.
    */
   const inFlight: Record<string, number> = bare({});
 
@@ -327,19 +329,27 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
 
   const keyOf = (type: "TRANSACTION" | "MESSAGE", bytes: Uint8Array | null) => (bytes ? requestKey(type, bytes) : null);
 
-  function allInFlight(keys: Array<string | null>): boolean {
+  /** The entry that says for which account a request is in flight ("" when the review named none). */
+  const accountKey = (key: string, account: string | null) => `${key}@${account ?? ""}`;
+
+  /** Whether this request is in flight for this account. When either side names no account, the bytes alone decide. */
+  function keyInFlight(key: string, account: string | null): boolean {
+    return key in inFlight && (account === null || accountKey(key, account) in inFlight || accountKey(key, null) in inFlight);
+  }
+
+  function allInFlight(keys: Array<string | null>, account: string | null): boolean {
     if (keys.length === 0) return false;
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
-      if (k === null || !(k in inFlight)) return false;
+      if (k === null || !keyInFlight(k, account)) return false;
     }
     return true;
   }
 
   /** Whether these bytes, as a message or as a transaction, are part of an approved request whose wallet call is running. */
-  function bytesInFlight(b: Uint8Array): boolean {
+  function bytesInFlight(b: Uint8Array, account: string | null): boolean {
     const t = asTransactionBytes(copyOf(b));
-    return requestKey("MESSAGE", b) in inFlight || (t !== null && requestKey("TRANSACTION", t) in inFlight);
+    return keyInFlight(requestKey("MESSAGE", b), account) || (t !== null && keyInFlight(requestKey("TRANSACTION", t), account));
   }
 
   function report(ids: Array<string | undefined>, outcome: ReviewOutcome) {
@@ -454,7 +464,12 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         let unreviewed = approvals.length > 0;
         for (let i = 0; i < approvals.length; i++) if (!approvals[i].pass) unreviewed = false;
         const held: string[] = [];
-        for (let i = 0; i < keys.length; i++) if (keys[i] !== null) push(held, keys[i] as string);
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i];
+          if (key === null) continue;
+          push(held, key);
+          push(held, accountKey(key, requests[i].walletAddress));
+        }
         enter(held);
         let left = false;
         const done = () => {
@@ -1302,7 +1317,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const key = keyOf("TRANSACTION", s.bytes);
         const args = prepend(s.forWallet, rest);
         const call = () => ReflectApply(orig, this, args);
-        if (allInFlight([key])) return passThrough(call, siteObject);
+        if (allInFlight([key], providerAddress(p))) return passThrough(call, siteObject);
         return reviewed({
           requests: [req("TRANSACTION", s.bytes, "signTransaction", providerAddress(p), null, label, 1, 1)],
           keys: [key],
@@ -1320,7 +1335,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const forWallet = mapList(sealed, (s) => s.forWallet);
         const back = (out: unknown) => (ArrayIsArray(out) ? mapList(copyList(out), siteObject) : out);
         const call = () => ReflectApply(orig, this, prepend<unknown>(forWallet, rest));
-        if (allInFlight(keys)) return passThrough(call, back);
+        if (allInFlight(keys, providerAddress(p))) return passThrough(call, back);
         const allMatch = (out: unknown) => {
           if (!ArrayIsArray(out)) return false;
           const list = copyList(out);
@@ -1343,7 +1358,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const s = sealTx(tx);
         const key = keyOf("TRANSACTION", s.bytes);
         const args = prepend(s.forWallet, rest);
-        if (allInFlight([key])) return ReflectApply(orig, this, args);
+        if (allInFlight([key], providerAddress(p))) return ReflectApply(orig, this, args);
         return reviewed({ requests: [req("TRANSACTION", s.bytes, "signAndSendTransaction", providerAddress(p), null, label, 1, 1)], keys: [key], bound: () => [walletTx(s.forWallet)], call: () => ReflectApply(orig, this, args) });
       },
     );
@@ -1353,7 +1368,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const keys = mapList(sealed, (s) => keyOf("TRANSACTION", s.bytes));
         const forWallet = mapList(sealed, (s) => s.forWallet);
         const args = prepend<unknown>(forWallet, rest);
-        if (allInFlight(keys)) return ReflectApply(orig, this, args);
+        if (allInFlight(keys, providerAddress(p))) return ReflectApply(orig, this, args);
         return reviewed({
           requests: sealed.length
             ? mapList(sealed, (s, k) => req("TRANSACTION", s.bytes, "signAndSendAllTransactions", providerAddress(p), null, label, k + 1, sealed.length))
@@ -1370,7 +1385,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const address = providerAddress(p);
         const key = keyOf("MESSAGE", bytes);
         const args = prepend(bytes ? copyOf(bytes) : message, rest);
-        if (allInFlight([key])) return ReflectApply(orig, this, args);
+        if (allInFlight([key], providerAddress(p))) return ReflectApply(orig, this, args);
         return reviewed({
           requests: [req("MESSAGE", bytes, "signMessage", address, null, label, 1, 1)],
           keys: [key],
@@ -1389,7 +1404,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         if (!address) return signInSignedFirst([i], label, () => ReflectApply(orig, this, args), (out) => (out !== null && typeof out === "object" ? [out] : null));
         const bytes = utf8(signInText(i, address));
         const key = keyOf("MESSAGE", bytes);
-        if (allInFlight([key])) return ReflectApply(orig, this, args);
+        if (allInFlight([key], address)) return ReflectApply(orig, this, args);
         return reviewed({
           requests: [req("MESSAGE", bytes, "signIn", address, null, label, 1, 1, { reconstructed: true })],
           keys: [key],
@@ -1407,7 +1422,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const a = snapshot(args);
         // request("signTransaction", …): not the documented form, but a wallet may take it.
         if (!a && (typeof args === "function" || (typeof args === "string" && (!isMethodName(args) || isSigningName(args))))) {
-          return ReflectApply(refuseUnlessApproved(orig, `${label}.request()`, false), this, prepend(args, rest));
+          return ReflectApply(refuseUnlessApproved(p, orig, `${label}.request()`, false), this, prepend(args, rest));
         }
         const methodValue = a ? pin(a, "method") : undefined;
         // A method that is not text (a String object, an array) could still read as one on the wallet's side.
@@ -1424,7 +1439,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
           const key = keyOf("MESSAGE", bytes);
           const address = providerAddress(p);
           const call = () => ReflectApply(orig, this, prepend<unknown>(forWallet, rest));
-          if (allInFlight([key])) return call();
+          if (allInFlight([key], providerAddress(p))) return call();
           return reviewed({
             requests: [req("MESSAGE", bytes, "signMessage", address, null, label, 1, 1)],
             keys: [key],
@@ -1447,7 +1462,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         const forWallet = { ...a, params: many ? { ...params, ...unreviewed, [listed]: mapList(raw, forWalletBytes) } : { ...params, ...unreviewed, message: forWalletBytes(raw[0]) } };
         const keys = mapList(bytes, (b) => keyOf("TRANSACTION", b));
         const call = () => ReflectApply(orig, this, prepend<unknown>(forWallet, rest));
-        if (allInFlight(keys)) return call();
+        if (allInFlight(keys, providerAddress(p))) return call();
         // What the wallet receives, read back from the request it is given.
         const walletParams = () => own(forWallet, "params");
         return reviewed({
@@ -1495,14 +1510,14 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       }
       const approvedPayload = (m: unknown) => {
         const b = decode(m);
-        return b !== null && bytesInFlight(b);
+        return b !== null && bytesInFlight(b, providerAddress(p));
       };
       let approved = payloads.length > 0;
       for (let j = 0; approved && j < payloads.length; j++) approved = approvedPayload(payloads[j]);
       if (!approved && method === "signIn" && payloads.length === 0) {
         const si = snap as SignInInput;
         const address = (typeof si.address === "string" ? si.address : null) ?? providerAddress(p);
-        approved = !!address && requestKey("MESSAGE", utf8(signInText(si, address))) in inFlight;
+        approved = !!address && keyInFlight(requestKey("MESSAGE", utf8(signInText(si, address))), address);
       }
       if (approved) return ReflectApply(orig, self, prepend<unknown>({ ...a, params: snap }, rest));
       const kind: ReviewMethod = containsWord(method, "message") || containsWord(method, "signin") || containsWord(method, "sign-in") ? "signMessage" : "signTransaction";
@@ -1521,12 +1536,12 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       const m = names[i];
       if (m in REVIEWED_METHODS) continue;
       if (startsWithSign(m)) wrap(m, () => refuse(`${label}.${m}()`));
-      else if (isSigningName(m)) wrap(m, (orig) => refuseUnlessApproved(orig, `${label}.${m}()`, m[0] === "_"));
+      else if (isSigningName(m)) wrap(m, (orig) => refuseUnlessApproved(p, orig, `${label}.${m}()`, m[0] === "_"));
     }
     for (let i = 0; i < SEND_METHODS.length; i++) {
       const m = SEND_METHODS[i];
       wrap(m, (orig) => {
-        const guarded = refuseUnlessApproved(orig, `${label}.${m}()`, false);
+        const guarded = refuseUnlessApproved(p, orig, `${label}.${m}()`, false);
         return function (this: unknown, first: unknown, ...rest: unknown[]) {
           // Only a plain method name that asks for no signature goes through, given as text or in { method }. Everything
           // else (a transaction, a batch, no method) is refused. Read once: the wallet gets the snapshot.
@@ -1562,13 +1577,14 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
 
   /**
    * A signing method Presign does not review: refused, unless the wallet itself calls it while it carries out an
-   * approved request, with exactly the approved payload (passed on as a copy). A wallet's private helper (`_sign…`)
+   * approved request for the same account, with exactly the approved payload (passed on as a copy). A wallet's private helper (`_sign…`)
    * may also be called during one without any payload (a flag, `{ id }`, `{ address }`), so that an approved request does
    * not break. Everything else must be the approved payload: any other text, bytes in whatever shape, and what
    * Presign cannot read are refused there too.
    */
-  function refuseUnlessApproved(orig: Fn, what: string, isPrivate: boolean): Fn {
+  function refuseUnlessApproved(p: Record<string, unknown>, orig: Fn, what: string, isPrivate: boolean): Fn {
     return function (this: unknown, ...args: unknown[]) {
+      const account = providerAddress(p);
       const found: Uint8Array[] = [];
       let unread = false;
       let plain = 0;
@@ -1584,7 +1600,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
         if (typeof v === "string") {
           if (harmlessText(v, key)) return v;
           const b = base58ToBytes(v);
-          if (b && bytesInFlight(b)) push(found, b); // the approved payload as base58
+          if (b && bytesInFlight(b, account)) push(found, b); // the approved payload as base58
           else {
             // Or an approved text, unless the wallet could read it as an encoded transaction instead.
             if (couldBeEncoded(v)) unread = true;
@@ -1627,7 +1643,7 @@ export function installInterceptor(win: HookWindow, deps: InterceptorDeps) {
       };
       const forWallet = mapList(args, (a) => take(a, 0));
       let approved = ObjectKeys(inFlight).length > 0 && !unread && (found.length > 0 || isPrivate);
-      for (let i = 0; approved && i < found.length; i++) approved = bytesInFlight(found[i]);
+      for (let i = 0; approved && i < found.length; i++) approved = bytesInFlight(found[i], account);
       return ReflectApply(approved ? orig : refuse(what), approved ? this : undefined, approved ? forWallet : []);
     };
   }
