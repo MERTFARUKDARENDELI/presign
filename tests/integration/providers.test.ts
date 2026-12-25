@@ -77,7 +77,7 @@ describe("RPC resilience & capability-aware fallback", () => {
       vi.stubEnv("SOLANA_FALLBACK_RPC_URL", "https://api.mainnet-beta.solana.com");
       const calls = mockFetch(down);
       await expect(rpcCall("simulateTransaction", ["UNSENT"], { retries: 0 })).rejects.toBeInstanceOf(AppError);
-      expect(calls.some((c) => c.url.includes("solana.com"))).toBe(false);
+      expect(calls.map((c) => new URL(c.url).host)).toEqual(["mainnet.helius-rpc.com"]);
     });
 
     it("an operator's own fallback provider does serve it", async () => {
