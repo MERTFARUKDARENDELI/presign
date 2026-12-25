@@ -64,7 +64,12 @@ interface State {
 function keypair(name: string): Keypair {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
   const file = join(DIR, `${name}.json`);
-  if (!existsSync(file)) writeFileSync(file, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 });
+  try {
+    // "wx" creates the file or fails: an existing key is never overwritten, whatever happens between a check and the write.
+    writeFileSync(file, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
   return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(file, "utf8")) as number[]));
 }
 

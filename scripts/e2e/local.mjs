@@ -127,7 +127,7 @@ try {
 }
 
 const blocked = readFileSync(blockedLog, "utf8").split("\n").filter(Boolean);
-console.log(`\nmock RPC calls: ${JSON.stringify(rpc.counts)}`);
+console.log(`\nmock RPC calls: ${JSON.stringify(rpc.counts())}`);
 console.log(`outside connections refused in Node (server, driver): ${blocked.length ? [...new Set(blocked)].join(", ") : "none"}`);
 // The canary's two requests are expected; anything else Chrome tried is listed so it can be explained.
 const CANARY = /^(http|connect) (canary\.e2e\.invalid|192\.0\.2\.1)$/;

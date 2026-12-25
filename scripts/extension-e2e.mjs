@@ -61,12 +61,14 @@ const latestBlockhash = async () => {
 };
 const serialize = (t) => Buffer.from(t.serialize({ requireAllSignatures: false, verifySignatures: false })).toString("base64");
 const memoOf = (text) => new TransactionInstruction({ programId: new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"), keys: [{ pubkey: wallet, isSigner: true, isWritable: false }], data: Buffer.from(text) });
-const served = {};
+const served = new Map(); // kind (from the test site's URL) → the bytes it was given
 async function buildTx(kind) {
   const t = new Transaction({ feePayer, recentBlockhash: await latestBlockhash() });
   // CRITICAL: the wallet account itself is handed to another program. "other": a second, different request.
   t.add(kind === "critical" ? SystemProgram.assign({ accountPubkey: wallet, programId: Keypair.fromSeed(new Uint8Array(32).fill(43)).publicKey }) : memoOf(kind === "other" ? "presign e2e: other bytes" : "presign e2e"));
-  return (served[kind] = serialize(t));
+  const bytes = serialize(t);
+  served.set(kind, bytes);
+  return bytes;
 }
 
 // Sign In With Solana (plan A8-02 flow "signIn"): the site's input, and the text the standard says a wallet signs for it
@@ -518,7 +520,7 @@ try {
   });
   check(res1.ok === true, `approve → the site got the signature (${JSON.stringify(res1)})`);
   const calls1 = await evaluate(dapp, "window.__walletCalls");
-  check(calls1.length === 1 && calls1[0].b64 === served.transaction, "the wallet received exactly the reviewed bytes, once");
+  check(calls1.length === 1 && calls1[0].b64 === served.get("transaction"), "the wallet received exactly the reviewed bytes, once");
   await until(async () => /returned to the (site|application)/i.test(await text(r1.session).catch(() => "")), "signed outcome on the review page", 20_000).then(() => check(true, "review page shows the wallet's outcome"), () => check(false, "review page shows the wallet's outcome"));
 
   // ---- 2. Transaction, cancelled
@@ -569,7 +571,7 @@ try {
   await clickButton(r3c.session, /I understand — continue/);
   const res3c = await until(() => evaluate(dapp, "window.__send"), "signAndSend result", 45_000);
   const calls3c = await callsNow();
-  check(res3c.ok === true && calls3c.length === before3c + 1 && calls3c.at(-1).method === "signAndSendTransaction" && calls3c.at(-1).b64 === served.transaction, `signAndSend approve → the wallet received exactly the reviewed bytes, once, and the site got its signature (${JSON.stringify(res3c)})`);
+  check(res3c.ok === true && calls3c.length === before3c + 1 && calls3c.at(-1).method === "signAndSendTransaction" && calls3c.at(-1).b64 === served.get("transaction"), `signAndSend approve → the wallet received exactly the reviewed bytes, once, and the site got its signature (${JSON.stringify(res3c)})`);
 
   // 3d. signAndSendTransaction, cancelled: the wallet is never asked.
   await pace();
@@ -633,7 +635,7 @@ try {
   await until(() => clickButton(r4.session, /I understand — continue/), "explicit confirmation");
   const res4 = await until(() => evaluate(dapp, "window.__result"), "critical result", 60_000);
   check(res4.ok === true, `explicit override → the site got the signature (${JSON.stringify(res4)})`);
-  check((await evaluate(dapp, "window.__walletCalls")).at(-1)?.b64 === served.critical, "override → the wallet received exactly the reviewed bytes");
+  check((await evaluate(dapp, "window.__walletCalls")).at(-1)?.b64 === served.get("critical"), "override → the wallet received exactly the reviewed bytes");
 
   // ---- 5. Closing the review window without deciding cancels
   await pace();
@@ -687,13 +689,13 @@ try {
     const q = new URL(location.href).searchParams;
     return new Promise((resolve) => chrome.runtime.sendMessage(q.get("ext"), { kind: "presign:get", rid: q.get("rid") }, (t) => resolve(t?.ticket?.request?.payload ?? null)));
   })()`);
-  check(reviewed8 === served.transaction, "hostile page: Presign reviewed exactly the site's bytes");
+  check(reviewed8 === served.get("transaction"), "hostile page: Presign reviewed exactly the site's bytes");
   await until(() => clickButton(r8.session, PRIMARY), "hostile-page primary action", 20_000);
   await sleep(500);
   await clickButton(r8.session, /I understand — continue/);
   const res8 = await until(() => evaluate(dapp, "window.__result"), "hostile-page approve result", 60_000);
   check(res8.ok === true, `hostile page, approve → the site got the signature (${JSON.stringify(res8)})`);
-  check((await evaluate(dapp, "window.__walletCalls")).at(-1)?.b64 === served.transaction, "hostile page, approve → the wallet received exactly the reviewed bytes");
+  check((await evaluate(dapp, "window.__walletCalls")).at(-1)?.b64 === served.get("transaction"), "hostile page, approve → the wallet received exactly the reviewed bytes");
   check((await evaluate(dapp, "window.__leaks.length")) === 0, "hostile page: no event carrying the channel secret reached the page's code");
 
   // ---- From here on, a fresh tab of the test dApp (built-ins intact): the other entry points and attacks on the approval.
@@ -740,12 +742,12 @@ try {
   if (INSTANCE === "production") check(new URL(r9.target.url).origin === "https://presign-devnet.vercel.app", "a request that names no chain is reviewed on the network picked in the menu (devnet)");
   check((await walletCalls()).length === calls9, "injected provider: the wallet was NOT asked before the review");
   await analyzed(r9.session, "injected-provider analysis");
-  check((await ticketOf(r9.session)).payload === served.transaction, "injected provider: Presign reviewed exactly the site's bytes as they were at the call");
+  check((await ticketOf(r9.session)).payload === served.get("transaction"), "injected provider: Presign reviewed exactly the site's bytes as they were at the call");
   await approveInPage(r9.session, "injected-provider primary action");
   const res9 = await outcome("__i1", "injected-provider result");
   check(res9.ok === true, `injected provider, approve → the site got the signed transaction (${JSON.stringify(res9)})`);
   const after9 = await walletCalls();
-  check(after9.length === calls9 + 1 && after9.at(-1).method === "injected:signTransaction" && after9.at(-1).b64 === served.transaction, "injected provider: the wallet received exactly the reviewed bytes, not the site's changed ones, once");
+  check(after9.length === calls9 + 1 && after9.at(-1).method === "injected:signTransaction" && after9.at(-1).b64 === served.get("transaction"), "injected provider: the wallet received exactly the reviewed bytes, not the site's changed ones, once");
 
   // ---- 10. Injected provider, cancelled
   await pace();
@@ -763,10 +765,10 @@ try {
   await run("transaction", { slot: "__m", mutate: true });
   const r11 = await reviewWindow();
   await analyzed(r11.session, "analysis of a request whose bytes the site changed");
-  check((await ticketOf(r11.session)).payload === served.transaction, "site changes its array after the call: Presign reviewed the bytes as they were at the call");
+  check((await ticketOf(r11.session)).payload === served.get("transaction"), "site changes its array after the call: Presign reviewed the bytes as they were at the call");
   await approveInPage(r11.session, "primary action (changed array)");
   const res11 = await outcome("__m", "result (changed array)");
-  check(res11.ok === true && (await walletCalls()).at(-1).b64 === served.transaction, `site changes its array after the call → the wallet still signs exactly the reviewed bytes (${JSON.stringify(res11)})`);
+  check(res11.ok === true && (await walletCalls()).at(-1).b64 === served.get("transaction"), `site changes its array after the call → the wallet still signs exactly the reviewed bytes (${JSON.stringify(res11)})`);
 
   // ---- 12. A genuine approval, but for OTHER bytes: request A is approved in Presign and the approval held back;
   //          script on the Presign page then offers it for request B. The extension asks the server, which refuses it.
@@ -783,7 +785,7 @@ try {
   const rB = await reviewWindow();
   await analyzed(rB.session, "analysis of request B");
   const ticketB = await ticketOf(rB.session);
-  check(ticketB.payload === served.other && ticketB.payload !== heldA.payload, "request B carries other bytes than request A");
+  check(ticketB.payload === served.get("other") && ticketB.payload !== heldA.payload, "request B carries other bytes than request A");
   const misused = await sendFrom(rB.session, { ...heldA, rid: ticketB.rid, payload: ticketB.payload });
   check(misused?.ok === false && misused.error === "APPROVAL_UNCONFIRMED", `A's genuine approval offered for B's bytes is refused after asking Presign (${JSON.stringify(misused)})`);
   const resB = await outcome("__b", "request B result");
@@ -828,7 +830,7 @@ try {
   await evaluate(site, "window.__release(), window.__hold = null, true");
   const resD = await outcome("__d", "held request result");
   const calls14After = await walletCalls();
-  check(resD.ok === true && calls14After.length === calls14 + 1 && calls14After.at(-1).b64 === served.transaction, `the held request completed with its own reviewed bytes; the other bytes never reached the wallet (${JSON.stringify(resD)})`);
+  check(resD.ok === true && calls14After.length === calls14 + 1 && calls14After.at(-1).b64 === served.get("transaction"), `the held request completed with its own reviewed bytes; the other bytes never reached the wallet (${JSON.stringify(resD)})`);
 
   // ---- 14b. A hostile Presign origin (plan A2-06): the server's answer to the extension's confirmation is replaced, as
   //           whoever controls the domain, DNS or hosting could. A genuine approval is made in the review page each time;
@@ -910,7 +912,7 @@ try {
         const res = await outcome(slot, `result (hostile origin ${i + 1})`);
         const asked = intercepted.length === seen + 1 && /^[0-9a-f]{64}$/.test(intercepted.at(-1)?.challenge ?? "");
         const after = await walletCalls();
-        if (s.accepted) check(asked && res.ok === true && after.length === before + 1 && after.at(-1).b64 === served.transaction, `hostile origin, ${s.name} → accepted: the wallet received exactly the reviewed bytes (${JSON.stringify(res)})`);
+        if (s.accepted) check(asked && res.ok === true && after.length === before + 1 && after.at(-1).b64 === served.get("transaction"), `hostile origin, ${s.name} → accepted: the wallet received exactly the reviewed bytes (${JSON.stringify(res)})`);
         else check(asked && res.ok === false && /signature did not check out/.test(res.message ?? "") && after.length === before, `hostile origin, ${s.name} → refused, and the wallet was never asked (${JSON.stringify(res)})`);
       }
     } finally {
@@ -932,7 +934,7 @@ try {
   const r15 = await reviewWindow();
   check((await lateCalls()).length === 0, "late window.solana: the wallet was NOT asked before the review");
   await analyzed(r15.session, "analysis for the late window.solana");
-  check((await ticketOf(r15.session)).payload === served.transaction, "late window.solana: Presign reviewed exactly the site's bytes");
+  check((await ticketOf(r15.session)).payload === served.get("transaction"), "late window.solana: Presign reviewed exactly the site's bytes");
   await clickButton(r15.session, /^\s*Cancel\s*$/);
   const res15 = await until(() => evaluate(late, "window.__l1"), "late window.solana cancel result", 30_000);
   check(res15.ok === false && res15.code === 4001, `late window.solana, cancel → user-rejected error (${JSON.stringify(res15)})`);
@@ -948,7 +950,7 @@ try {
   await approveInPage(r16.session, "reassigned window.solana primary action");
   const res16 = await until(() => evaluate(late, "window.__l2"), "reassigned window.solana result", 60_000);
   const after16 = await lateCalls();
-  check(res16.ok === true && after16.length === 1 && after16[0].method === "late2:signTransaction" && after16[0].b64 === served.transaction, `reassigned window.solana, approve → the second provider (not the first) received exactly the reviewed bytes, once (${JSON.stringify(res16)})`);
+  check(res16.ok === true && after16.length === 1 && after16[0].method === "late2:signTransaction" && after16[0].b64 === served.get("transaction"), `reassigned window.solana, approve → the second provider (not the first) received exactly the reviewed bytes, once (${JSON.stringify(res16)})`);
 
   // ---- 17. A provider defined with Object.defineProperty (which replaces the accessor trap, locked so it cannot come back)
   //          after the first 10 s, then called from the site's click handler: the rescan before the click wraps it.
@@ -963,7 +965,7 @@ try {
   const r17 = await reviewWindow();
   check((await evaluate(late, "window.__late.wrappedAtClick")) === true && (await lateCalls()).length === 1, "provider defined around the trap: wrapped before the site's click handler called it; the wallet was NOT asked before the review");
   await analyzed(r17.session, "analysis for the provider defined around the trap");
-  check((await ticketOf(r17.session)).payload === served.transaction, "provider defined around the trap: Presign reviewed exactly the site's bytes");
+  check((await ticketOf(r17.session)).payload === served.get("transaction"), "provider defined around the trap: Presign reviewed exactly the site's bytes");
   await clickButton(r17.session, /^\s*Cancel\s*$/);
   const res17 = await until(() => evaluate(late, "window.__k"), "click-handler cancel result", 30_000);
   check(res17.ok === false && res17.code === 4001, `provider defined around the trap, cancel → user-rejected error (${JSON.stringify(res17)})`);
@@ -1006,7 +1008,7 @@ try {
   await analyzed(r19.session, "analysis for the blob: frame");
   const page19 = await text(r19.session);
   check(requestedBy(page19) === `localhost:${DAPP_PORT}`, `blob: frame: the review names the site that made the frame, the frame's origin as the browser reports it (${requestedBy(page19)})`);
-  check((await ticketOf(r19.session)).payload === served.transaction, "blob: frame: Presign reviewed exactly the frame's bytes");
+  check((await ticketOf(r19.session)).payload === served.get("transaction"), "blob: frame: Presign reviewed exactly the frame's bytes");
   await clickButton(r19.session, /^\s*Cancel\s*$/);
   const res19 = await until(async () => (await frameState("blob1")).result, "blob: frame cancel result", 30_000);
   check(res19.ok === false && res19.code === 4001, `blob: frame, cancel → user-rejected error in the frame (${JSON.stringify(res19)})`);
@@ -1019,7 +1021,7 @@ try {
   await approveInPage(r19b.session, "blob: frame primary action");
   const res19b = await until(async () => (await frameState("blob1")).result, "blob: frame approve result", 60_000);
   const calls19 = (await frameState("blob1")).calls;
-  check(res19b.ok === true && calls19.length === 1 && calls19[0].method === "frame:signTransaction" && calls19[0].b64 === served.transaction, `blob: frame, approve → the decision reached the frame that asked, and its wallet received exactly the reviewed bytes, once (${JSON.stringify(res19b)})`);
+  check(res19b.ok === true && calls19.length === 1 && calls19[0].method === "frame:signTransaction" && calls19[0].b64 === served.get("transaction"), `blob: frame, approve → the decision reached the frame that asked, and its wallet received exactly the reviewed bytes, once (${JSON.stringify(res19b)})`);
 
   // ---- 20. A data: frame (an opaque origin) the site makes, through window.solana: reviewed before its wallet is asked;
   //          Cancel never reaches it.
@@ -1032,7 +1034,7 @@ try {
   await analyzed(r20.session, "analysis for the data: frame");
   const page20 = await text(r20.session);
   console.log(`      data: frame, requested by on the review page: ${requestedBy(page20)} · risk: ${riskOf(page20)}`);
-  check((await ticketOf(r20.session)).payload === served.transaction, "data: frame: Presign reviewed exactly the frame's bytes");
+  check((await ticketOf(r20.session)).payload === served.get("transaction"), "data: frame: Presign reviewed exactly the frame's bytes");
   await clickButton(r20.session, /^\s*Cancel\s*$/);
   const res20 = await until(async () => (await frameState("data1")).result, "data: frame cancel result", 30_000);
   check(res20.ok === false && res20.code === 4001, `data: frame, cancel → user-rejected error in the frame (${JSON.stringify(res20)})`);
