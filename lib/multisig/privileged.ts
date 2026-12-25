@@ -32,6 +32,8 @@ const AMBIGUOUS_ACCOUNT = /(^|_)(authority|owner)$/;
 const NEW_HOLDER = /^((new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)|(super_)?(admin|governance|governor|guardian))$/;
 /** Names that change settings or grant rights (`updateUserDelegate`, `setMaxDeposit`), whatever the signer is called. */
 const SETTER_IX = /^(set|update|change|configure|grant|revoke|delegate|assign|approve|authorize|enable|disable)(_|$)/;
+const OPTIONAL_KEY = /^C?Option<publicKey>$/;
+const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** Arguments that name a key which may then act for the wallet. */
 const DELEGATE_ARG = /^(new_)?(\w+_)?(delegate|operator|manager)$/;
 const ORDINARY_IX = /^(swap|route|shared_accounts_\w*route|exact_out_\w*route|buy|sell|deposit|withdraw|(liquid_)?(un)?stake|claim|harvest|collect|open|close|increase|decrease|add_liquidity|remove_liquidity|place|cancel|fill|settle|borrow|repay|redeem|supply|lending_account|initialize_(user|order|position)|init_(user|obligation)|refresh|wrap|unwrap)(_|\d|$)/;
@@ -76,28 +78,35 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
   const name = ix.type.slice("anchor:".length);
   const snake = toSnake(name);
   const types = Object.fromEntries((f._argTypes ?? "").split(", ").filter(Boolean).map((p) => p.split(":") as [string, string]));
-  const authorityArg = Object.keys(types).find((a) => types[a] === "publicKey" && AUTHORITY_ARG.test(a));
-  const authorityAccount = ix.accounts.find((a) => /^new_?(admin|authority|owner|governance|guardian)$/i.test(a.name));
-  const newHolder = holder === "wallet" && (Boolean(authorityAccount?.address) || (authorityArg !== undefined && NEW_HOLDER.test(toSnake(authorityArg))));
-  if (AUTHORITY_TRANSFER_IX.test(snake) || (ADMIN_IX.test(snake) && authorityArg) || newHolder) {
-    const next = authorityArg ? (f[authorityArg] ?? null) : (authorityAccount?.address ?? null);
-    const known = Boolean(authorityArg || authorityAccount);
+  // Keys an argument names: a plain public key, or an optional one that is given.
+  const keyArgs = Object.keys(types).filter((a) => types[a] === "publicKey" || (OPTIONAL_KEY.test(types[a]) && ADDRESS.test(f[a] ?? "")));
+  // Every argument and account that names a holder: the one that takes the role away counts, wherever it stands.
+  const holders = [
+    ...keyArgs.filter((a) => AUTHORITY_ARG.test(a)).map((a) => ({ name: toSnake(a), next: f[a] ?? null, field: `argument "${a}"` })),
+    ...ix.accounts.filter((a) => /^new_?(admin|authority|owner|governance|guardian)$/i.test(a.name)).map((a) => ({ name: toSnake(a.name), next: a.address, field: `account "${a.name}"` })),
+  ];
+  const isTransfer = AUTHORITY_TRANSFER_IX.test(snake);
+  const naming = isTransfer || (ADMIN_IX.test(snake) && holders.some((h) => h.field.startsWith("argument"))) ? holders : holder === "wallet" ? holders.filter((h) => NEW_HOLDER.test(h.name)) : [];
+  const chosen = naming.find((h) => controlOf(h.next, controlled, members) === "outside") ?? naming.find((h) => controlOf(h.next, controlled, members) !== "multisig") ?? naming[0];
+  // A wallet that keeps the role hands nothing over, but the same call may still change settings or name a delegate.
+  const kept = holder === "wallet" && chosen !== undefined && controlOf(chosen.next, controlled, members) === "multisig";
+  if ((isTransfer || chosen) && !kept) {
     return {
       ...base,
       kind: "admin-transfer",
       action: name,
       target: ix.accounts.find((a) => a.writable)?.address ?? null,
-      newAuthority: known ? next : undefined,
-      control: known ? controlOf(next, controlled, members) : null,
-      authorityField: authorityArg ? `argument "${authorityArg}"` : authorityAccount ? `account "${authorityAccount.name}"` : null,
+      newAuthority: chosen ? chosen.next : undefined,
+      control: chosen ? controlOf(chosen.next, controlled, members) : null,
+      authorityField: chosen?.field ?? null,
       source: "ANCHOR_IDL",
     };
   }
   if (holder === "wallet") {
     const own = ix.accounts.filter((a) => a.address !== null && controlled.has(a.address));
-    const role = own.find((a) => PRIVILEGED_ACCOUNT.test(toSnake(a.name))) ?? (ORDINARY_IX.test(snake) ? undefined : own.find((a) => AMBIGUOUS_ACCOUNT.test(toSnake(a.name))));
-    const named = (ADMIN_IX.test(snake) || SETTER_IX.test(snake)) && !OWN_FEES_IX.test(snake);
-    const delegate = Object.keys(types).find((a) => types[a] === "publicKey" && DELEGATE_ARG.test(toSnake(a)) && !(f[a] && controlled.has(f[a])));
+    const role = kept && isTransfer ? undefined : own.find((a) => PRIVILEGED_ACCOUNT.test(toSnake(a.name))) ?? (ORDINARY_IX.test(snake) ? undefined : own.find((a) => AMBIGUOUS_ACCOUNT.test(toSnake(a.name))));
+    const named = !(kept && isTransfer) && (ADMIN_IX.test(snake) || SETTER_IX.test(snake)) && !OWN_FEES_IX.test(snake);
+    const delegate = keyArgs.find((a) => DELEGATE_ARG.test(toSnake(a)) && !(f[a] && controlled.has(f[a])));
     if (!role && !named && !delegate) return null;
     return { ...base, kind: "admin-action", action: name, target: null, control: null, authorityField: role ? `your key is the account "${role.name}"` : delegate ? `argument "${delegate}"` : "instruction name", source: "ANCHOR_IDL" };
   }

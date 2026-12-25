@@ -111,38 +111,84 @@ function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev
 /** IDL names of calls that pay the caller back (`withdraw`, `claimReward`, `decreaseLiquidityV2`). */
 const PAYOUT_IX = /^(withdraw|claim|collect|harvest|redeem|(liquid_)?unstake|decrease|remove|close)(_|\d|$)/;
 
+/** What others may receive next to the wallet's own payout before it is reported: a protocol or referral fee, as a share of the total. */
+const PAYOUT_FEE_SHARE_PCT = 10n;
+
+/** Net change per account over a set of transfers: an account that only passes value on ends at zero. */
+function netByAccount(moves: Array<{ from: string; to: string; amount: string }>): Map<string, bigint> {
+  const net = new Map<string, bigint>();
+  for (const m of moves) {
+    net.set(m.from, (net.get(m.from) ?? 0n) - BigInt(m.amount));
+    net.set(m.to, (net.get(m.to) ?? 0n) + BigInt(m.amount));
+  }
+  return net;
+}
+
 /**
  * A withdrawal or claim this wallet signs should pay this wallet. A dApp can name another receiver in the same
  * ordinary-looking call, and nothing leaves the wallet itself, so no outflow rule sees it (audit 2026-12-25, AUD-01).
- * Raised when such a call moves tokens to accounts of someone else and none to the wallet, or when the wallet gains
- * nothing in the whole transaction while another account does. Not raised without a successful simulation: the
- * analysis is not complete then.
+ * Judged per call and per token from the transfers the program made in it, so a gain elsewhere in the transaction
+ * does not hide a redirected payout; a receiver whose owner is unknown is not the wallet. SOL a program releases by
+ * changing balances directly names no call, so it is judged over the whole transaction, after what the wallet itself
+ * sent. Not raised without a successful simulation: the analysis is not complete then.
  */
 function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects, wallet: string, ownerOf: (tokenAccount: string) => string | null, effSource: "ONCHAIN_RPC" | "SIMULATION", ev: EvFn, signals: RiskSignal[]) {
   const payouts = [...decoded.instructions, ...decoded.innerInstructions].filter(
     (i) => i.type.startsWith("anchor:") && PAYOUT_IX.test(toSnake(i.type.slice("anchor:".length))) && i.accounts.some((a) => a.address === wallet && (a.signer || i.parentIndex !== undefined)),
   );
   if (payouts.length === 0) return;
-  const { solDelta, tokenDeltas } = walletNetChanges(wallet, effects.solChanges, effects.tokenChanges);
-  const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
-  const walletGains = solDelta + fee > 0n || [...tokenDeltas.values()].some((t) => t.delta > 0n);
-  const othersGain = [
-    ...effects.tokenChanges.filter((t) => t.owner !== wallet && BigInt(t.deltaRaw) > 0n).map((t) => `${t.deltaRaw} raw units of ${t.mint} to ${t.owner ?? t.tokenAccount}`),
-    ...effects.solChanges.filter((c) => c.address !== wallet && BigInt(c.deltaLamports) > 0n).map((c) => `${c.deltaLamports} lamports to ${c.address}`),
-  ];
+  const mintOf = (account: string) => effects.tokenChanges.find((c) => c.tokenAccount === account)?.mint ?? null;
+  const isOwn = (account: string) => account === wallet || ownerOf(account) === wallet;
+  const tooMuch = (others: bigint, own: bigint) => others * 100n > (others + own) * PAYOUT_FEE_SHARE_PCT;
+
+  /** What a call's transfers paid others, per token, where the wallet is not the one mainly paid. */
+  const redirected = (top: number): string[] => {
+    const byMint = new Map<string, Array<{ from: string; to: string; amount: string }>>();
+    const add = (unit: string, m: { from: string; to: string; amount: string }) => byMint.set(unit, [...(byMint.get(unit) ?? []), m]);
+    for (const t of decoded.tokenTransfers) if (t.instruction === top && t.cpi) add(t.mint ?? mintOf(t.destination) ?? mintOf(t.source) ?? "an unknown token", { from: t.source, to: t.destination, amount: t.amountRaw });
+    for (const t of decoded.solTransfers) if (t.instruction === top && t.cpi) add("SOL", { from: t.from, to: t.to, amount: t.lamports });
+    const out: string[] = [];
+    for (const [unit, moves] of byMint) {
+      const net = [...netByAccount(moves)];
+      const own = net.filter(([a]) => isOwn(a)).reduce((sum, [, n]) => sum + n, 0n);
+      if (own < 0n) continue; // the wallet pays here (a receipt token handed in, rent, a fee): the outflow rules judge it
+      const others = net.filter(([a, n]) => !isOwn(a) && n > 0n);
+      if (!tooMuch(others.reduce((sum, [, n]) => sum + n, 0n), own)) continue;
+      out.push(...others.map(([a, n]) => `${n} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} to ${ownerOf(a) ?? a}`));
+    }
+    return out;
+  };
+
+  /** SOL others gained that the wallet did not send, against what the wallet gained. */
+  const solElsewhere = (): string[] => {
+    const tokenAccounts = new Set(effects.tokenChanges.map((c) => c.tokenAccount));
+    const gained = effects.solChanges.filter((c) => !isOwn(c.address) && !tokenAccounts.has(c.address) && BigInt(c.deltaLamports) > 0n);
+    const sent = decoded.solTransfers.filter((t) => t.from === wallet && !isOwn(t.to)).reduce((sum, t) => sum + BigInt(t.lamports), 0n);
+    const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
+    const own = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), 0n) + fee;
+    const released = gained.reduce((sum, c) => sum + BigInt(c.deltaLamports), 0n) - (sent > -own ? sent : -own);
+    if (released <= TX_THRESHOLDS.solNoiseLamports || !tooMuch(released, own + sent > 0n ? own + sent : 0n)) return [];
+    return gained.map((c) => `${c.deltaLamports} lamports to ${c.address}`);
+  };
+
+  /** The wallet ends with nothing more of anything, while others gain tokens. */
+  const nothingForWallet = (): string[] => {
+    const { solDelta, tokenDeltas } = walletNetChanges(wallet, effects.solChanges, effects.tokenChanges);
+    if (solDelta > 0n || [...tokenDeltas.values()].some((t) => t.delta > 0n)) return [];
+    return effects.tokenChanges.filter((t) => t.owner !== wallet && BigInt(t.deltaRaw) > 0n && (tokenDeltas.get(t.mint)?.delta ?? 0n) >= 0n).map((t) => `${t.deltaRaw} raw units of ${t.mint} to ${t.owner ?? t.tokenAccount}`);
+  };
+
   const seen = new Set<number>();
   for (const call of payouts) {
     const top = call.parentIndex ?? call.index;
     if (seen.has(top)) continue;
-    // Tokens released by the program, not the wallet's own tokens handed in (a receipt token on redeem).
-    const released = decoded.tokenTransfers.filter((t) => t.instruction === top && t.cpi === true && t.authority !== wallet && BigInt(t.amountRaw) > 0n);
-    const receivers = released.map((t) => ownerOf(t.destination));
-    const elsewhere = receivers.length > 0 && receivers.every((o) => o !== null && o !== wallet);
-    if (!elsewhere && (walletGains || othersGain.length === 0)) continue;
+    // Findings over the whole transaction are reported once, with the first payout call.
+    const observed = [...redirected(top), ...(seen.size === 0 ? [...solElsewhere(), ...nothingForWallet()] : [])];
     seen.add(top);
-    const observed = elsewhere ? released.map((t, k) => `${t.amountRaw} raw units to ${receivers[k]}`) : othersGain;
-    const id = ev({ source: effSource, label: `Instruction #${top} ${call.programName} ${call.type.slice("anchor:".length)}: who is paid`, observed: observed.join("; ").slice(0, 300), condition: "a withdrawal or claim pays the wallet that signs it" });
-    signals.push({ code: `TX_PAYOUT_NOT_TO_WALLET:${top}`, title: "The payout does not reach your wallet", description: `${call.programName} ${call.type.slice("anchor:".length)} is named like a withdrawal or claim, but in the simulation your wallet is not the one that is paid. Check that you know the receiver.`, severity: "MEDIUM", evidenceIds: [id] });
+    if (observed.length === 0) continue;
+    const what = `${call.programName} ${call.type.slice("anchor:".length)}`;
+    const id = ev({ source: effSource, label: `Instruction #${top} ${what}: who is paid`, observed: [...new Set(observed)].join("; ").slice(0, 300), condition: `a withdrawal or claim pays the wallet that signs it; others receive at most ${PAYOUT_FEE_SHARE_PCT}%` });
+    signals.push({ code: `TX_PAYOUT_NOT_TO_WALLET:${top}`, title: "A payout goes to someone else", description: `${what} is named like a withdrawal or claim, but in the simulation someone other than your wallet receives all or a large part of it. Check that you know the receiver.`, severity: "MEDIUM", evidenceIds: [id] });
   }
 }
 

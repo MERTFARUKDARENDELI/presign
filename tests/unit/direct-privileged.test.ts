@@ -205,6 +205,45 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
     expect((await rate("deposit", "authority", { name: "delegate", value: WALLET })).admin).toEqual([]);
   });
 
+  it("a new admin given as an account counts although an argument names the wallet", async () => {
+    const accounts = [{ name: "payer", isMut: true, isSigner: true }, { name: "newAdmin", isMut: true, isSigner: false }];
+    const run = async (name: string, args: Array<{ name: string; type: unknown }>, data: Buffer) => {
+      const idl = { name: "drift", version: "2.150.0", instructions: [{ name, accounts, args }] };
+      serve(DRIFT, await withIdl(DRIFT, idl));
+      const ix = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }, { pubkey: STATE, isSigner: false, isWritable: true }], data: Buffer.concat([disc(name), data]) });
+      const r = await analyzeTransaction(buildTx([ix]).base64);
+      return { codes: r.risk.signals.filter((x) => x.code.startsWith("TX_ADMIN")).map((x) => `${x.code}:${x.severity}`), evidence: r.risk.evidence.map((e) => e.observed).join(" ") };
+    };
+    const both = await run("sync", [{ name: "newAdmin", type: "publicKey" }], WALLET.toBuffer());
+    expect(both.codes).toEqual(["TX_ADMIN_AUTHORITY_TRANSFER:0:HIGH"]);
+    expect(both.evidence).toContain(STATE.toBase58());
+  });
+
+  describe("optional keys", () => {
+    const run = async (name: string, arg: string, value: PublicKey | null) => {
+      const idl = { name: "drift", version: "2.150.0", instructions: [{ name, accounts: [{ name: "payer", isMut: true, isSigner: true }, { name: "state", isMut: true, isSigner: false }], args: [{ name: arg, type: { option: "publicKey" } }] }] };
+      serve(DRIFT, await withIdl(DRIFT, idl));
+      const data = value ? Buffer.concat([disc(name), Buffer.from([1]), value.toBuffer()]) : Buffer.concat([disc(name), Buffer.from([0])]);
+      const ix = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }, { pubkey: STATE, isSigner: false, isWritable: true }], data });
+      const r = await analyzeTransaction(buildTx([ix]).base64);
+      expect(r.decoded.instructions[0].type).toBe(`anchor:${name}`);
+      return r.risk.signals.filter((x) => x.code.startsWith("TX_ADMIN")).map((x) => `${x.code}:${x.severity}`);
+    };
+    it.each([
+      ["deposit", "newAdmin", ATTACKER, ["TX_ADMIN_AUTHORITY_TRANSFER:0:HIGH"]],
+      ["deposit", "delegate", ATTACKER, ["TX_ADMIN_ACTION:0:MEDIUM"]],
+      ["deposit", "newAdmin", null, []],
+      ["deposit", "delegate", null, []],
+      ["deposit", "delegate", WALLET, []],
+    ] as Array<[string, string, PublicKey | null, string[]]>)("%s with optional %s (case %#)", async (name, arg, value, expected) => {
+      expect(await run(name, arg, value)).toEqual(expected);
+    });
+  });
+
+  it("a settings change that keeps the admin is still a settings change", async () => {
+    expect((await rate("setFees", "payer", { name: "admin", value: WALLET })).admin).toEqual(["TX_ADMIN_ACTION:0:MEDIUM"]);
+  });
+
   it("an ordinary `owner` argument is no hand-over", async () => {
     expect((await rate("deposit", "payer", { name: "owner", value: ATTACKER })).admin).toEqual([]);
   });
@@ -219,13 +258,14 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
 describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
   const MINT = key(60).toBase58();
   const [VAULT, MINE, THEIRS, POOL_PDA] = [key(61), key(62), key(63), key(64)].map((k) => k.toBase58());
-  type Move = { to: string; amount: string; authority?: string };
-  function rated(name: string, moves: Move[], opts: { sol?: Record<string, string>; owners?: Record<string, string> } = {}) {
+  type Move = { to: string; amount: string; from?: string };
+  function rated(name: string, moves: Move[], opts: { sol?: Record<string, string>; owners?: Record<string, string>; tip?: string } = {}) {
     const ix = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([1]) });
     const d = decodeTransaction(VersionedTransaction.deserialize(buildTx([ix]).bytes));
     d.instructions[0].type = `anchor:${name}`;
     d.undecodedInstructions = [];
-    d.tokenTransfers = moves.map((m) => ({ instruction: 0, cpi: true, program: "spl-token", source: VAULT, destination: m.to, authority: m.authority ?? POOL_PDA, amountRaw: m.amount, mint: MINT, decimals: 6 }));
+    d.tokenTransfers = moves.map((m) => ({ instruction: 0, cpi: true, program: "spl-token", source: m.from ?? VAULT, destination: m.to, authority: POOL_PDA, amountRaw: m.amount, mint: MINT, decimals: 6 }));
+    if (opts.tip) d.solTransfers = [{ instruction: 1, from: W, to: A, lamports: opts.tip }];
     const owners: Record<string, string> = opts.owners ?? { [MINE]: W, [THEIRS]: A };
     const sol = { [W]: "-5000", ...opts.sol };
     const effects: TransactionEffects = {
@@ -253,8 +293,25 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
     expect(rated("withdraw", [{ to: THEIRS, amount: "500" }], { owners: {}, sol: { [THEIRS]: "2039280" } }).payout).toHaveLength(1);
   });
 
-  it("a small gain elsewhere in the transaction does not hide it", () => {
-    expect(rated("withdraw", [{ to: THEIRS, amount: "500" }], { sol: { [W]: "1" } }).payout).toHaveLength(1);
+  it("a gain elsewhere in the transaction does not hide it, whatever its size", () => {
+    expect(rated("withdraw", [{ to: THEIRS, amount: "500" }], { sol: { [W]: "900000000" } }).payout).toHaveLength(1);
+    expect(rated("withdraw", [], { sol: { [W]: "20000", [A]: "700000000" } }).payout).toHaveLength(1);
+    const unknownOwner = rated("withdraw", [{ to: THEIRS, amount: "500" }], { owners: {}, sol: { [W]: "900000000" } });
+    expect(unknownOwner.payout).toHaveLength(1);
+  });
+
+  it("a payout split between the wallet and someone else is caught above a fee-like share", () => {
+    const split = (theirs: string) => rated("withdraw", [{ to: MINE, amount: "900" }, { to: THEIRS, amount: theirs }]).payout;
+    expect(split("99")).toEqual([]);
+    expect(split("101")).toHaveLength(1);
+  });
+
+  it("an account that only passes the tokens on is not a receiver", () => {
+    expect(rated("withdraw", [{ to: THEIRS, amount: "500" }, { to: MINE, amount: "500", from: THEIRS }]).payout).toEqual([]);
+  });
+
+  it("a tip the wallet pays from its own SOL is not a redirected payout", () => {
+    expect(rated("claim", [], { sol: { [W]: "400000", [A]: "100000" }, tip: "100000" }).payout).toEqual([]);
   });
 
   it.each([
