@@ -1,6 +1,6 @@
 import { findPrivilegedActions, toSnake } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue, WSOL_MINT } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
@@ -113,24 +113,33 @@ const PAYOUT_IX = /^(withdraw|claim|collect|harvest|redeem|(liquid_)?unstake|dec
 
 /** What others may receive next to the wallet's own payout before it is reported: a protocol or referral fee, as a share of the total. */
 const PAYOUT_FEE_SHARE_PCT = 10n;
+/** Rent of a plain token account (165 bytes). */
+const TOKEN_ACCOUNT_RENT = 2_039_280n;
 
-/** Net change per account over a set of transfers: an account that only passes value on ends at zero. */
-function netByAccount(moves: Array<{ from: string; to: string; amount: string }>): Map<string, bigint> {
-  const net = new Map<string, bigint>();
-  for (const m of moves) {
-    net.set(m.from, (net.get(m.from) ?? 0n) - BigInt(m.amount));
-    net.set(m.to, (net.get(m.to) ?? 0n) + BigInt(m.amount));
+type Net = Map<string, bigint>;
+const addTo = (net: Net, account: string, amount: bigint) => net.set(account, (net.get(account) ?? 0n) + amount);
+
+/** Token amounts the decoded transfers, mints and burns moved, as net change per account. A mint is no account here. */
+function tokenMoves(decoded: DecodedTransaction, mintOf: (account: string) => string | null): Array<{ instruction: number; cpi: boolean; mint: string | null; from: string | null; to: string | null; amount: bigint }> {
+  const out = decoded.tokenTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, mint: t.mint ?? mintOf(t.destination) ?? mintOf(t.source), from: t.source as string | null, to: t.destination as string | null, amount: BigInt(t.amountRaw) }));
+  for (const i of [...decoded.instructions, ...decoded.innerInstructions]) {
+    const kind = /^token(?:-2022)?:(mintTo|burn)(?:Checked)?$/.exec(i.type)?.[1];
+    // The raw decoder names a mint's receiver `destination`, the simulation's parsed form `account`.
+    const account = i.info.account ?? i.info.destination;
+    if (!kind || !account || !/^\d+$/.test(i.info.amount ?? "")) continue;
+    out.push({ instruction: i.parentIndex ?? i.index, cpi: i.parentIndex !== undefined, mint: i.info.mint ?? mintOf(account), from: kind === "burn" ? account : null, to: kind === "burn" ? null : account, amount: BigInt(i.info.amount!) });
   }
-  return net;
+  return out;
 }
 
 /**
  * A withdrawal or claim this wallet signs should pay this wallet. A dApp can name another receiver in the same
  * ordinary-looking call, and nothing leaves the wallet itself, so no outflow rule sees it (audit 2026-12-25, AUD-01).
- * Judged per call and per token from the transfers the program made in it, so a gain elsewhere in the transaction
- * does not hide a redirected payout; a receiver whose owner is unknown is not the wallet. SOL a program releases by
- * changing balances directly names no call, so it is judged over the whole transaction, after what the wallet itself
- * sent. Not raised without a successful simulation: the analysis is not complete then.
+ * Judged in three places, each per token or SOL, so that a gain of one kind does not hide a redirected payout of
+ * another: what each payout call transfers or mints, token balances that changed without a decoded transfer, and SOL a
+ * program released by changing balances directly (which names no call, so it is judged over the whole transaction).
+ * What the wallet itself pays is taken off what others gained; the outflow rules judge that part. A receiver whose
+ * owner is unknown is not the wallet. Not raised without a successful simulation: the analysis is not complete then.
  */
 function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects, wallet: string, ownerOf: (tokenAccount: string) => string | null, effSource: "ONCHAIN_RPC" | "SIMULATION", ev: EvFn, signals: RiskSignal[]) {
   const payouts = [...decoded.instructions, ...decoded.innerInstructions].filter(
@@ -139,43 +148,88 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
   if (payouts.length === 0) return;
   const mintOf = (account: string) => effects.tokenChanges.find((c) => c.tokenAccount === account)?.mint ?? null;
   const isOwn = (account: string) => account === wallet || ownerOf(account) === wallet;
-  const tooMuch = (others: bigint, own: bigint) => others * 100n > (others + own) * PAYOUT_FEE_SHARE_PCT;
+  const moves = tokenMoves(decoded, mintOf);
 
-  /** What a call's transfers paid others, per token, where the wallet is not the one mainly paid. */
-  const redirected = (top: number): string[] => {
-    const byMint = new Map<string, Array<{ from: string; to: string; amount: string }>>();
-    const add = (unit: string, m: { from: string; to: string; amount: string }) => byMint.set(unit, [...(byMint.get(unit) ?? []), m]);
-    for (const t of decoded.tokenTransfers) if (t.instruction === top && t.cpi) add(t.mint ?? mintOf(t.destination) ?? mintOf(t.source) ?? "an unknown token", { from: t.source, to: t.destination, amount: t.amountRaw });
-    for (const t of decoded.solTransfers) if (t.instruction === top && t.cpi) add("SOL", { from: t.from, to: t.to, amount: t.lamports });
-    const out: string[] = [];
-    for (const [unit, moves] of byMint) {
-      const net = [...netByAccount(moves)];
-      const own = net.filter(([a]) => isOwn(a)).reduce((sum, [, n]) => sum + n, 0n);
-      if (own < 0n) continue; // the wallet pays here (a receipt token handed in, rent, a fee): the outflow rules judge it
-      const others = net.filter(([a, n]) => !isOwn(a) && n > 0n);
-      if (!tooMuch(others.reduce((sum, [, n]) => sum + n, 0n), own)) continue;
-      out.push(...others.map(([a, n]) => `${n} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} to ${ownerOf(a) ?? a}`));
+  /** Who else gained, when that is more than a fee-like share of what the wallet did not pay itself. */
+  const judge = (unit: string, net: Net, ownShare = 0n): string[] => {
+    let own = 0n;
+    let others = 0n;
+    const gained: Array<[string, bigint]> = [];
+    for (const [account, n] of net) {
+      if (isOwn(account)) own += n;
+      else if (n > 0n) {
+        others += n;
+        gained.push([account, n]);
+      }
     }
-    return out;
+    if (own < 0n) others += own;
+    const wallets = own > ownShare ? own : ownShare;
+    if (others <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || others * 100n <= (others + wallets) * PAYOUT_FEE_SHARE_PCT) return [];
+    return gained.map(([a, n]) => `${n} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} to ${ownerOf(a) ?? a}`);
+  };
+  const judgeAll = (byUnit: Map<string, Net>) => [...byUnit].flatMap(([unit, net]) => judge(unit, net));
+  const netOf = (byUnit: Map<string, Net>, unit: string) => byUnit.get(unit) ?? byUnit.set(unit, new Map()).get(unit)!;
+
+  /** What one call transferred or minted. An account that only passes value on ends at zero. */
+  const redirected = (top: number): string[] => {
+    const byUnit = new Map<string, Net>();
+    for (const m of moves) {
+      if (m.instruction !== top || !m.cpi) continue;
+      const net = netOf(byUnit, m.mint ?? "an unknown token");
+      if (m.from) addTo(net, m.from, -m.amount);
+      if (m.to) addTo(net, m.to, m.amount);
+    }
+    for (const t of decoded.solTransfers) {
+      if (t.instruction !== top || !t.cpi) continue;
+      addTo(netOf(byUnit, "SOL"), t.from, -BigInt(t.lamports));
+      addTo(netOf(byUnit, "SOL"), t.to, BigInt(t.lamports));
+    }
+    return judgeAll(byUnit);
   };
 
-  /** SOL others gained that the wallet did not send, against what the wallet gained. */
+  /** Net token change per account that the decoded transfers, mints and burns explain. */
+  const explained: Net = new Map();
+  for (const m of moves) {
+    if (m.from) addTo(explained, m.from, -m.amount);
+    if (m.to) addTo(explained, m.to, m.amount);
+  }
+
+  /** Token balances that changed by more than what was decoded. Wrapped SOL is judged as SOL. */
+  const tokensElsewhere = (): string[] => {
+    const byUnit = new Map<string, Net>();
+    for (const c of effects.tokenChanges) if (c.mint !== WSOL_MINT) addTo(netOf(byUnit, c.mint), c.tokenAccount, BigInt(c.deltaRaw) - (explained.get(c.tokenAccount) ?? 0n));
+    return judgeAll(byUnit);
+  };
+
+  /** SOL that changed hands outside wrapped-SOL transfers, after the wallet's fee and what it sent in its own instructions. */
   const solElsewhere = (): string[] => {
+    const wrapped = new Set(effects.tokenChanges.filter((c) => c.mint === WSOL_MINT).map((c) => c.tokenAccount));
     const tokenAccounts = new Set(effects.tokenChanges.map((c) => c.tokenAccount));
-    const gained = effects.solChanges.filter((c) => !isOwn(c.address) && !tokenAccounts.has(c.address) && BigInt(c.deltaLamports) > 0n);
-    const sent = decoded.solTransfers.filter((t) => t.from === wallet && !isOwn(t.to)).reduce((sum, t) => sum + BigInt(t.lamports), 0n);
+    const net: Net = new Map();
+    let total = 0n;
+    for (const c of effects.solChanges) {
+      const delta = BigInt(c.deltaLamports);
+      if (isOwn(c.address)) total += delta;
+      addTo(net, c.address, delta - (wrapped.has(c.address) ? (explained.get(c.address) ?? 0n) : 0n));
+    }
     const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
-    const own = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), 0n) + fee;
-    const released = gained.reduce((sum, c) => sum + BigInt(c.deltaLamports), 0n) - (sent > -own ? sent : -own);
-    if (released <= TX_THRESHOLDS.solNoiseLamports || !tooMuch(released, own + sent > 0n ? own + sent : 0n)) return [];
-    return gained.map((c) => `${c.deltaLamports} lamports to ${c.address}`);
-  };
-
-  /** The wallet ends with nothing more of anything, while others gain tokens. */
-  const nothingForWallet = (): string[] => {
-    const { solDelta, tokenDeltas } = walletNetChanges(wallet, effects.solChanges, effects.tokenChanges);
-    if (solDelta > 0n || [...tokenDeltas.values()].some((t) => t.delta > 0n)) return [];
-    return effects.tokenChanges.filter((t) => t.owner !== wallet && BigInt(t.deltaRaw) > 0n && (tokenDeltas.get(t.mint)?.delta ?? 0n) >= 0n).map((t) => `${t.deltaRaw} raw units of ${t.mint} to ${t.owner ?? t.tokenAccount}`);
+    addTo(net, wallet, fee);
+    total += fee;
+    for (const c of effects.solChanges) {
+      const gain = net.get(c.address) ?? 0n;
+      if (isOwn(c.address) || gain <= 0n) continue;
+      const between = (cpi: boolean) => decoded.solTransfers.filter((t) => (t.cpi === true) === cpi).reduce((sum, t) => sum + (t.to === c.address && t.from === wallet ? BigInt(t.lamports) : t.from === c.address && isOwn(t.to) ? -BigInt(t.lamports) : 0n), 0n);
+      const least = (a: bigint, b: bigint) => (a < b ? a : b);
+      // Sent by the wallet's own instruction (a tip, a payment): the user sees it as a transfer.
+      const sent = least(gain, between(false) > 0n ? between(false) : 0n);
+      // The rent of a token account this transaction opened, whoever paid it.
+      const rent = tokenAccounts.has(c.address) && c.preLamports === "0" ? least(gain - sent, TOKEN_ACCOUNT_RENT) : 0n;
+      const rentPaid = least(rent, between(true) > 0n ? between(true) : 0n);
+      addTo(net, c.address, -(sent + rent));
+      addTo(net, wallet, sent + rentPaid);
+      total += sent + rentPaid;
+    }
+    return judge("SOL", net, total);
   };
 
   const seen = new Set<number>();
@@ -183,7 +237,7 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     const top = call.parentIndex ?? call.index;
     if (seen.has(top)) continue;
     // Findings over the whole transaction are reported once, with the first payout call.
-    const observed = [...redirected(top), ...(seen.size === 0 ? [...solElsewhere(), ...nothingForWallet()] : [])];
+    const observed = [...redirected(top), ...(seen.size === 0 ? [...tokensElsewhere(), ...solElsewhere()] : [])];
     seen.add(top);
     if (observed.length === 0) continue;
     const what = `${call.programName} ${call.type.slice("anchor:".length)}`;

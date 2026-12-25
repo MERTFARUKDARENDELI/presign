@@ -32,6 +32,11 @@ const AMBIGUOUS_ACCOUNT = /(^|_)(authority|owner)$/;
 const NEW_HOLDER = /^((new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)|(super_)?(admin|governance|governor|guardian))$/;
 /** Names that change settings or grant rights (`updateUserDelegate`, `setMaxDeposit`), whatever the signer is called. */
 const SETTER_IX = /^(set|update|change|configure|grant|revoke|delegate|assign|approve|authorize|enable|disable)(_|$)/;
+/** Accounts that carry the new holder of a role. */
+const NEW_HOLDER_ACCOUNT = /^new_?(admin|authority|owner|governance|guardian)$/i;
+const NEW_HOLDER_ACCOUNT_WALLET = /^(new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)$/;
+/** A name that can only mean the next holder; a plain `admin` may also be the present one. */
+const NEXT_HOLDER = /^(new|pending)_/;
 const OPTIONAL_KEY = /^C?Option<publicKey>$/;
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** Arguments that name a key which may then act for the wallet. */
@@ -83,13 +88,21 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
   // Every argument and account that names a holder: the one that takes the role away counts, wherever it stands.
   const holders = [
     ...keyArgs.filter((a) => AUTHORITY_ARG.test(a)).map((a) => ({ name: toSnake(a), next: f[a] ?? null, field: `argument "${a}"` })),
-    ...ix.accounts.filter((a) => /^new_?(admin|authority|owner|governance|guardian)$/i.test(a.name)).map((a) => ({ name: toSnake(a.name), next: a.address, field: `account "${a.name}"` })),
+    ...ix.accounts.filter((a) => NEW_HOLDER_ACCOUNT.test(a.name) || (holder === "wallet" && NEW_HOLDER_ACCOUNT_WALLET.test(toSnake(a.name)))).map((a) => ({ name: toSnake(a.name), next: a.address, field: `account "${a.name}"` })),
   ];
   const isTransfer = AUTHORITY_TRANSFER_IX.test(snake);
   const naming = isTransfer || (ADMIN_IX.test(snake) && holders.some((h) => h.field.startsWith("argument"))) ? holders : holder === "wallet" ? holders.filter((h) => NEW_HOLDER.test(h.name)) : [];
   const chosen = naming.find((h) => controlOf(h.next, controlled, members) === "outside") ?? naming.find((h) => controlOf(h.next, controlled, members) !== "multisig") ?? naming[0];
   // A wallet that keeps the role hands nothing over, but the same call may still change settings or name a delegate.
-  const kept = holder === "wallet" && chosen !== undefined && controlOf(chosen.next, controlled, members) === "multisig";
+  // Kept only where the call says so: a field for the next holder names the wallet, or its one key argument does. With
+  // another key beside a plain `admin`, or an optional new holder left empty, who holds the role next is not known.
+  const stays = holder === "wallet" && chosen !== undefined && controlOf(chosen.next, controlled, members) === "multisig";
+  const emptyHolder = Object.keys(types).some((a) => OPTIONAL_KEY.test(types[a]) && !keyArgs.includes(a) && AUTHORITY_ARG.test(a));
+  const certain = stays && (NEXT_HOLDER.test(chosen.name) || (!emptyHolder && keyArgs.every((a) => controlled.has(f[a] ?? ""))));
+  const kept = stays && (certain || !isTransfer);
+  if (stays && !kept) {
+    return { ...base, kind: "admin-transfer", action: name, target: ix.accounts.find((a) => a.writable)?.address ?? null, newAuthority: undefined, control: null, authorityField: null, source: "ANCHOR_IDL" };
+  }
   if ((isTransfer || chosen) && !kept) {
     return {
       ...base,
@@ -107,7 +120,7 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
     const role = kept && isTransfer ? undefined : own.find((a) => PRIVILEGED_ACCOUNT.test(toSnake(a.name))) ?? (ORDINARY_IX.test(snake) ? undefined : own.find((a) => AMBIGUOUS_ACCOUNT.test(toSnake(a.name))));
     const named = !(kept && isTransfer) && (ADMIN_IX.test(snake) || SETTER_IX.test(snake)) && !OWN_FEES_IX.test(snake);
     const delegate = keyArgs.find((a) => DELEGATE_ARG.test(toSnake(a)) && !(f[a] && controlled.has(f[a])));
-    if (!role && !named && !delegate) return null;
+    if (!role && !named && !delegate && (certain || !kept)) return null;
     return { ...base, kind: "admin-action", action: name, target: null, control: null, authorityField: role ? `your key is the account "${role.name}"` : delegate ? `argument "${delegate}"` : "instruction name", source: "ANCHOR_IDL" };
   }
   // A call the multisig itself signs is an exercise of its authority, whatever the instruction is named;
