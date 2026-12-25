@@ -63,6 +63,47 @@ describe("RPC resilience & capability-aware fallback", () => {
     expect(calls.filter((c) => c.url.includes("helius"))).toHaveLength(1);
   });
 
+  // Audit 2026-12-25 (AUD-02): with Helius down, the whole unsent transaction went to Solana's shared public endpoint.
+  describe("an unsent transaction stays with the configured provider", () => {
+    const down = (url: string) => (url.includes("helius") ? new Response("down", { status: 503 }) : { value: { err: null } });
+
+    it.each(["simulateTransaction", "simulateBundle", "getFeeForMessage"])("%s never falls back to the shared public endpoint", async (method) => {
+      const calls = mockFetch(down);
+      await expect(rpcCall(method, ["UNSENT"], { retries: 0 })).rejects.toMatchObject({ code: "RPC_ERROR" });
+      expect(calls.map((c) => new URL(c.url).host)).toEqual(["mainnet.helius-rpc.com"]);
+    });
+
+    it("naming the public endpoint as the fallback URL does not get around it", async () => {
+      vi.stubEnv("SOLANA_FALLBACK_RPC_URL", "https://api.mainnet-beta.solana.com");
+      const calls = mockFetch(down);
+      await expect(rpcCall("simulateTransaction", ["UNSENT"], { retries: 0 })).rejects.toBeInstanceOf(AppError);
+      expect(calls.some((c) => c.url.includes("solana.com"))).toBe(false);
+    });
+
+    it("an operator's own fallback provider does serve it", async () => {
+      vi.stubEnv("SOLANA_FALLBACK_RPC_URL", "https://rpc.example.org/solana");
+      mockFetch(down);
+      expect(await rpcCall("simulateTransaction", ["UNSENT"], { retries: 0 })).toMatchObject({ fallbackUsed: true });
+    });
+
+    it("a host that only looks like the public endpoint is judged by its real name", async () => {
+      vi.stubEnv("SOLANA_FALLBACK_RPC_URL", "https://solana.com.example.org");
+      mockFetch(down);
+      expect(await rpcCall("simulateTransaction", ["UNSENT"], { retries: 0 })).toMatchObject({ fallbackUsed: true });
+    });
+
+    it("without a Helius key the only provider is used (development)", async () => {
+      vi.stubEnv("HELIUS_API_KEY", "");
+      mockFetch(down);
+      expect(await rpcCall("simulateTransaction", ["UNSENT"], { retries: 0 })).toMatchObject({ source: "PUBLIC_RPC" });
+    });
+
+    it("sending a transaction may still fall back: broadcasting publishes it", async () => {
+      mockFetch(down);
+      expect(await rpcCall("sendTransaction", ["SIGNED"], { retries: 0 })).toMatchObject({ fallbackUsed: true });
+    });
+  });
+
   it("when every provider rejects the call it is reported as unavailable, not as a bad request", async () => {
     mockFetch(() => new Response("forbidden", { status: 403 }));
     await expect(rpcCall("getBalance", ["x"])).rejects.toMatchObject({ code: "RPC_ERROR", message: "Solana RPC providers are currently unavailable." });

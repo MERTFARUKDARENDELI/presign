@@ -11,6 +11,18 @@ export interface RpcProvider {
   url: string;
   /** Helius DAS (getAsset, getAssetsByOwner) is only available on Helius. */
   supportsDas: boolean;
+  /** Solana's own shared endpoint: no contract covers what it does with a request (see PAYLOAD_METHODS in client.ts). */
+  sharedPublicEndpoint: boolean;
+}
+
+/** True for any *.solana.com host, also when an operator names it in SOLANA_FALLBACK_RPC_URL; an unreadable URL counts as public. */
+function isSharedPublicEndpoint(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "solana.com" || host.endsWith(".solana.com");
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -44,15 +56,18 @@ export function getRpcProviders(): RpcProvider[] {
       source: "HELIUS_RPC",
       url: `https://${host}/?api-key=${encodeURIComponent(key)}`,
       supportsDas: true,
+      sharedPublicEndpoint: false,
     });
   }
 
   if (process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true") {
+    const url = process.env.SOLANA_FALLBACK_RPC_URL?.trim() || PUBLIC_RPC[cluster];
     providers.push({
       name: "fallback",
       source: "PUBLIC_RPC",
-      url: process.env.SOLANA_FALLBACK_RPC_URL?.trim() || PUBLIC_RPC[cluster],
+      url,
       supportsDas: false,
+      sharedPublicEndpoint: isSharedPublicEndpoint(url),
     });
   }
 
