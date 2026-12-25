@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { canonicalOrigin } from "@/lib/api/trusted-proxy";
 import { buildCsp, newNonce } from "@/lib/security/csp";
+import { isSearchable } from "@/lib/site";
 
 /**
  * A fresh CSP nonce for every page response (lib/security/csp.ts). Next.js
  * reads it from the request's Content-Security-Policy header and puts it on
  * its own scripts; the browser gets the same policy on the response.
+ *
+ * Outside mainnet production (devnet, staging, previews, a self-hosted server
+ * that declares nothing) every page asks search engines not to list it.
  *
  * With PRESIGN_CANONICAL_ORIGIN set, a page requested on any other host (an
  * old domain, a deployment alias) is permanently redirected there, so users
@@ -22,6 +26,7 @@ export function proxy(request: NextRequest) {
   requestHeaders.set("Content-Security-Policy", csp);
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
+  if (!isSearchable()) response.headers.set("X-Robots-Tag", "noindex");
   return response;
 }
 

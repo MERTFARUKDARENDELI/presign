@@ -5,9 +5,10 @@ import { resetRateLimits } from "@/lib/api/rate-limit";
 
 // Plan A3-01: production, staging and preview deployments must be told apart (separate projects and secrets), and a
 // declared variable must never make a preview deployment look like production.
-const as = (env: { VERCEL_ENV?: string; PRESIGN_ENVIRONMENT?: string }) => {
+const as = (env: { VERCEL_ENV?: string; PRESIGN_ENVIRONMENT?: string; SOLANA_CLUSTER?: string }) => {
   vi.stubEnv("VERCEL_ENV", env.VERCEL_ENV ?? "");
   vi.stubEnv("PRESIGN_ENVIRONMENT", env.PRESIGN_ENVIRONMENT ?? "");
+  vi.stubEnv("SOLANA_CLUSTER", env.SOLANA_CLUSTER ?? "");
   return deploymentEnvironment();
 };
 
@@ -16,6 +17,12 @@ afterEach(() => vi.unstubAllEnvs());
 describe("deployment environment (plan A3-01)", () => {
   it.each([
     [{ VERCEL_ENV: "production" }, "production"],
+    [{ VERCEL_ENV: "production", SOLANA_CLUSTER: "mainnet" }, "production"],
+    [{ VERCEL_ENV: "production", SOLANA_CLUSTER: " Devnet " }, "devnet"],
+    [{ PRESIGN_ENVIRONMENT: "production", SOLANA_CLUSTER: "devnet" }, "devnet"],
+    [{ VERCEL_ENV: "production", PRESIGN_ENVIRONMENT: "staging", SOLANA_CLUSTER: "devnet" }, "staging"],
+    [{ VERCEL_ENV: "preview", SOLANA_CLUSTER: "devnet" }, "preview"],
+    [{ SOLANA_CLUSTER: "devnet" }, "development"],
     [{ VERCEL_ENV: "production", PRESIGN_ENVIRONMENT: "staging" }, "staging"],
     [{ VERCEL_ENV: "production", PRESIGN_ENVIRONMENT: " Staging " }, "staging"],
     [{ VERCEL_ENV: "preview" }, "preview"],
