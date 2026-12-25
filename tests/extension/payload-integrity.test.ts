@@ -324,6 +324,39 @@ describe("re-entrancy and replayed decisions, over the real page channel", () =>
     expect(await inFlight("same", r)).toEqual({ reviews: 1, reached: 1 });
     expect(await inFlight(W, r)).toEqual({ reviews: 1, reached: 1 });
   });
+  it("the same provider naming another account by then, or a second object sharing its prototype, is reviewed", async () => {
+    const { sent, decide, hook: h } = channel();
+    const got: string[] = [];
+    class Wallet {
+      constructor(public address: string) {}
+      get publicKey() {
+        return { toBase58: () => this.address };
+      }
+      signTransaction(...args: unknown[]): Promise<unknown> {
+        if (args.length) got.push(this.address);
+        return new Promise(() => undefined);
+      }
+    }
+    const a = new Wallet(W);
+    const b = new Wallet(OTHER_ACCOUNT);
+    h.patchProvider(a, "A");
+    h.patchProvider(b, "B");
+    void a.signTransaction(txBytes(1)).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    decide(0);
+    await vi.waitFor(() => expect(got).toEqual([W]));
+    void a.signTransaction(txBytes(1)).catch(() => undefined); // the wallet's own repeat
+    expect(got).toEqual([W, W]);
+    void b.signTransaction(txBytes(1)).catch(() => undefined);
+    a.address = OTHER_ACCOUNT;
+    void a.signTransaction(txBytes(1)).catch(() => undefined);
+    // A made-up receiver that names the reviewed account does not vouch for the provider either.
+    void Reflect.apply(a.signTransaction, { publicKey: { toBase58: () => W } }, [txBytes(1)]).catch(() => undefined);
+    await tick();
+    await tick();
+    expect(sent).toHaveLength(4);
+    expect(got).toEqual([W, W]);
+  });
   it("a sign-in for the reviewed address on another account's provider is reviewed: the site's own input proves nothing", async () => {
     const { sent, decide, hook: h } = channel();
     const signIns: string[] = [];
