@@ -203,16 +203,27 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     return judgeAll(byUnit);
   };
 
+  /** SOL and wrapped SOL that calls without a payout gave the wallet, less what they took; its own instructions aside. */
+  const fromOtherCalls = [
+    ...decoded.solTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, from: t.from as string | null, to: t.to as string | null, amount: BigInt(t.lamports) })),
+    ...moves.filter((m) => m.mint === WSOL_MINT),
+  ].reduce((sum, m) => {
+    const [out, into] = [m.from !== null && isOwn(m.from), m.to !== null && isOwn(m.to)];
+    if (payoutCalls.has(m.instruction) || out === into) return sum;
+    return into ? sum + m.amount : m.cpi ? sum - m.amount : sum;
+  }, 0n);
+
   /**
    * A payout that reaches the wallet and is sent on by an instruction of its own: the wallet ends without it, so no
-   * outflow rule sees it. Reported when more than half goes on. What the wallet moves into a program (staking a
+   * outflow rule sees it. Reported when half of it or more goes on; a
+   * smaller transfer is one the user sees as such. What the wallet moves into a program (staking a
    * claimed reward, a swap) is that program's call: an unidentified one makes the analysis incomplete anyway.
    */
   const sentOn = (): string[] => {
     const out: string[] = [];
-    const sent = (unit: string, paid: bigint, kept: bigint, transfers: Array<{ to: string; amount: bigint }>) => {
+    const sent = (unit: string, paid: bigint, transfers: Array<{ to: string; amount: bigint }>) => {
       const total = transfers.reduce((sum, t) => sum + t.amount, 0n);
-      if (paid <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || total * 2n <= paid || total <= kept) return;
+      if (paid <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || total * 2n < paid) return;
       out.push(...transfers.map((t) => `${t.amount} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} sent on to ${ownerOf(t.to) ?? t.to}`));
     };
     for (const mint of new Set(moves.map((m) => m.mint))) {
@@ -220,12 +231,11 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
       const own = (m: (typeof moves)[number]) => (m.to && isOwn(m.to) ? m.amount : 0n) - (m.from && isOwn(m.from) ? m.amount : 0n);
       const ofMint = moves.filter((m) => m.mint === mint);
       const paid = ofMint.filter((m) => m.cpi && payoutCalls.has(m.instruction)).reduce((sum, m) => sum + own(m), 0n);
-      const kept = effects.tokenChanges.filter((c) => c.mint === mint && isOwn(c.tokenAccount)).reduce((sum, c) => sum + BigInt(c.deltaRaw), 0n);
-      sent(mint, paid, kept, ofMint.filter((m) => !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount })));
+      sent(mint, paid, ofMint.filter((m) => !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount })));
     }
     const lamports = decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) }));
     const keptSol = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n);
-    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n), keptSol, lamports);
+    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n) - fromOtherCalls, lamports);
     return out;
   };
 
@@ -244,15 +254,7 @@ function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects,
     addTo(net, wallet, fee);
     // The wallet's share is what the payout can have given it: not SOL that other calls transferred to it or took.
     total += fee;
-    const flows = [
-      ...decoded.solTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, from: t.from as string | null, to: t.to as string | null, amount: BigInt(t.lamports) })),
-      ...moves.filter((m) => m.mint === WSOL_MINT),
-    ].filter((m) => !payoutCalls.has(m.instruction));
-    for (const m of flows) {
-      const [out, into] = [m.from !== null && isOwn(m.from), m.to !== null && isOwn(m.to)];
-      if (into && !out) total -= m.amount;
-      else if (out && !into && m.cpi) total += m.amount; // the wallet's own instructions are handled below
-    }
+    total -= fromOtherCalls;
     for (const c of effects.solChanges) {
       const gain = net.get(c.address) ?? 0n;
       if (isOwn(c.address) || gain <= 0n) continue;

@@ -37,8 +37,8 @@ const NEW_HOLDER_ACCOUNT = /^new_?(admin|authority|owner|governance|guardian)$/i
 const NEW_HOLDER_ACCOUNT_WALLET = /^(new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)$/;
 /** A name that can only mean the next holder; a plain `admin` may also be the present one. */
 const NEXT_HOLDER = /^(new|pending)_/;
-/** Argument types that cannot hold a key: numbers, flags and text, optional or not. */
-const NO_KEY_TYPE = /^(C?Option<)?([ui]\d+|f\d+|bool|string)>?$/;
+/** Argument types that cannot hold a key: numbers and flags, optional or not. */
+const NO_KEY_TYPE = /^(C?Option<)?([ui]\d+|f\d+|bool)>?$/;
 const OPTIONAL_KEY = /^C?Option<publicKey>$/;
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** Arguments that name a key which may then act for the wallet. */

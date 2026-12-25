@@ -268,7 +268,7 @@ describe("AUD-01 — an ordinary call is not an administrative action", () => {
       for (const name of ["newAdmin", "successor"]) expect(await run("setAdmin", [key32("admin"), optional(name)], [mine, none])).toEqual(["TX_ADMIN_CHANGE_UNKNOWN_TARGET:0:HIGH"]);
     });
 
-    it.each([["a list of keys", { vec: "publicKey" }, [Buffer.from([1, 0, 0, 0]), ATTACKER.toBuffer()]], ["32 bytes", { array: ["u8", 32] }, [ATTACKER.toBuffer()]], ["bytes", "bytes", [Buffer.from([32, 0, 0, 0]), ATTACKER.toBuffer()]], ["a struct that cannot be read", { defined: "Params" }, [ATTACKER.toBuffer()]]] as Array<[string, unknown, Buffer[]]>)("%s beside a plain `admin` may name the new holder; a number cannot", async (_, type, data) => {
+    it.each([["a list of keys", { vec: "publicKey" }, [Buffer.from([1, 0, 0, 0]), ATTACKER.toBuffer()]], ["32 bytes", { array: ["u8", 32] }, [ATTACKER.toBuffer()]], ["bytes", "bytes", [Buffer.from([32, 0, 0, 0]), ATTACKER.toBuffer()]], ["text", "string", [Buffer.from([44, 0, 0, 0]), Buffer.from(ATTACKER.toBase58().padEnd(44))]], ["a struct that cannot be read", { defined: "Params" }, [ATTACKER.toBuffer()]]] as Array<[string, unknown, Buffer[]]>)("%s beside a plain `admin` may name the new holder; a number cannot", async (_, type, data) => {
       expect(await run("setAdmin", [key32("admin"), { name: "extra", type }], [mine, ...data])).toEqual(["TX_ADMIN_CHANGE_UNKNOWN_TARGET:0:HIGH"]);
       expect(await run("setAdmin", [key32("admin"), { name: "delay", type: "u8" }], [mine, Buffer.from([1])])).toEqual([]);
     });
@@ -424,9 +424,19 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
           },
         }).payout;
       expect(run("500")).toHaveLength(1);
-      expect(run("300")).toHaveLength(1);
+      expect(run("250")).toHaveLength(1);
+      expect(run("249")).toEqual([]);
       expect(run("100")).toEqual([]);
       expect(rated("withdraw", [], { sol: { [W]: "-5000", [A]: "700000000" }, tip: "700000000" }).payout).toHaveLength(1);
+      // The same asset from another call does not hide that the payout went on.
+      const elsewhere = rated("withdraw", [{ to: MINE, amount: "500" }], {
+        change: (d, e) => {
+          d.tokenTransfers.push({ instruction: 1, program: "spl-token", source: MINE, destination: THEIRS, authority: W, amountRaw: "500", mint: MINT, decimals: 6 }, { instruction: 2, cpi: true, program: "spl-token", source: VAULT, destination: MINE, authority: POOL_PDA, amountRaw: "90000", mint: MINT, decimals: 6 });
+          e.tokenChanges = [token(MINE, W, MINT, "90000"), token(THEIRS, A, MINT, "500")];
+        },
+      });
+      expect(elsewhere.payout).toHaveLength(1);
+      expect(rated("withdraw", [], { sol: { [W]: "8999995000", [A]: "700000000" }, change: (d) => (d.solTransfers = [send(1, W, A, "700000000"), send(2, VAULT, W, "9000000000", true)]) }).payout).toHaveLength(1);
     });
 
     it("SOL another call gives the wallet does not make a redirected payout look like a fee", () => {
