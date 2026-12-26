@@ -13,6 +13,15 @@ import { getRpcProviders, type RpcProvider } from "./config";
 
 export const DAS_METHODS = new Set(["getAsset", "getAssetBatch", "getAssetsByOwner", "searchAssets"]);
 
+/**
+ * Methods whose parameters carry a transaction nobody has sent yet. Such a transaction is confidential until it is on
+ * chain, so when the configured provider fails it never falls back to the shared public endpoint (audit 2026-12-25,
+ * AUD-02): the simulation is reported as unavailable instead. An operator's own SOLANA_FALLBACK_RPC_URL still serves
+ * it, and so does the public endpoint when it is the only provider (a development setup without a Helius key).
+ * sendTransaction is not listed: broadcasting publishes the transaction anyway.
+ */
+export const PAYLOAD_METHODS: ReadonlySet<string> = new Set(["simulateTransaction", "simulateBundle", "getFeeForMessage"]);
+
 export interface RpcCallOptions {
   timeoutMs?: number;
   /** Retries per provider for transient failures (total attempts = retries + 1). */
@@ -220,7 +229,8 @@ export async function rpcCall<T>(
   const retries = Math.min(options.retries ?? 2, 4);
   const needsDas = DAS_METHODS.has(method);
 
-  const providers = getRpcProviders().filter((p) => !needsDas || p.supportsDas);
+  const configured = getRpcProviders().filter((p) => !needsDas || p.supportsDas);
+  const providers = PAYLOAD_METHODS.has(method) && configured.length > 1 ? configured.filter((p) => !p.sharedPublicEndpoint) : configured;
   if (providers.length === 0) {
     throw new AppError(
       "NOT_CONFIGURED",
