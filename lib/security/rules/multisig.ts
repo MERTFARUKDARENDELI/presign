@@ -264,19 +264,32 @@ export function multisigSignals(input: MultisigRuleInput, ev: EvFn, signals: Ris
   });
   for (const [i, p] of privileged.entries()) signals.push(privilegedSignal(p, i, ev, account !== null, [squadsIxEvidence]));
 
-  // Program upgrades: is the new code a build anyone verified?
+  // Program upgrades: is the new code a build anyone verified? A registry that was not asked, or did not answer, says
+  // nothing about the code: the signal then says the comparison did not run, and the analysis is not complete.
+  const asked = ms.payloads.flatMap((p) => p.upgrades ?? []);
+  if (asked.length) {
+    const missing = asked.find((u) => !u.registry);
+    if (missing) statuses.push("PARTIAL");
+    sources.push(
+      missing
+        ? { source: "VERIFIED_BUILDS", status: missing.registryStatus === "DISABLED" ? "SKIPPED" : "FAILED", detail: missing.registryStatus === "DISABLED" ? "Turned off on this server: new program code was not compared with verified builds" : "No answer: new program code was not compared with verified builds" }
+        : { source: "VERIFIED_BUILDS", status: "OK" },
+    );
+  }
   for (const p of ms.payloads) {
     for (const [k, u] of (p.upgrades ?? []).entries()) {
       const codeId = ev({ source: "ONCHAIN_RPC", label: `Upgrade of program ${short(u.program)}: new code in buffer ${short(u.buffer)}`, observed: u.bufferHash ? `sha256 ${u.bufferHash}` : u.bufferStatus.toLowerCase().replace("_", " "), condition: "solana-verify hash of the buffer's executable bytes" });
       const reg = u.registry;
-      const regId = ev({ source: "VERIFIED_BUILDS", label: `Verified-builds registry: program ${short(u.program)}`, observed: reg ? `${reg.verified ? "verified" : "not verified"}${reg.repo ? `; ${reg.repo}` : ""}${reg.executableHash ? `; verified build ${reg.executableHash}` : ""}` : "unavailable", condition: "external registry, not proof of safety" });
+      const regId = ev({ source: "VERIFIED_BUILDS", label: `Verified-builds registry: program ${short(u.program)}`, observed: reg ? `${reg.verified ? "verified" : "not verified"}${reg.repo ? `; ${reg.repo}` : ""}${reg.executableHash ? `; verified build ${reg.executableHash}` : ""}` : u.registryStatus === "DISABLED" ? "not asked: the check is turned off on this server" : "unavailable", condition: "external registry, not proof of safety" });
       const scope = `${u.program ?? "?"}:${k}`;
       if (u.matchesVerifiedBuild) {
         signals.push({ code: `UPGRADE_MATCHES_VERIFIED_BUILD:${scope}`, title: "New code matches a verified build", description: `The code this upgrade deploys hashes exactly to the registry's verified build${reg?.repo ? ` of ${reg.repo}` : ""}. Review what changed in that commit.`, severity: "LOW", evidenceIds: [codeId, regId] });
       } else if (u.bufferStatus !== "OK") {
         signals.push({ code: `UPGRADE_CODE_UNAVAILABLE:${scope}`, title: "New program code could not be read", description: "The buffer holding the new code could not be loaded, so the upgrade cannot be verified. Do not approve an upgrade you cannot check.", severity: "HIGH", evidenceIds: [codeId] });
+      } else if (!reg) {
+        signals.push({ code: `UPGRADE_UNVERIFIED_CODE:${scope}`, title: "New code was not checked against verified builds", description: `${u.registryStatus === "DISABLED" ? "The verified-builds registry is turned off on this server" : "The verified-builds registry did not answer"}, so nobody compared the new code (sha256 ${u.bufferHash!.slice(0, 16)}…) with a verified build. Build the release commit with \`solana-verify build\` and compare the hash before approving.`, severity: "MEDIUM", evidenceIds: [codeId, regId] });
       } else {
-        const unverifiedEntry = reg !== null && !reg.verified && reg.executableHash === u.bufferHash;
+        const unverifiedEntry = !reg.verified && reg.executableHash === u.bufferHash;
         signals.push({ code: `UPGRADE_UNVERIFIED_CODE:${scope}`, title: "New code is not a verified build", description: `${unverifiedEntry ? `The new code (sha256 ${u.bufferHash!.slice(0, 16)}…) hashes to the build the registry recorded, but the registry does not mark that build as verified.` : `The new code (sha256 ${u.bufferHash!.slice(0, 16)}…) matches no build in the verified-builds registry.`} Build the release commit with \`solana-verify build\` and compare the hash before approving.`, severity: "MEDIUM", evidenceIds: [codeId, regId] });
       }
     }

@@ -73,7 +73,7 @@ export const RULE_CATALOG: RuleEntry[] = [
 
   // Program upgrades
   { code: "UPGRADE_CODE_UNAVAILABLE", family: "upgrade", severity: "HIGH", when: "The buffer with the new code could not be read." },
-  { code: "UPGRADE_UNVERIFIED_CODE", family: "upgrade", severity: "MEDIUM", when: "The new code is not a build the registry verified for this program." },
+  { code: "UPGRADE_UNVERIFIED_CODE", family: "upgrade", severity: "MEDIUM", when: "The new code is not a build the registry verified for this program, or the registry could not be asked (no answer, or turned off by the operator)." },
   { code: "UPGRADE_MATCHES_VERIFIED_BUILD", family: "upgrade", severity: "LOW", when: "The new code is exactly a verified build (source repository and commit shown)." },
 
   // Presign Guard

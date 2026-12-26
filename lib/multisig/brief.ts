@@ -177,7 +177,7 @@ export function buildSignerBrief(src: BriefSource): SignerBrief | null {
     simulation: simulationText(p),
     upgrades: (p.upgrades ?? []).map((u) =>
       u.bufferHash
-        ? `New code for program ${short(u.program)}: sha256 ${u.bufferHash}. ${u.matchesVerifiedBuild ? "Matches the registry's verified build." : "Not a verified build — compare with solana-verify build of the release commit."}`
+        ? `New code for program ${short(u.program)}: sha256 ${u.bufferHash}. ${u.matchesVerifiedBuild ? "Matches the registry's verified build." : u.registry ? "Not a verified build — compare with solana-verify build of the release commit." : "Not checked against verified builds — compare with solana-verify build of the release commit."}`
         : `New code for program ${short(u.program)} could not be read (${u.bufferStatus.toLowerCase().replace("_", " ")}).`,
     ),
     scheduled: (p.scheduled ?? []).map((s) => ({

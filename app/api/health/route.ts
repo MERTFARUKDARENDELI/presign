@@ -10,6 +10,7 @@ import { approvalSigningStatus } from "@/lib/presign/approval-signer";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
 import { openRpcCircuits } from "@/lib/solana/client";
 import { clusterConfigError, getCluster, isHeliusConfigured } from "@/lib/solana/config";
+import { verifiedBuildsEnabled } from "@/lib/verify/upgrade";
 
 /** Capability status for the UI. Reports only booleans and status enums — never secrets, and never calls the AI provider. */
 export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, async () => {
@@ -29,6 +30,8 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     publicRpcFallback: process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true",
     // RugCheck indexes mainnet only, so it is inactive on devnet.
     rugcheck: process.env.RUGCHECK_DISABLED !== "true" && cluster === "mainnet-beta",
+    // Program upgrades are compared with OtterSec's verified builds unless the operator turned it off (plan 2.4).
+    verifiedBuilds: verifiedBuildsEnabled(),
     ai: getAiStatus(),
     // A backup model (Gemini) explains pre-sign reviews when Claude cannot; checked on demand by /api/ai/diagnose.
     aiBackup: geminiKey() !== null,

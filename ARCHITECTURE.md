@@ -114,7 +114,7 @@ cluster (`SOLANA_CLUSTER`, `NEXT_PUBLIC_SOLANA_CLUSTER`: `mainnet` | `mainnet-be
 `PRESIGN_SESSION_SECRET_PREVIOUS`, `PRESIGN_APPROVAL_SIGNING_KEY`, `PRESIGN_SINGLE_INSTANCE`), store
 (`UPSTASH_REDIS_REST_URL` / `_TOKEN`, or Vercel KV `KV_REST_API_URL`), origin (`PRESIGN_CANONICAL_ORIGIN`,
 `PRESIGN_PUBLIC_URL`, `PRESIGN_TRUSTED_PROXY_HOPS`, `PRESIGN_ENVIRONMENT`), alerts (`PRESIGN_ALERT_WEBHOOK_URL`),
-token data (`RUGCHECK_API_KEY`, `RUGCHECK_DISABLED`), Guard (`NEXT_PUBLIC_GUARD_PROGRAM_ID`), policy
+token data (`RUGCHECK_API_KEY`, `RUGCHECK_DISABLED`), verified builds (`OTTERSEC_DISABLED`), Guard (`NEXT_PUBLIC_GUARD_PROGRAM_ID`), policy
 (`PRESIGN_POLICY_FILE`), operator UI (`NEXT_PUBLIC_PRESIGN_OPERATOR_TOOLS`), Watchtower (`TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_CHAT_ID`, `WATCH_MULTISIGS`, `WATCH_GUARDS`, `POLL_SECONDS`, `ALERT_WEBHOOK_URL`, `ALERT_EXISTING`,
 `PRESIGN_API_URL`, `PRESIGN_SERVICE_TOKEN`, `WATCH_DB`).
@@ -441,7 +441,7 @@ concentration, age, metadata phishing; RugCheck as an external opinion, zero val
 | Helius RPC + DAS | `lib/solana/config.ts`, `client.ts`, `das.ts` | All chain reads, simulation, assets (`{mainnet,devnet}.helius-rpc.com` with `HELIUS_API_KEY`) | Public RPC fallback; circuit breaker; never SAFE when data is missing |
 | Public Solana RPC | `lib/solana/config.ts` | Fallback (`api.mainnet.solana.com`, `api.devnet.solana.com`) | Can be disabled |
 | RugCheck | `lib/token/rugcheck.ts` | Token opinion (`api.rugcheck.xyz`) | Opinion only; zero values unknown; can be disabled |
-| OtterSec verified builds | `lib/verify/upgrade.ts` | Program upgrade hash vs. verified build (`verify.osec.io`) | Unreadable buffer → HIGH |
+| OtterSec verified builds | `lib/verify/upgrade.ts` | Program upgrade hash vs. verified build (`verify.osec.io`) | Unreadable buffer → HIGH; no answer or turned off (`OTTERSEC_DISABLED`) → "not checked", PARTIAL |
 | Anthropic | `lib/ai/client.ts` | Explanations, chat | Deterministic summary; verdict unchanged |
 | Google Gemini | `lib/ai/gemini.ts` | Backup explanations | Off in production without `GEMINI_PAID_TIER=true` |
 | Upstash Redis / Vercel KV | `lib/api/shared-store.ts` | Single use, rate limits, relay results | Production refuses single use without it; unreachable → fail closed |

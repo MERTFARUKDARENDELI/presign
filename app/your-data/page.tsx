@@ -154,8 +154,8 @@ export default function YourDataPage() {
 
       <Section id="companies" title="If your company cannot send transactions out">
         <p>
-          Run {BRAND.name} on your own server. Transactions then go to your server and to the blockchain provider you choose, not to us. Without an AI key there are no AI requests. Two settings turn off
-          Solana&apos;s public endpoint and RugCheck. Two limits remain: the OtterSec check has no off switch yet (it receives only the address of a program being upgraded), and the browser extension needs its own build.{" "}
+          Run {BRAND.name} on your own server. Transactions then go to your server and to the blockchain provider you choose, not to us. Without an AI key there are no AI requests. Three settings turn off
+          Solana&apos;s public endpoint, RugCheck and OtterSec. A check that is turned off is reported as not done, never as passed. The browser extension needs its own build.{" "}
           <A href={`${REPO}/blob/main/docs/self-host.md`}>How to host it yourself</A>
         </p>
       </Section>

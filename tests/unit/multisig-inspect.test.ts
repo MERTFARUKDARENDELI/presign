@@ -2,6 +2,7 @@ import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as inspectRoute } from "@/app/api/multisig/inspect/route";
+import { gateFor } from "@/lib/agent/gate";
 import { resetRateLimits } from "@/lib/api/rate-limit";
 import { clearIdlCache } from "@/lib/anchor/source";
 import { parseInspectInput } from "@/lib/multisig/input";
@@ -256,7 +257,10 @@ describe("program upgrade proposals", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })));
   }
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it("new code that is exactly the registry's verified build is reported as such", async () => {
     const program = key(61).toBase58();
@@ -296,6 +300,62 @@ describe("program upgrade proposals", () => {
     const s = r.inspection.risk.signals.find((x) => x.code === `UPGRADE_UNVERIFIED_CODE:${program}:0`)!;
     expect(s.severity).toBe("MEDIUM");
     expect(s.description).toContain("does not mark that build as verified");
+  });
+
+  // Plan 2.4 (audit 2026-12-25): when nobody asked the registry, or it did not answer, the report said the code "matches no
+  // build in the registry". A check that did not run is reported as such, and the analysis is not complete.
+  const didNotRun = async (program: string) => {
+    simulate.mockResolvedValue(simulatedDrain());
+    const r = await inspect(`${MS} #3`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    const { risk, analysis, brief } = r.inspection;
+    const s = risk.signals.find((x) => x.code === `UPGRADE_UNVERIFIED_CODE:${program}:0`)!;
+    expect(s).toMatchObject({ severity: "MEDIUM", title: "New code was not checked against verified builds" });
+    expect(s.description).toContain(expectedHash.slice(0, 16));
+    expect(s.description).not.toContain("matches no build");
+    expect(brief!.payloads[0].upgrades[0]).toContain("Not checked against verified builds");
+    expect(risk.status).toBe("PARTIAL");
+    expect(gateFor(risk.level, risk.status, risk.signals)).toBe("block"); // the upgrade itself stays CRITICAL / HIGH
+    return { upgrade: analysis.payloads[0].upgrades![0], source: risk.sources.find((x) => x.source === "VERIFIED_BUILDS"), evidence: risk.evidence.find((e) => e.source === "VERIFIED_BUILDS")! };
+  };
+
+  it("OTTERSEC_DISABLED=true sends no request, even for a program already in the cache", async () => {
+    const program = key(69).toBase58();
+    serve(upgradeChain(program, key(70).toBase58()));
+    registry({ is_verified: true, on_chain_hash: "old", executable_hash: expectedHash, repo_url: null });
+    simulate.mockResolvedValue(simulatedDrain());
+    const before = await inspect(`${MS} #3`); // fills the ten-minute cache
+    if (before.kind !== "proposal") throw new Error("expected proposal");
+    expect(before.inspection.risk.status).toBe("COMPLETE"); // so PARTIAL below comes from the registry alone
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(before.inspection.risk.sources).toContainEqual(expect.objectContaining({ source: "VERIFIED_BUILDS", status: "OK" }));
+
+    vi.stubEnv("OTTERSEC_DISABLED", "true");
+    const off = await didNotRun(program);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(off.upgrade).toMatchObject({ bufferHash: expectedHash, registry: null, registryStatus: "DISABLED", matchesVerifiedBuild: null });
+    expect(off.source).toMatchObject({ status: "SKIPPED" });
+    expect(off.evidence.observed).toBe("not asked: the check is turned off on this server");
+  });
+
+  it.each(["", "false", "1", "TRUE"])("only the exact value \"true\" turns the registry off (%j)", async (value) => {
+    vi.stubEnv("OTTERSEC_DISABLED", value);
+    const program = key(value.length + 71).toBase58();
+    serve(upgradeChain(program, key(80).toBase58()));
+    registry({ is_verified: true, on_chain_hash: "old", executable_hash: expectedHash, repo_url: null });
+    const r = await inspect(`${MS} #3`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    expect(r.inspection.analysis.payloads[0].upgrades![0]).toMatchObject({ registryStatus: "OK", matchesVerifiedBuild: true });
+  });
+
+  it("a registry that does not answer is reported as a check that did not run", async () => {
+    const program = key(81).toBase58();
+    serve(upgradeChain(program, key(82).toBase58()));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 503 })));
+    const down = await didNotRun(program);
+    expect(down.upgrade).toMatchObject({ registry: null, registryStatus: "UNAVAILABLE", matchesVerifiedBuild: null });
+    expect(down.source).toMatchObject({ status: "FAILED" });
+    expect(down.evidence.observed).toBe("unavailable");
   });
 
   it("an unreadable buffer is HIGH, not silently skipped", async () => {
