@@ -19,7 +19,35 @@ const ADMIN_ACCOUNT = /^(admin|authority|owner|governance|governor|guardian|supe
 /** Administrative (non-transfer) instruction names worth a signer's attention. */
 const ADMIN_IX = /(admin|authority|owner|upgrade|governance|guardian|pause|emergency|whitelist|allowlist|blacklist|oracle|config|param|fee|freeze|migrate|withdraw_(fees|protocol|treasury|insurance))/;
 
-const toSnake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+/*
+ * For a plain wallet (no multisig) its signature says nothing: every transaction has it. What counts instead, from the
+ * strongest sign to the weakest (audit 2026-12-25, AUD-01):
+ * 1. a new holder of a role (`newAdmin`, `pendingOwner`), whatever the instruction is called;
+ * 2. an account name that only a privileged role has, a settings verb, or a right handed to another key;
+ * 3. a signer named `authority` / `owner`, which programs use for admins and for ordinary users alike: privileged
+ *    unless the instruction is an everyday one (ORDINARY_IX). A name not on that list keeps the warning.
+ */
+const PRIVILEGED_ACCOUNT = /(^|_)(super_?)?(admin|governance|governor|guardian)(_|$)|^(new_)?(upgrade|program|protocol|global|config|freeze|pause|emergency|mint|treasury)_authority$/;
+const AMBIGUOUS_ACCOUNT = /(^|_)(authority|owner)$/;
+const NEW_HOLDER = /^((new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)|(super_)?(admin|governance|governor|guardian))$/;
+/** Names that change settings or grant rights (`updateUserDelegate`, `setMaxDeposit`), whatever the signer is called. */
+const SETTER_IX = /^(set|update|change|configure|grant|revoke|delegate|assign|approve|authorize|enable|disable)(_|$)/;
+/** Accounts that carry the new holder of a role. */
+const NEW_HOLDER_ACCOUNT = /^new_?(admin|authority|owner|governance|guardian)$/i;
+const NEW_HOLDER_ACCOUNT_WALLET = /^(new|pending)_(super_)?(admin|authority|owner|governance|governor|guardian)$/;
+/** A name that can only mean the next holder; a plain `admin` may also be the present one. */
+const NEXT_HOLDER = /^(new|pending)_/;
+/** Argument types that cannot hold a key: numbers and flags, optional or not. */
+const NO_KEY_TYPE = /^(C?Option<)?([ui]\d+|f\d+|bool)>?$/;
+const OPTIONAL_KEY = /^C?Option<publicKey>$/;
+const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** Arguments that name a key which may then act for the wallet. */
+const DELEGATE_ARG = /^(new_)?(\w+_)?(delegate|operator|manager)$/;
+const ORDINARY_IX = /^(swap|route|shared_accounts_\w*route|exact_out_\w*route|buy|sell|deposit|withdraw|(liquid_)?(un)?stake|claim|harvest|collect|open|close|increase|decrease|add_liquidity|remove_liquidity|place|cancel|fill|settle|borrow|repay|redeem|supply|lending_account|initialize_(user|order|position)|init_(user|obligation)|refresh|wrap|unwrap)(_|\d|$)/;
+/** A liquidity provider collecting their own fees, or the permissionless accounting before it; not protocol fees. */
+const OWN_FEES_IX = /^(?!.*(protocol|treasury|insurance|admin|platform|partner|fund))((collect|claim|harvest)_(\w+_)?fees?(_v?\d+)?|update_fees_and_rewards)$/;
+
+export const toSnake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
 
 export function controlOf(address: string | null, controlled: ReadonlySet<string>, members: ReadonlySet<string>): AuthorityControl {
   if (address === null) return "none";
@@ -28,7 +56,10 @@ export function controlOf(address: string | null, controlled: ReadonlySet<string
   return "outside";
 }
 
-function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySet<string>, members: ReadonlySet<string>): PrivilegedAction | null {
+/** Whose keys `controlled` holds: a multisig and its vaults, or the one wallet that signs a plain transaction. */
+export type AuthorityHolder = "multisig" | "wallet";
+
+function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySet<string>, members: ReadonlySet<string>, holder: AuthorityHolder): PrivilegedAction | null {
   const base = { origin, programId: ix.programId, programName: ix.programName };
   const f = ix.info;
   switch (ix.type) {
@@ -54,21 +85,45 @@ function classify(ix: DecodedInstruction, origin: string, controlled: ReadonlySe
   const name = ix.type.slice("anchor:".length);
   const snake = toSnake(name);
   const types = Object.fromEntries((f._argTypes ?? "").split(", ").filter(Boolean).map((p) => p.split(":") as [string, string]));
-  const authorityArg = Object.keys(types).find((a) => types[a] === "publicKey" && AUTHORITY_ARG.test(a));
-  const authorityAccount = ix.accounts.find((a) => /^new_?(admin|authority|owner|governance|guardian)$/i.test(a.name));
-  if (AUTHORITY_TRANSFER_IX.test(snake) || (ADMIN_IX.test(snake) && authorityArg)) {
-    const next = authorityArg ? (f[authorityArg] ?? null) : (authorityAccount?.address ?? null);
-    const known = Boolean(authorityArg || authorityAccount);
+  // Keys an argument names: a plain public key, or an optional one that is given.
+  const keyArgs = Object.keys(types).filter((a) => types[a] === "publicKey" || (OPTIONAL_KEY.test(types[a]) && ADDRESS.test(f[a] ?? "")));
+  // Every argument and account that names a holder: the one that takes the role away counts, wherever it stands.
+  const holders = [
+    ...keyArgs.filter((a) => AUTHORITY_ARG.test(a)).map((a) => ({ name: toSnake(a), next: f[a] ?? null, field: `argument "${a}"` })),
+    ...ix.accounts.filter((a) => NEW_HOLDER_ACCOUNT.test(a.name) || (holder === "wallet" && NEW_HOLDER_ACCOUNT_WALLET.test(toSnake(a.name)))).map((a) => ({ name: toSnake(a.name), next: a.address, field: `account "${a.name}"` })),
+  ];
+  const isTransfer = AUTHORITY_TRANSFER_IX.test(snake);
+  const naming = isTransfer || (ADMIN_IX.test(snake) && holders.some((h) => h.field.startsWith("argument"))) ? holders : holder === "wallet" ? holders.filter((h) => NEW_HOLDER.test(h.name)) : [];
+  const chosen = naming.find((h) => controlOf(h.next, controlled, members) === "outside") ?? naming.find((h) => controlOf(h.next, controlled, members) !== "multisig") ?? naming[0];
+  // A wallet that keeps the role hands nothing over, but the same call may still change settings or name a delegate.
+  // Kept only where the call says so: a field for the next holder names the wallet, or its one key argument does. With
+  // a plain `admin`, any other argument that is or may hold a key (one left empty, a struct, a list) leaves open who
+  // holds the role next.
+  const stays = holder === "wallet" && chosen !== undefined && controlOf(chosen.next, controlled, members) === "multisig";
+  const certain = stays && (NEXT_HOLDER.test(chosen.name) || Object.keys(types).every((a) => (keyArgs.includes(a) ? controlled.has(f[a] ?? "") : NO_KEY_TYPE.test(types[a] ?? ""))));
+  const kept = stays && (certain || !isTransfer);
+  if (stays && !kept) {
+    return { ...base, kind: "admin-transfer", action: name, target: ix.accounts.find((a) => a.writable)?.address ?? null, newAuthority: undefined, control: null, authorityField: null, source: "ANCHOR_IDL" };
+  }
+  if ((isTransfer || chosen) && !kept) {
     return {
       ...base,
       kind: "admin-transfer",
       action: name,
       target: ix.accounts.find((a) => a.writable)?.address ?? null,
-      newAuthority: known ? next : undefined,
-      control: known ? controlOf(next, controlled, members) : null,
-      authorityField: authorityArg ? `argument "${authorityArg}"` : authorityAccount ? `account "${authorityAccount.name}"` : null,
+      newAuthority: chosen ? chosen.next : undefined,
+      control: chosen ? controlOf(chosen.next, controlled, members) : null,
+      authorityField: chosen?.field ?? null,
       source: "ANCHOR_IDL",
     };
+  }
+  if (holder === "wallet") {
+    const own = ix.accounts.filter((a) => a.address !== null && controlled.has(a.address));
+    const role = kept && isTransfer ? undefined : own.find((a) => PRIVILEGED_ACCOUNT.test(toSnake(a.name))) ?? (ORDINARY_IX.test(snake) ? undefined : own.find((a) => AMBIGUOUS_ACCOUNT.test(toSnake(a.name))));
+    const named = !(kept && isTransfer) && (ADMIN_IX.test(snake) || SETTER_IX.test(snake)) && !OWN_FEES_IX.test(snake);
+    const delegate = keyArgs.find((a) => DELEGATE_ARG.test(toSnake(a)) && !(f[a] && controlled.has(f[a])));
+    if (!role && !named && !delegate && (certain || !kept)) return null;
+    return { ...base, kind: "admin-action", action: name, target: null, control: null, authorityField: role ? `your key is the account "${role.name}"` : delegate ? `argument "${delegate}"` : "instruction name", source: "ANCHOR_IDL" };
   }
   // A call the multisig itself signs is an exercise of its authority, whatever the instruction is named;
   // so is a call whose IDL names its signer as the program's admin or authority.
@@ -86,14 +141,15 @@ export function findPrivilegedActions(
   controlled: ReadonlySet<string>,
   members: ReadonlySet<string>,
   filter: (ix: DecodedInstruction) => boolean = () => true,
+  holder: AuthorityHolder = "multisig",
 ): PrivilegedAction[] {
   const out: PrivilegedAction[] = [];
   for (const ix of decoded.instructions.filter(filter)) {
-    const p = classify(ix, `${originPrefix}instruction ${ix.index}`, controlled, members);
+    const p = classify(ix, `${originPrefix}instruction ${ix.index}`, controlled, members, holder);
     if (p) out.push(p);
   }
   for (const ix of decoded.innerInstructions.filter(filter)) {
-    const p = classify(ix, `${originPrefix}internal call of instruction ${ix.parentIndex ?? "?"}`, controlled, members);
+    const p = classify(ix, `${originPrefix}internal call of instruction ${ix.parentIndex ?? "?"}`, controlled, members, holder);
     if (p) out.push(p);
   }
   return out;

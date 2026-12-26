@@ -1,6 +1,6 @@
-import { findPrivilegedActions } from "@/lib/multisig/privileged";
+import { findPrivilegedActions, toSnake } from "@/lib/multisig/privileged";
 import type { MultisigAnalysis } from "@/lib/multisig/types";
-import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, tradingVenueRead, undecodedTradingVenue } from "@/lib/solana/constants";
+import { programInfo, SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAMS, tradingVenueRead, undecodedTradingVenue, WSOL_MINT } from "@/lib/solana/constants";
 import { formatLamports, formatRawAmount } from "@/lib/token/amount";
 import { formatTxVersion } from "@/lib/transaction/decoder";
 import { idlUnverifiedInstructions } from "@/lib/transaction/unverified";
@@ -84,13 +84,14 @@ function idlCompletenessCheck(decoded: DecodedTransaction, ev: EvFn, statuses: A
  * Privileged actions the wallet authorizes directly, outside a multisig: an Anchor instruction (named from its
  * program's IDL) that hands an admin / authority / owner role to another key, removes it, or changes protocol
  * settings, signed by this wallet (or, in a program call, given this wallet's account). The same classification as
- * a multisig payload (lib/multisig/privileged.ts), with the wallet as the only controlled key. Built-in authority
- * changes (BPF loader, SPL Token, System) have their own rules above.
+ * a multisig payload (lib/multisig/privileged.ts), with the wallet as the only controlled key, except that the
+ * wallet's signature alone is no sign of privilege: every transaction has it. Built-in authority changes (BPF loader,
+ * SPL Token, System) have their own rules above.
  */
 function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev: EvFn, signals: RiskSignal[]) {
   const involves = (i: DecodedInstruction) =>
     i.type.startsWith("anchor:") && (i.parentIndex === undefined ? i.accounts.some((a) => a.signer && a.address === wallet) : i.accounts.some((a) => a.address === wallet));
-  const actions = findPrivilegedActions(decoded, "", new Set([wallet]), new Set(), involves);
+  const actions = findPrivilegedActions(decoded, "", new Set([wallet]), new Set(), involves, "wallet");
   for (const [i, p] of actions.entries()) {
     if (p.newAuthority !== undefined && p.control === "multisig") continue; // stays with this wallet
     const id = actionEvidence(p, ev);
@@ -102,8 +103,252 @@ function directPrivilegedSignals(decoded: DecodedTransaction, wallet: string, ev
     } else if (p.newAuthority !== undefined) {
       signals.push({ code: `TX_ADMIN_AUTHORITY_TRANSFER:${i}`, title: "Admin authority handed to another key", description: `${what} makes ${p.newAuthority} the new holder of a role your key holds (read from the program's own IDL: names state intent). Whoever holds it controls the program's privileged functions — confirm the new key through a separate channel.`, severity: "HIGH", evidenceIds: [id] });
     } else {
-      signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} changes protocol settings with your key's authority. Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
+      signals.push({ code: `TX_ADMIN_ACTION:${i}`, title: "Administrative action signed with your key", description: `${what} is named like an administrative or settings change made with your key's authority (names state intent). Confirm the values before signing.`, severity: "MEDIUM", evidenceIds: [id] });
     }
+  }
+}
+
+/** IDL names of calls that pay the caller back (`withdraw`, `claimReward`, `decreaseLiquidityV2`). */
+const PAYOUT_IX = /^(withdraw|claim|collect|harvest|redeem|(liquid_)?unstake|decrease|remove|close)(_|\d|$)/;
+
+/** What others may receive next to the wallet's own payout before it is reported: a protocol or referral fee, as a share of the total. */
+const PAYOUT_FEE_SHARE_PCT = 10n;
+/** Rent of a plain token account (165 bytes). */
+const TOKEN_ACCOUNT_RENT = 2_039_280n;
+
+/** Stands for the mint of a transfer that names none and touches no account whose mint is known. */
+const UNKNOWN_TOKEN = "an unknown token";
+
+type Net = Map<string, bigint>;
+const addTo = (net: Net, account: string, amount: bigint) => net.set(account, (net.get(account) ?? 0n) + amount);
+
+/** Token amounts the decoded transfers, mints and burns moved, as net change per account. A mint is no account here. */
+function tokenMoves(decoded: DecodedTransaction, mintOf: (account: string) => string | null): Array<{ instruction: number; cpi: boolean; mint: string | null; from: string | null; to: string | null; amount: bigint }> {
+  const out = decoded.tokenTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, mint: t.mint ?? mintOf(t.destination) ?? mintOf(t.source), from: t.source as string | null, to: t.destination as string | null, amount: BigInt(t.amountRaw) }));
+  for (const i of [...decoded.instructions, ...decoded.innerInstructions]) {
+    const kind = /^token(?:-2022)?:(mintTo|burn)(?:Checked)?$/.exec(i.type)?.[1];
+    // The raw decoder names a mint's receiver `destination`, the simulation's parsed form `account`.
+    const account = i.info.account ?? i.info.destination;
+    if (!kind || !account || !/^\d+$/.test(i.info.amount ?? "")) continue;
+    out.push({ instruction: i.parentIndex ?? i.index, cpi: i.parentIndex !== undefined, mint: i.info.mint ?? mintOf(account), from: kind === "burn" ? account : null, to: kind === "burn" ? null : account, amount: BigInt(i.info.amount!) });
+  }
+  return out;
+}
+
+/**
+ * Token accounts this transaction opens for the wallet and closes to it again: the usual way to receive wrapped SOL. No balance names their owner, before or after. An account is left out when an opening names
+ * someone else, a close pays someone else, an authority over it changes, or a token instruction on it is not read.
+ */
+function temporaryAccounts(decoded: DecodedTransaction, wallet: string): Set<string> {
+  const opened = new Set<string>();
+  const refused = new Set(decoded.authorityChanges.map((c) => c.account));
+  for (const i of [...decoded.instructions, ...decoded.innerInstructions]) {
+    if (!TOKEN_PROGRAMS.has(i.programId)) continue;
+    if (!i.parsed) for (const a of i.accounts) if (a.address) refused.add(a.address);
+    if (!/:initializeAccount[23]?$/.test(i.type) || !i.info.account) continue;
+    if (i.info.owner === wallet) opened.add(i.info.account);
+    else refused.add(i.info.account);
+  }
+  for (const c of decoded.closes) if (c.destination !== wallet) refused.add(c.account);
+  return new Set([...opened].filter((account) => !refused.has(account) && decoded.closes.some((c) => c.account === account)));
+}
+
+/**
+ * A withdrawal or claim this wallet signs should pay this wallet. A dApp can name another receiver in the same
+ * ordinary-looking call, and nothing leaves the wallet itself, so no outflow rule sees it (audit 2026-12-25, AUD-01).
+ * Judged in three places, each per token or SOL, so that a gain of one kind does not hide a redirected payout of
+ * another: what each payout call transfers or mints, token balances that changed without a decoded transfer, and SOL a
+ * program released by changing balances directly (which names no call, so it is judged over the whole transaction).
+ * What the wallet itself pays is taken off what others gained; the outflow rules judge that part. A receiver whose
+ * owner is unknown is not the wallet, except an account opened for it and closed to it here (temporaryAccounts). Not raised without a successful simulation: the analysis is not complete then.
+ */
+function payoutSignals(decoded: DecodedTransaction, effects: TransactionEffects, wallet: string, ownerOf: (tokenAccount: string) => string | null, effSource: "ONCHAIN_RPC" | "SIMULATION", ev: EvFn, signals: RiskSignal[]) {
+  const payouts = [...decoded.instructions, ...decoded.innerInstructions].filter(
+    (i) => i.type.startsWith("anchor:") && PAYOUT_IX.test(toSnake(i.type.slice("anchor:".length))) && i.accounts.some((a) => a.address === wallet && (a.signer || i.parentIndex !== undefined)),
+  );
+  if (payouts.length === 0) return;
+  // A plain transfer names no mint. It is known from the account's balance, or from another transfer that touches it.
+  const temporary = temporaryAccounts(decoded, wallet);
+  const mints = new Map(effects.tokenChanges.map((c) => [c.tokenAccount, c.mint]));
+  for (let found = true; found; ) {
+    found = false;
+    for (const t of decoded.tokenTransfers) {
+      const mint = t.mint ?? mints.get(t.source) ?? mints.get(t.destination);
+      for (const account of [t.source, t.destination]) {
+        if (!mint || mints.has(account)) continue;
+        mints.set(account, mint);
+        found = true;
+      }
+    }
+  }
+  const mintOf = (account: string) => mints.get(account) ?? null;
+  const isOwn = (account: string) => account === wallet || (ownerOf(account) ?? (temporary.has(account) ? wallet : null)) === wallet;
+  const moves = tokenMoves(decoded, mintOf);
+  const payoutCalls = new Set(payouts.map((i) => i.parentIndex ?? i.index));
+
+  /** Who else gained, when that is more than a fee-like share of what the wallet did not pay itself. */
+  const judge = (unit: string, net: Net, ownShare?: bigint): string[] => {
+    let own = 0n;
+    let others = 0n;
+    const gained: Array<[string, bigint]> = [];
+    for (const [account, n] of net) {
+      if (isOwn(account)) own += n;
+      else if (n > 0n) {
+        others += n;
+        gained.push([account, n]);
+      }
+    }
+    if (own < 0n) others += own;
+    const share = ownShare ?? own;
+    const wallets = share > 0n ? share : 0n;
+    if (others <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || others * 100n <= (others + wallets) * PAYOUT_FEE_SHARE_PCT) return [];
+    return gained.map(([a, n]) => `${n} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} to ${ownerOf(a) ?? a}`);
+  };
+  const judgeAll = (byUnit: Map<string, Net>) => [...byUnit].flatMap(([unit, net]) => judge(unit, net));
+  const netOf = (byUnit: Map<string, Net>, unit: string) => byUnit.get(unit) ?? byUnit.set(unit, new Map()).get(unit)!;
+
+  /**
+   * The tokens (and SOL) the payout calls inside instruction `top` moved themselves; null: judge all it moved. A swap
+   * that closes a small account on the way is not a payout, but a program that takes a payout and passes it on is
+   * judged over the whole instruction. SOL and wrapped SOL stand for each other: either can become the other in between.
+   */
+  const unitsOf = (top: number): Set<string> | null => {
+    const calls = payouts.filter((i) => (i.parentIndex ?? i.index) === top);
+    const inside = decoded.innerInstructions.filter((i) => i.parentIndex === top);
+    if (calls.some((i) => i.parentIndex === undefined) || inside.some((i) => i.callerIndex === undefined)) return null;
+    const below = new Set(calls.map((i) => i.index));
+    const units = new Set<string>();
+    for (const i of inside) {
+      if (i.callerIndex === undefined || i.callerIndex === null || !below.has(i.callerIndex)) continue;
+      below.add(i.index);
+      if (i.programId === SYSTEM_PROGRAM_ID) units.add("SOL");
+      if (!TOKEN_PROGRAMS.has(i.programId)) continue;
+      const named = [i.info.source, i.info.destination, i.info.account].map((a) => (a ? mintOf(a) : null));
+      units.add(i.info.mint ?? named.find((m) => m !== null) ?? UNKNOWN_TOKEN);
+    }
+    if (units.has("SOL") || units.has(WSOL_MINT)) units.add("SOL").add(WSOL_MINT);
+    return units;
+  };
+
+  /** What one call transferred or minted. An account that only passes value on ends at zero. */
+  const redirected = (top: number): string[] => {
+    const byUnit = new Map<string, Net>();
+    for (const m of moves) {
+      if (m.instruction !== top || !m.cpi) continue;
+      const net = netOf(byUnit, m.mint ?? UNKNOWN_TOKEN);
+      if (m.from) addTo(net, m.from, -m.amount);
+      if (m.to) addTo(net, m.to, m.amount);
+    }
+    for (const t of decoded.solTransfers) {
+      if (t.instruction !== top || !t.cpi) continue;
+      addTo(netOf(byUnit, "SOL"), t.from, -BigInt(t.lamports));
+      addTo(netOf(byUnit, "SOL"), t.to, BigInt(t.lamports));
+    }
+    const units = unitsOf(top);
+    return judgeAll(units ? new Map([...byUnit].filter(([unit]) => units.has(unit))) : byUnit);
+  };
+
+  /** Net token change per account that the decoded transfers, mints and burns explain. */
+  const explained: Net = new Map();
+  for (const m of moves) {
+    if (m.from) addTo(explained, m.from, -m.amount);
+    if (m.to) addTo(explained, m.to, m.amount);
+  }
+
+  /** Token balances that changed by more than what was decoded. Wrapped SOL is judged as SOL. */
+  const tokensElsewhere = (): string[] => {
+    const byUnit = new Map<string, Net>();
+    for (const c of effects.tokenChanges) if (c.mint !== WSOL_MINT) addTo(netOf(byUnit, c.mint), c.tokenAccount, BigInt(c.deltaRaw) - (explained.get(c.tokenAccount) ?? 0n));
+    return judgeAll(byUnit);
+  };
+
+  /** SOL and wrapped SOL that calls without a payout gave the wallet, less what they took; its own instructions aside. */
+  const fromOtherCalls = [
+    ...decoded.solTransfers.map((t) => ({ instruction: t.instruction, cpi: t.cpi === true, from: t.from as string | null, to: t.to as string | null, amount: BigInt(t.lamports) })),
+    ...moves.filter((m) => m.mint === WSOL_MINT),
+  ].reduce((sum, m) => {
+    const [out, into] = [m.from !== null && isOwn(m.from), m.to !== null && isOwn(m.to)];
+    if (payoutCalls.has(m.instruction) || out === into) return sum;
+    return into ? sum + m.amount : m.cpi ? sum - m.amount : sum;
+  }, 0n);
+
+  /** Wrapped SOL the wallet's own instructions sent to others. */
+  const ownWrapped = moves.filter((m) => m.mint === WSOL_MINT && !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount }));
+
+  /**
+   * A payout that reaches the wallet and is sent on by an instruction of its own: the wallet ends without it, so no
+   * outflow rule sees it. Reported when half of it or more goes on; a
+   * smaller transfer is one the user sees as such. What the wallet moves into a program (staking a
+   * claimed reward, a swap) is that program's call: an unidentified one makes the analysis incomplete anyway.
+   */
+  const sentOn = (): string[] => {
+    const out: string[] = [];
+    const sent = (unit: string, paid: bigint, transfers: Array<{ to: string; amount: bigint }>) => {
+      const total = transfers.reduce((sum, t) => sum + t.amount, 0n);
+      if (paid <= (unit === "SOL" ? TX_THRESHOLDS.solNoiseLamports : 0n) || total * 2n < paid) return;
+      out.push(...transfers.map((t) => `${t.amount} ${unit === "SOL" ? "lamports" : `raw units of ${unit}`} sent on to ${ownerOf(t.to) ?? t.to}`));
+    };
+    for (const mint of new Set(moves.map((m) => m.mint))) {
+      if (mint === null) continue;
+      const own = (m: (typeof moves)[number]) => (m.to && isOwn(m.to) ? m.amount : 0n) - (m.from && isOwn(m.from) ? m.amount : 0n);
+      const ofMint = moves.filter((m) => m.mint === mint);
+      const paid = ofMint.filter((m) => m.cpi && payoutCalls.has(m.instruction)).reduce((sum, m) => sum + own(m), 0n);
+      sent(mint, paid, ofMint.filter((m) => !m.cpi && m.from && m.to && isOwn(m.from) && !isOwn(m.to)).map((m) => ({ to: m.to!, amount: m.amount })));
+    }
+    // SOL and wrapped SOL are one asset here: wrapping in between must not hide that a payout went on.
+    const lamports = [...decoded.solTransfers.filter((t) => !t.cpi && isOwn(t.from) && !isOwn(t.to)).map((t) => ({ to: t.to, amount: BigInt(t.lamports) })), ...ownWrapped];
+    const keptSol = effects.solChanges.filter((c) => isOwn(c.address)).reduce((sum, c) => sum + BigInt(c.deltaLamports), decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n);
+    // A transfer out of an unknown token may be that wrapped SOL going back: then what came in is not taken off.
+    const unknownOut = moves.some((m) => m.mint === null && !m.cpi && m.from !== null && isOwn(m.from));
+    sent("SOL", keptSol + lamports.reduce((sum, t) => sum + t.amount, 0n) - (unknownOut && fromOtherCalls > 0n ? 0n : fromOtherCalls), lamports);
+    return out;
+  };
+
+  /** SOL that changed hands outside wrapped-SOL transfers, after the wallet's fee and what it sent in its own instructions. */
+  const solElsewhere = (): string[] => {
+    const wrapped = new Set(effects.tokenChanges.filter((c) => c.mint === WSOL_MINT).map((c) => c.tokenAccount));
+    const tokenAccounts = new Set(effects.tokenChanges.map((c) => c.tokenAccount));
+    const net: Net = new Map();
+    let total = 0n;
+    for (const c of effects.solChanges) {
+      const delta = BigInt(c.deltaLamports);
+      if (isOwn(c.address)) total += delta;
+      addTo(net, c.address, delta - (wrapped.has(c.address) ? (explained.get(c.address) ?? 0n) : 0n));
+    }
+    const fee = decoded.feePayer === wallet && effects.feeLamports ? BigInt(effects.feeLamports) : 0n;
+    addTo(net, wallet, fee);
+    // The wallet's share is what the payout can have given it: not SOL that other calls transferred to it or took.
+    total += fee;
+    total += ownWrapped.reduce((sum, m) => sum + m.amount, 0n) - fromOtherCalls;
+    for (const c of effects.solChanges) {
+      const gain = net.get(c.address) ?? 0n;
+      if (isOwn(c.address) || gain <= 0n) continue;
+      const between = (cpi: boolean) => decoded.solTransfers.filter((t) => (t.cpi === true) === cpi).reduce((sum, t) => sum + (t.to === c.address && t.from === wallet ? BigInt(t.lamports) : t.from === c.address && isOwn(t.to) ? -BigInt(t.lamports) : 0n), 0n);
+      const least = (a: bigint, b: bigint) => (a < b ? a : b);
+      // Sent by the wallet's own instruction (a tip, a payment): the user sees it as a transfer.
+      const sent = least(gain, between(false) > 0n ? between(false) : 0n);
+      const paid = between(true) > 0n ? between(true) : 0n;
+      // The rent of an account this transaction opened: of a token account whoever paid it, of any other what the wallet paid.
+      const rent = c.preLamports !== "0" ? 0n : tokenAccounts.has(c.address) ? least(gain - sent, TOKEN_ACCOUNT_RENT) : least(gain - sent, least(paid, openedRentCap(decoded, c.address)));
+      const rentPaid = least(rent, paid);
+      addTo(net, c.address, -(sent + rent));
+      addTo(net, wallet, sent + rentPaid);
+      total += sent;
+    }
+    return judge("SOL", net, total);
+  };
+
+  const seen = new Set<number>();
+  for (const call of payouts) {
+    const top = call.parentIndex ?? call.index;
+    if (seen.has(top)) continue;
+    // Findings over the whole transaction are reported once, with the first payout call.
+    const observed = [...redirected(top), ...(seen.size === 0 ? [...tokensElsewhere(), ...solElsewhere(), ...sentOn()] : [])];
+    seen.add(top);
+    if (observed.length === 0) continue;
+    const what = `${call.programName} ${call.type.slice("anchor:".length)}`;
+    const id = ev({ source: effSource, label: `Instruction #${top} ${what}: who is paid`, observed: [...new Set(observed)].join("; ").slice(0, 300), condition: `a withdrawal or claim pays the wallet that signs it; others receive at most ${PAYOUT_FEE_SHARE_PCT}%` });
+    signals.push({ code: `TX_PAYOUT_NOT_TO_WALLET:${top}`, title: "A payout goes to someone else", description: `${what} is named like a withdrawal or claim, but in the simulation someone other than your wallet receives all or a large part of it. Check that you know the receiver.`, severity: "MEDIUM", evidenceIds: [id] });
   }
 }
 
@@ -321,6 +566,7 @@ export function evaluateTransactionRisk(input: TxRuleInput): RiskAssessment {
       statuses.push("PARTIAL");
     } else {
       evaluateEffects(effects, input, ev, signals, statuses, effSource);
+      payoutSignals(decoded, effects, wallet, ownerOf, effSource, ev, signals);
     }
   }
 
@@ -348,6 +594,14 @@ function rentOwnerTrusted(owner: string | null | undefined, space: bigint): bool
   if (!owner) return false;
   if (owner === SYSTEM_PROGRAM_ID) return space === 0n;
   return programInfo(owner).trust !== "unknown";
+}
+
+/** The most lamports that count as rent of `account`: its rent-exempt minimum when a program call opens it here, for a trusted owner. */
+function openedRentCap(decoded: DecodedTransaction, account: string): bigint {
+  const created = decoded.innerInstructions.find((i) => /^system:createAccount(WithSeed)?$/.test(i.type) && i.info.newAccount === account);
+  if (!created?.info.space || !/^\d+$/.test(created.info.space)) return 0n;
+  const space = BigInt(created.info.space);
+  return rentOwnerTrusted(created.info.owner, space) ? rentExemptMinimum(space) : 0n;
 }
 
 /**
