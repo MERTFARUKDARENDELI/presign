@@ -45,6 +45,12 @@ solana address
 
 ## 2. Build, test and deploy the program
 
+> **The source is version 2; devnet runs version 1.** Do not put this source over
+> `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`: existing guards would become unreadable and the authorities they
+> hold stuck. Read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first. The scenario below still runs
+> against the version 1 program on devnet. Version 2 refuses a delay under one hour, so the local rehearsal above
+> (120 seconds) needs the version 1 source, commit `ce6340c`.
+
 ```bash
 cd guard && anchor build && cargo test -p presign-guard
 ```

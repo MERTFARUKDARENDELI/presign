@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { PublicKey, SystemProgram, VersionedTransaction } from "@solana/web3.js";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearIdlCache } from "@/lib/anchor/source";
-import { decodeActionAccount, decodeGuardAccount, decodeGuardInstruction, executeInstruction, scheduleInstruction, vetoInstruction, type GuardInstructionData } from "@/lib/guard/codec";
+import { decodeActionAccount, decodeGuardAccount, decodeGuardInstruction, executeInstruction, neverExecutes, scheduleInstruction, vetoInstruction, type GuardInstructionData } from "@/lib/guard/codec";
 import { clearGuardHolderCache } from "@/lib/guard/holders";
-import { removesOnlyGuardian } from "@/lib/guard/prepare";
+import { prepareGuardTransaction, removesOnlyGuardian } from "@/lib/guard/prepare";
 import { actionPda, GUARD_ACCOUNT_DISCRIMINATOR, GUARD_IX_DISCRIMINATOR, guardPda, guardSignerPda } from "@/lib/guard/constants";
+import { gateFor } from "@/lib/agent/gate";
 import { inspect } from "@/lib/multisig/inspect";
 import { rpcCall } from "@/lib/solana/client";
 import { TOKEN_PROGRAM_ID } from "@/lib/solana/constants";
@@ -43,16 +44,22 @@ function setMintAuthority(newAuthority: string): GuardInstructionData {
   };
 }
 
-function guardBytes(opts: { guardians?: string[]; delay?: number; actionCount?: bigint } = {}) {
+/** `configVersion` makes it a version 2 account. */
+function guardBytes(opts: { guardians?: string[]; delay?: number; actionCount?: bigint; configVersion?: bigint } = {}) {
   const guardians = opts.guardians ?? [M1, M2, M3];
-  const w = new W().hex(GUARD_ACCOUNT_DISCRIMINATOR.Guard).key(CREATE_KEY).key(VAULT).u32(guardians.length);
+  const w = new W().hex(GUARD_ACCOUNT_DISCRIMINATOR[opts.configVersion === undefined ? "Guard" : "GuardV2"]).key(CREATE_KEY).key(VAULT).u32(guardians.length);
   guardians.forEach((g) => w.key(g));
-  return w.u32(opts.delay ?? 86_400).u64(opts.actionCount ?? 1n).u8(255).u8(254).done();
+  w.u32(opts.delay ?? 86_400).u64(opts.actionCount ?? 1n);
+  if (opts.configVersion !== undefined) w.u64(opts.configVersion);
+  return w.u8(255).u8(254).done();
 }
 
-function actionBytes(opts: { status?: number; eta: bigint; instructions: GuardInstructionData[] }) {
+/** `v2` makes it a version 2 account. */
+function actionBytes(opts: { status?: number; eta: bigint; instructions: GuardInstructionData[]; v2?: { expiresAt: bigint; configVersion: bigint } }) {
   const memo = new TextEncoder().encode("rotate mint authority");
-  const w = new W().hex(GUARD_ACCOUNT_DISCRIMINATOR.Action).key(GUARD).u64(0n).key(VAULT).key(VAULT).u64(1_700_000_000n).u64(opts.eta).u8(opts.status ?? 0).u8(0).u64(0n).bytes(memo).u32(opts.instructions.length);
+  const w = new W().hex(GUARD_ACCOUNT_DISCRIMINATOR[opts.v2 ? "ActionV2" : "Action"]).key(GUARD).u64(0n).key(VAULT).key(VAULT).u64(1_700_000_000n).u64(opts.eta);
+  if (opts.v2) w.u64(opts.v2.expiresAt).u64(opts.v2.configVersion);
+  w.u8(opts.status ?? 0).u8(0).u64(0n).bytes(memo).u32(opts.instructions.length);
   for (const ix of opts.instructions) {
     w.key(ix.programId).u32(ix.accounts.length);
     ix.accounts.forEach((a) => w.key(a.pubkey).u8(a.isSigner ? 1 : 0).u8(a.isWritable ? 1 : 0));
@@ -109,10 +116,23 @@ describe("Guard codec", () => {
   });
 
   it("decodes Guard and Action accounts field by field", () => {
-    expect(decodeGuardAccount(guardBytes())).toEqual({ createKey: CREATE_KEY, proposer: VAULT, guardians: [M1, M2, M3], delaySeconds: 86_400, actionCount: "1", bump: 255, signerBump: 254 });
+    expect(decodeGuardAccount(guardBytes())).toEqual({ version: 1, configVersion: null, createKey: CREATE_KEY, proposer: VAULT, guardians: [M1, M2, M3], delaySeconds: 86_400, actionCount: "1", bump: 255, signerBump: 254 });
     const a = decodeActionAccount(actionBytes({ eta: 1_700_086_400n, instructions: [setMintAuthority(OUTSIDER)] }));
-    expect(a).toMatchObject({ guard: GUARD, index: "0", status: "Pending", eta: "1700086400", vetoedBy: null, memo: "rotate mint authority" });
+    expect(a).toMatchObject({ version: 1, expiresAt: null, configVersion: null, guard: GUARD, index: "0", status: "Pending", eta: "1700086400", vetoedBy: null, memo: "rotate mint authority" });
     expect(a.instructions[0].accounts[1]).toEqual({ pubkey: SIGNER, isSigner: true, isWritable: false });
+  });
+
+  it("decodes version 2 accounts, told apart by their discriminator", () => {
+    expect(decodeGuardAccount(guardBytes({ configVersion: 7n }))).toEqual({ version: 2, configVersion: "7", createKey: CREATE_KEY, proposer: VAULT, guardians: [M1, M2, M3], delaySeconds: 86_400, actionCount: "1", bump: 255, signerBump: 254 });
+    const v2 = { expiresAt: 1_700_691_200n, configVersion: 7n };
+    const a = decodeActionAccount(actionBytes({ eta: 1_700_086_400n, instructions: [setMintAuthority(OUTSIDER)], v2 }));
+    expect(a).toMatchObject({ version: 2, eta: "1700086400", expiresAt: "1700691200", configVersion: "7", status: "Pending", memo: "rotate mint authority" });
+    expect(a.instructions[0].accounts[1]).toEqual({ pubkey: SIGNER, isSigner: true, isWritable: false });
+    expect(decodeActionAccount(actionBytes({ status: 4, eta: 0n, instructions: [], v2 })).status).toBe("Expired");
+    // Version 1 has no such status, and one account is never read as the other.
+    expect(() => decodeActionAccount(actionBytes({ status: 4, eta: 0n, instructions: [] }))).toThrow(/Unknown action status/);
+    expect(() => decodeActionAccount(guardBytes({ configVersion: 7n }))).toThrow(/Not a Guard Action/);
+    expect(() => decodeGuardAccount(actionBytes({ eta: 0n, instructions: [], v2 }))).toThrow(/Not a Guard Guard/);
   });
 
   it("schedule instructions round-trip through the encoder and decoder", () => {
@@ -358,6 +378,13 @@ describe("Handing an authority to the multisig's own guard", () => {
     expect(r.inspection.risk.signals.find((s) => s.code === "MS_NO_TIME_LOCK")?.severity).toBe("MEDIUM");
   });
 
+  it("a version 2 guard is recognized the same way", async () => {
+    serveWithGuards(chainHandingMintTo(SIGNER), [{ address: GUARD, data: guardBytes({ configVersion: 2n }) }]);
+    const r = await inspect(`${MS} #4`);
+    if (r.kind !== "proposal") throw new Error("expected proposal");
+    expect(r.inspection.analysis.payloads[0].privileged[0]).toMatchObject({ control: "guard", guard: { address: GUARD, delaySeconds: 86_400, guardians: 3 } });
+  });
+
   it("a guard proposed by someone else, or guards that cannot be listed, leave it outside", async () => {
     const foreign = new W().hex(GUARD_ACCOUNT_DISCRIMINATOR.Guard).key(CREATE_KEY).key(OUTSIDER).u32(1).key(M1).u32(86_400).u64(0n).u8(255).u8(254).done();
     serveWithGuards(chainHandingMintTo(SIGNER), [{ address: GUARD, data: foreign }]);
@@ -433,5 +460,105 @@ describe("Veto preparation mirrors the program's own-removal rule", () => {
     expect(removesOnlyGuardian(action([config(VAULT, [OUTSIDER, M2, M3], 172_800)]), guard, M1, PROGRAM)).toBe(false);
     const solo = decodeGuardAccount(guardBytes({ guardians: [M1] }));
     expect(removesOnlyGuardian(action([config(VAULT, [OUTSIDER], 86_400)]), solo, M1, PROGRAM)).toBe(false);
+  });
+
+  it("in version 2 one of two guardians can veto its own removal; version 1 does not allow it", () => {
+    const removal = action([config(VAULT, [M2], 86_400)]);
+    expect(removesOnlyGuardian(removal, decodeGuardAccount(guardBytes({ guardians: [M1, M2] })), M1, PROGRAM)).toBe(true);
+    expect(removesOnlyGuardian(removal, decodeGuardAccount(guardBytes({ guardians: [M1, M2], configVersion: 0n })), M1, PROGRAM)).toBe(false);
+    expect(removesOnlyGuardian(action([config(VAULT, [M2, M3], 86_400)]), decodeGuardAccount(guardBytes({ configVersion: 0n })), M1, PROGRAM)).toBe(true);
+  });
+});
+
+describe("Version 2 actions that can no longer execute", () => {
+  const now = () => BigInt(Math.floor(Date.now() / 1000));
+  const DAY = 86_400n;
+  let address: string;
+
+  /** One pending takeover of the mint, scheduled under configuration 3. */
+  function put(opts: { eta: bigint; expiresAt: bigint; guardConfig?: bigint | "missing"; status?: number; closed?: boolean }) {
+    address = actionPda(PROGRAM, GUARD, 0);
+    const accounts = new Map<string, ChainAccount>([[address, { data: actionBytes({ status: opts.status, eta: opts.eta, instructions: opts.closed ? [] : [setMintAuthority(OUTSIDER)], v2: { expiresAt: opts.expiresAt, configVersion: 3n } }), owner: PROGRAM }]]);
+    if (opts.guardConfig !== "missing") accounts.set(GUARD, { data: guardBytes({ configVersion: opts.guardConfig ?? 3n }), owner: PROGRAM });
+    serve(accounts);
+  }
+  async function look() {
+    const r = await inspect(address);
+    if (r.kind !== "guard-action") throw new Error("expected action");
+    return { ...r.inspection, codes: r.inspection.risk.signals.map((s) => s.code) };
+  }
+
+  it("inside its window it is live: the takeover is rated and anyone can execute it", async () => {
+    put({ eta: now() - DAY, expiresAt: now() + DAY });
+    const i = await look();
+    expect(i.neverExecutes).toBeNull();
+    expect(i.risk.level).toBe("CRITICAL");
+    expect(i.codes).toContain("GUARD_ACTION_EXECUTABLE");
+    expect(i.codes).not.toContain("GUARD_ACTION_DEAD");
+  });
+
+  it("after its window, or after a configuration change, it says so and stops asking for a veto", async () => {
+    put({ eta: now() - 9n * DAY, expiresAt: now() - 2n * DAY });
+    const expired = await look();
+    expect(expired.neverExecutes).toBe("expired");
+    expect(expired.codes).toEqual(["GUARD_ACTION_DEAD"]);
+    expect(expired.risk).toMatchObject({ level: "LOW", status: "COMPLETE" });
+
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: 4n });
+    const stale = await look();
+    expect(stale.neverExecutes).toBe("config-changed");
+    expect(stale.codes).toEqual(["GUARD_ACTION_DEAD"]);
+    expect(stale.risk.signals[0].description).toContain("configuration changed");
+  });
+
+  it("stays live when that is not certain: just past the window, or when the guard cannot be read or is a stale read", async () => {
+    // The chain's clock can run behind: a guardian must not be told that no veto is needed.
+    put({ eta: now() - 8n * DAY, expiresAt: now() - 60n });
+    expect(await look()).toMatchObject({ neverExecutes: null, risk: { level: "CRITICAL" } });
+
+    // The guard came from a node that has not seen the change the action was scheduled after.
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: 2n });
+    expect(await look()).toMatchObject({ neverExecutes: null, risk: { level: "CRITICAL" } });
+
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: "missing" });
+    const unknown = await look();
+    expect(unknown.neverExecutes).toBeNull();
+    expect(unknown.risk.level).toBe("CRITICAL");
+    expect(gateFor(unknown.risk.level, unknown.risk.status, unknown.risk.signals)).toBe("block");
+  });
+
+  it("a finished or version 1 action is never called dead", () => {
+    const pending = decodeActionAccount(actionBytes({ eta: 0n, instructions: [setMintAuthority(OUTSIDER)] }));
+    expect(neverExecutes(pending, decodeGuardAccount(guardBytes()), now())).toBeNull();
+    const executed = decodeActionAccount(actionBytes({ status: 1, eta: 0n, instructions: [], v2: { expiresAt: 1n, configVersion: 0n } }));
+    expect(neverExecutes(executed, decodeGuardAccount(guardBytes({ configVersion: 5n })), now())).toBeNull();
+  });
+
+  it("a closed action still shows its outcome", async () => {
+    put({ eta: 1n, expiresAt: 2n, status: 1, closed: true });
+    const i = await look();
+    expect(i.action).toMatchObject({ status: "Executed", instructions: [] });
+    expect(i.risk.signals).toEqual([]);
+
+    const r = await inspect(GUARD);
+    if (r.kind !== "guard") throw new Error("expected guard");
+    expect(r.overview.actions).toEqual([expect.objectContaining({ index: "0", status: "Executed", neverExecutes: null })]);
+    expect(r.overview.closedActions).toEqual([]);
+  });
+
+  it("execute is not prepared for it, and is for a live one", async () => {
+    const serveHash = () => {
+      const chain = rpc.getMockImplementation()!;
+      rpc.mockImplementation((async (method: string, params: unknown[]) => (method === "getLatestBlockhash" ? { result: { value: { blockhash: key(99).toBase58() } }, source: "HELIUS_RPC", fallbackUsed: false } : chain(method as never, params as never))) as unknown as typeof rpcCall);
+    };
+    put({ eta: now() - 8n * DAY, expiresAt: now() - 1n });
+    await expect(prepareGuardTransaction("execute", address, M1)).rejects.toThrow(/time to execute this action has passed/);
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: 4n });
+    await expect(prepareGuardTransaction("execute", address, M1)).rejects.toThrow(/configuration changed/);
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: "missing" });
+    await expect(prepareGuardTransaction("execute", address, M1)).rejects.toThrow(/could not be loaded/);
+    put({ eta: now() - DAY, expiresAt: now() + DAY });
+    serveHash();
+    expect((await prepareGuardTransaction("execute", address, M1)).kind).toBe("execute");
   });
 });

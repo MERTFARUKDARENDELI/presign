@@ -1,5 +1,5 @@
 //! Program tests (LiteSVM): the invariants in guard/DESIGN.md, including the
-//! two veto bypasses fixed before the first compile.
+//! two veto bypasses fixed before the first compile and the version 2 rules.
 
 use {
     anchor_lang::{
@@ -8,14 +8,14 @@ use {
         AccountDeserialize, AnchorSerialize, InstructionData, ToAccountMetas,
     },
     litesvm::LiteSVM,
-    presign_guard::{Action, ActionStatus, Guard, GuardAccountMeta, GuardConfig, GuardError, GuardInstruction},
+    presign_guard::{Action, ActionStatus, Guard, GuardAccountMeta, GuardConfig, GuardError, GuardInstruction, EXECUTION_WINDOW_SECONDS, MIN_DELAY_SECONDS},
     solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
     solana_signer::Signer,
     solana_transaction::versioned::VersionedTransaction,
 };
 
-const DELAY: u32 = 3_600;
+const DELAY: u32 = 7_200;
 const SOL: u64 = 1_000_000_000;
 
 struct Env {
@@ -45,7 +45,7 @@ fn code(e: GuardError) -> String {
 }
 
 impl Env {
-    /// A guard with `n` guardians and a one-hour delay; the guard signer holds 1 SOL.
+    /// A guard with `n` guardians and a two-hour delay; the guard signer holds 1 SOL.
     fn new(n: usize) -> Self {
         let mut svm = LiteSVM::new();
         let bytes = include_bytes!(concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/presign_guard.so"));
@@ -62,14 +62,31 @@ impl Env {
         let signer = pda(&[presign_guard::SIGNER_SEED, guard.as_ref()]);
         let mut env = Env { svm, payer, proposer, guardians, outsider, guard, signer };
         let config = GuardConfig { proposer: env.proposer.pubkey(), guardians: env.guardians.iter().map(|g| g.pubkey()).collect(), delay_seconds: DELAY };
+        env.create(&create_key, config).unwrap();
+        env.svm.airdrop(&signer, SOL).unwrap();
+        env
+    }
+
+    fn create(&mut self, create_key: &Keypair, config: GuardConfig) -> Result<(), String> {
+        let guard = pda(&[presign_guard::GUARD_SEED, create_key.pubkey().as_ref()]);
         let ix = Instruction::new_with_bytes(
             presign_guard::id(),
             &presign_guard::instruction::CreateGuard { config }.data(),
-            presign_guard::accounts::CreateGuard { guard, guard_signer: signer, create_key: create_key.pubkey(), payer: env.payer.pubkey(), system_program: system_program() }.to_account_metas(None),
+            presign_guard::accounts::CreateGuard { guard, guard_signer: pda(&[presign_guard::SIGNER_SEED, guard.as_ref()]), create_key: create_key.pubkey(), payer: self.payer.pubkey(), system_program: system_program() }
+                .to_account_metas(None),
         );
-        env.send(&[ix], &[&create_key]).unwrap();
-        env.svm.airdrop(&signer, SOL).unwrap();
-        env
+        self.send(&[ix], &[create_key])
+    }
+
+    /// Closes as the outsider (anyone may).
+    fn close(&mut self, index: u64, rent_payer: Pubkey) -> Result<(), String> {
+        let ix = Instruction::new_with_bytes(
+            presign_guard::id(),
+            &presign_guard::instruction::CloseAction {}.data(),
+            presign_guard::accounts::CloseAction { guard: self.guard, action: action_pda(&self.guard, index), rent_payer }.to_account_metas(None),
+        );
+        let outsider = self.outsider.insecure_clone();
+        self.send_as(&outsider, &[ix], &[])
     }
 
     /// Sends with `payer` as fee payer plus `signers`; a fresh blockhash each time so identical transactions are distinct.
@@ -198,6 +215,7 @@ fn create_guard_stores_the_configuration() {
     assert_eq!(g.guardians, vec![env.g(0), env.g(1)]);
     assert_eq!(g.delay_seconds, DELAY);
     assert_eq!(g.action_count, 0);
+    assert_eq!(g.config_version, 0);
 }
 
 #[test]
@@ -308,7 +326,7 @@ fn a_compromised_proposer_cannot_strip_the_guardians() {
     env.veto(i, &g0).unwrap();
 
     // Remove one guardian but shorten the delay: vetoable by that guardian.
-    let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], 60)]).unwrap();
+    let i = env.schedule(vec![env.update_config(p, vec![env.g(1), env.g(2)], MIN_DELAY_SECONDS)]).unwrap();
     env.veto(i, &g0).unwrap();
 
     // Remove one guardian and hand the proposer role away: vetoable by that guardian.
@@ -374,25 +392,173 @@ fn update_config_cannot_be_called_directly() {
 }
 
 #[test]
-fn close_action_refuses_pending_and_refunds_only_the_payer() {
+fn close_action_keeps_the_outcome_and_refunds_only_the_payer() {
+    let mut env = Env::new(2);
+    let payer = env.payer.pubkey();
+    let g1 = env.guardians[1].insecure_clone();
+    let vetoed = env.schedule(vec![env.pay(Keypair::new().pubkey(), 1_000)]).unwrap();
+    let executed = env.schedule(vec![env.pay(Keypair::new().pubkey(), SOL / 2)]).unwrap();
+    let cancelled = env.schedule(vec![env.pay(Keypair::new().pubkey(), 1_000)]).unwrap();
+    assert!(env.close(vetoed, payer).unwrap_err().contains(&code(GuardError::StillPending)));
+    env.veto(vetoed, &g1).unwrap();
+    env.cancel(cancelled).unwrap();
+    env.warp(i64::from(DELAY));
+    assert!(env.close(executed, payer).unwrap_err().contains(&code(GuardError::StillPending)));
+    env.execute(executed, None).unwrap();
+
+    for (index, status, vetoed_by) in [(vetoed, ActionStatus::Vetoed, Some(g1.pubkey())), (executed, ActionStatus::Executed, None), (cancelled, ActionStatus::Cancelled, None)] {
+        let outsider = env.outsider.pubkey();
+        assert!(env.close(index, outsider).is_err());
+        let full = env.action(index);
+        let rent = env.svm.get_account(&action_pda(&env.guard, index)).unwrap().lamports;
+        let before = env.svm.get_balance(&payer).unwrap();
+        env.close(index, payer).unwrap();
+
+        // The record: everything but the memo and the instructions.
+        let a = env.action(index);
+        assert_eq!((a.status, a.vetoed_by, a.index), (status, vetoed_by, index));
+        assert_eq!((a.guard, a.proposer, a.scheduled_at, a.eta, a.executed_at), (full.guard, full.proposer, full.scheduled_at, full.eta, full.executed_at));
+        assert!(a.memo.is_empty() && a.instructions.is_empty());
+        // Rent for the record stays, the rest goes back.
+        let account = env.svm.get_account(&action_pda(&env.guard, index)).unwrap();
+        assert_eq!(account.data.len(), Action::space(&[], ""));
+        assert_eq!(account.lamports, env.svm.minimum_balance_for_rent_exemption(account.data.len()));
+        assert_eq!(env.svm.get_balance(&payer).unwrap() - before, rent - account.lamports);
+        assert!(rent > account.lamports);
+
+        // A record is final.
+        assert!(env.close(index, payer).unwrap_err().contains(&code(GuardError::AlreadyClosed)));
+        assert!(env.veto(index, &g1).unwrap_err().contains(&code(GuardError::NotPending)));
+        assert!(env.cancel(index).unwrap_err().contains(&code(GuardError::NotPending)));
+        assert!(env.execute(index, None).unwrap_err().contains(&code(GuardError::NotPending)));
+    }
+}
+
+#[test]
+fn an_action_expires_when_its_window_has_passed() {
+    let mut env = Env::new(2);
+    let recipient = Keypair::new().pubkey();
+    let last = env.schedule(vec![env.pay(recipient, SOL / 4)]).unwrap();
+    let late = env.schedule(vec![env.pay(recipient, SOL / 4)]).unwrap();
+    let a = env.action(last);
+    assert_eq!(a.expires_at - a.eta, EXECUTION_WINDOW_SECONDS);
+
+    // The last second of the window still works, the next one does not.
+    env.warp(i64::from(DELAY) + EXECUTION_WINDOW_SECONDS - 1);
+    env.execute(last, None).unwrap();
+    env.warp(1);
+    assert!(env.execute(late, None).unwrap_err().contains(&code(GuardError::ActionExpired)));
+    assert_eq!(env.svm.get_balance(&recipient), Some(SOL / 4));
+
+    let payer = env.payer.pubkey();
+    env.close(late, payer).unwrap();
+    assert_eq!(env.action(late).status, ActionStatus::Expired);
+    assert!(env.execute(late, None).unwrap_err().contains(&code(GuardError::NotPending)));
+}
+
+#[test]
+fn a_config_change_invalidates_everything_scheduled_before_it() {
+    let mut env = Env::new(3);
+    let (p, attacker) = (env.proposer.pubkey(), Keypair::new().pubkey());
+    let all = vec![env.g(0), env.g(1), env.g(2)];
+    let payment = env.schedule(vec![env.pay(attacker, SOL / 2)]).unwrap();
+    let takeover = env.schedule(vec![env.update_config(attacker, all.clone(), MIN_DELAY_SECONDS)]).unwrap();
+    let repair = env.schedule(vec![env.update_config(p, all, DELAY * 2)]).unwrap();
+    env.warp(i64::from(DELAY));
+    env.execute(repair, None).unwrap();
+    assert_eq!(env.guard_account().config_version, 1);
+
+    // The older config cannot undo the newer one, and nothing else reviewed under the old setup runs.
+    for old in [takeover, payment] {
+        assert!(env.execute(old, None).unwrap_err().contains(&code(GuardError::ConfigChanged)));
+        let payer = env.payer.pubkey();
+        env.close(old, payer).unwrap();
+        assert_eq!(env.action(old).status, ActionStatus::Expired);
+    }
+    assert_eq!((env.guard_account().proposer, env.guard_account().delay_seconds), (p, DELAY * 2));
+    assert_eq!(env.svm.get_balance(&attacker), None);
+
+    // Scheduled again under the new configuration, it runs after the new delay.
+    let again = env.schedule(vec![env.pay(attacker, SOL / 2)]).unwrap();
+    env.warp(i64::from(DELAY));
+    assert!(env.execute(again, None).unwrap_err().contains(&code(GuardError::TooEarly)));
+    env.warp(i64::from(DELAY));
+    env.execute(again, None).unwrap();
+}
+
+#[test]
+fn a_config_change_may_be_followed_by_other_instructions_of_the_same_action() {
+    let mut env = Env::new(3);
+    let recipient = Keypair::new().pubkey();
+    let config = env.update_config(env.proposer.pubkey(), vec![env.g(0), env.g(1)], DELAY);
+    let i = env.schedule(vec![config, env.pay(recipient, SOL / 2)]).unwrap();
+    env.warp(i64::from(DELAY));
+    env.execute(i, None).unwrap();
+    assert_eq!(env.svm.get_balance(&recipient), Some(SOL / 2));
+    assert_eq!(env.guard_account().guardians.len(), 2);
+}
+
+#[test]
+fn either_of_two_guardians_can_veto_its_own_removal() {
+    let mut env = Env::new(2);
+    let p = env.proposer.pubkey();
+    for (removed, kept) in [(0, 1), (1, 0)] {
+        let guardian = env.guardians[removed].insecure_clone();
+        let i = env.schedule(vec![env.update_config(p, vec![env.g(kept)], DELAY)]).unwrap();
+        env.veto(i, &guardian).unwrap();
+        assert_eq!(env.action(i).status, ActionStatus::Vetoed);
+    }
+    // Nobody vetoes: the owners can still go down to one guardian.
+    let i = env.schedule(vec![env.update_config(p, vec![env.g(0)], DELAY)]).unwrap();
+    env.warp(i64::from(DELAY));
+    env.execute(i, None).unwrap();
+    assert_eq!(env.guard_account().guardians, vec![env.g(0)]);
+}
+
+#[test]
+fn keys_that_cannot_sign_or_hold_both_roles_are_refused() {
+    let mut env = Env::new(2);
+    let (p, g0) = (env.proposer.pubkey(), env.g(0));
+    for bad in [Pubkey::default(), env.guard, env.signer] {
+        for config in [env.update_config(p, vec![g0, bad], DELAY), env.update_config(bad, vec![g0], DELAY)] {
+            assert!(env.schedule(vec![config]).unwrap_err().contains(&code(GuardError::UnusableKey)));
+        }
+    }
+    let both = env.update_config(p, vec![g0, p], DELAY);
+    assert!(env.schedule(vec![both]).unwrap_err().contains(&code(GuardError::ProposerIsGuardian)));
+
+    // The same rules when a guard is created.
+    let key = Keypair::new();
+    let guard = pda(&[presign_guard::GUARD_SEED, key.pubkey().as_ref()]);
+    let signer = pda(&[presign_guard::SIGNER_SEED, guard.as_ref()]);
+    for bad in [Pubkey::default(), guard, signer] {
+        assert!(env.create(&key, GuardConfig { proposer: p, guardians: vec![bad], delay_seconds: DELAY }).unwrap_err().contains(&code(GuardError::UnusableKey)));
+    }
+    assert!(env.create(&key, GuardConfig { proposer: p, guardians: vec![p], delay_seconds: DELAY }).unwrap_err().contains(&code(GuardError::ProposerIsGuardian)));
+    assert!(env.create(&key, GuardConfig { proposer: p, guardians: vec![g0], delay_seconds: DELAY }).is_ok());
+}
+
+#[test]
+fn the_delay_is_at_least_one_hour() {
+    let mut env = Env::new(2);
+    assert_eq!(MIN_DELAY_SECONDS, 3_600);
+    let (p, g0) = (env.proposer.pubkey(), env.g(0));
+    let config = |delay_seconds| GuardConfig { proposer: p, guardians: vec![g0], delay_seconds };
+    assert!(env.create(&Keypair::new(), config(MIN_DELAY_SECONDS - 1)).unwrap_err().contains(&code(GuardError::InvalidDelay)));
+    env.create(&Keypair::new(), config(MIN_DELAY_SECONDS)).unwrap();
+}
+
+#[test]
+fn a_version_1_account_is_refused_not_misread() {
     let mut env = Env::new(2);
     let i = env.schedule(vec![env.pay(Keypair::new().pubkey(), 1_000)]).unwrap();
-    let close = |env: &Env, rent_payer: Pubkey| {
-        Instruction::new_with_bytes(
-            presign_guard::id(),
-            &presign_guard::instruction::CloseAction {}.data(),
-            presign_guard::accounts::CloseAction { guard: env.guard, action: action_pda(&env.guard, i), rent_payer }.to_account_metas(None),
-        )
-    };
-    let ix = close(&env, env.payer.pubkey());
-    assert!(env.send(&[ix], &[]).unwrap_err().contains(&code(GuardError::StillPending)));
-    env.cancel(i).unwrap();
-    let ix = close(&env, env.outsider.pubkey());
-    assert!(env.send(&[ix], &[]).is_err());
-    let before = env.svm.get_balance(&env.payer.pubkey()).unwrap();
-    let ix = close(&env, env.payer.pubkey());
-    let outsider = env.outsider.insecure_clone();
-    env.send_as(&outsider, &[ix], &[]).unwrap();
-    assert!(env.svm.get_balance(&env.payer.pubkey()).unwrap() > before);
-    assert!(env.svm.get_account(&action_pda(&env.guard, i)).map_or(true, |a| a.lamports == 0));
+    env.warp(i64::from(DELAY));
+    let mut account = env.svm.get_account(&env.guard).unwrap();
+    // sha256("account:Guard")[..8], the version 1 discriminator.
+    account.data[..8].copy_from_slice(&[0x36, 0xbb, 0x54, 0x89, 0xc0, 0x0f, 0x4a, 0xf8]);
+    env.svm.set_account(env.guard, account).unwrap();
+    let g0 = env.guardians[0].insecure_clone();
+    // 3002: AccountDiscriminatorMismatch.
+    assert!(env.veto(i, &g0).unwrap_err().contains("Custom(3002)"));
+    assert!(env.execute(i, None).unwrap_err().contains("Custom(3002)"));
 }

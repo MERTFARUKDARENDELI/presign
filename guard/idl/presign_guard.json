@@ -2,7 +2,7 @@
   "address": "A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS",
   "metadata": {
     "name": "presign_guard",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "spec": "0.1.0",
     "description": "Presign Guard: delayed, vetoable execution of critical authorities"
   },
@@ -42,6 +42,10 @@
     },
     {
       "name": "close_action",
+      "docs": [
+        "Anyone may close an action that is finished or can no longer execute. The account stays as a",
+        "small record of the outcome; only the memo, the instructions and their rent are released."
+      ],
       "discriminator": [
         68,
         91,
@@ -370,29 +374,29 @@
   ],
   "accounts": [
     {
-      "name": "Action",
+      "name": "ActionV2",
       "discriminator": [
-        144,
-        241,
-        105,
-        219,
-        74,
-        136,
-        203,
-        176
+        4,
+        54,
+        13,
+        121,
+        181,
+        187,
+        15,
+        229
       ]
     },
     {
-      "name": "Guard",
+      "name": "GuardV2",
       "discriminator": [
-        54,
-        187,
-        84,
-        137,
-        192,
-        15,
-        74,
-        248
+        83,
+        229,
+        242,
+        254,
+        65,
+        14,
+        243,
+        80
       ]
     }
   ],
@@ -408,6 +412,19 @@
         181,
         230,
         13
+      ]
+    },
+    {
+      "name": "ActionClosed",
+      "discriminator": [
+        12,
+        207,
+        175,
+        173,
+        7,
+        142,
+        107,
+        78
       ]
     },
     {
@@ -495,7 +512,7 @@
     {
       "code": 6003,
       "name": "StillPending",
-      "msg": "The action is still pending"
+      "msg": "The action is still pending and can still execute"
     },
     {
       "code": 6004,
@@ -550,7 +567,7 @@
     {
       "code": 6014,
       "name": "InvalidDelay",
-      "msg": "Delay must be between 60 seconds and 30 days"
+      "msg": "Delay must be between 1 hour and 30 days"
     },
     {
       "code": 6015,
@@ -571,77 +588,34 @@
       "code": 6018,
       "name": "Overflow",
       "msg": "Arithmetic overflow"
+    },
+    {
+      "code": 6019,
+      "name": "ActionExpired",
+      "msg": "The execution window has passed; schedule the action again"
+    },
+    {
+      "code": 6020,
+      "name": "ConfigChanged",
+      "msg": "The guard's configuration changed after this was scheduled; schedule the action again"
+    },
+    {
+      "code": 6021,
+      "name": "UnusableKey",
+      "msg": "The zero key, the guard and its signer cannot be the proposer or a guardian"
+    },
+    {
+      "code": 6022,
+      "name": "ProposerIsGuardian",
+      "msg": "The proposer cannot be a guardian"
+    },
+    {
+      "code": 6023,
+      "name": "AlreadyClosed",
+      "msg": "The action is already closed; only its record is left"
     }
   ],
   "types": [
-    {
-      "name": "Action",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "guard",
-            "type": "pubkey"
-          },
-          {
-            "name": "index",
-            "type": "u64"
-          },
-          {
-            "name": "proposer",
-            "type": "pubkey"
-          },
-          {
-            "name": "rent_payer",
-            "type": "pubkey"
-          },
-          {
-            "name": "scheduled_at",
-            "type": "i64"
-          },
-          {
-            "name": "eta",
-            "type": "i64"
-          },
-          {
-            "name": "status",
-            "type": {
-              "defined": {
-                "name": "ActionStatus"
-              }
-            }
-          },
-          {
-            "name": "vetoed_by",
-            "type": {
-              "option": "pubkey"
-            }
-          },
-          {
-            "name": "executed_at",
-            "type": "i64"
-          },
-          {
-            "name": "memo",
-            "type": "string"
-          },
-          {
-            "name": "instructions",
-            "type": {
-              "vec": {
-                "defined": {
-                  "name": "GuardInstruction"
-                }
-              }
-            }
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          }
-        ]
-      }
-    },
     {
       "name": "ActionCancelled",
       "type": {
@@ -658,6 +632,34 @@
           {
             "name": "index",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ActionClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guard",
+            "type": "pubkey"
+          },
+          {
+            "name": "action",
+            "type": "pubkey"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "ActionStatus"
+              }
+            }
           }
         ]
       }
@@ -704,6 +706,10 @@
             "type": "i64"
           },
           {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
             "name": "memo",
             "type": "string"
           }
@@ -726,6 +732,91 @@
           },
           {
             "name": "Cancelled"
+          },
+          {
+            "name": "Expired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ActionV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "guard",
+            "type": "pubkey"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "proposer",
+            "type": "pubkey"
+          },
+          {
+            "name": "rent_payer",
+            "type": "pubkey"
+          },
+          {
+            "name": "scheduled_at",
+            "type": "i64"
+          },
+          {
+            "name": "eta",
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "docs": [
+              "Never executes from this moment on."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "config_version",
+            "docs": [
+              "The guard's `config_version` when this was scheduled."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "ActionStatus"
+              }
+            }
+          },
+          {
+            "name": "vetoed_by",
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "executed_at",
+            "type": "i64"
+          },
+          {
+            "name": "memo",
+            "type": "string"
+          },
+          {
+            "name": "instructions",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "GuardInstruction"
+                }
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -776,50 +867,10 @@
           {
             "name": "delay_seconds",
             "type": "u32"
-          }
-        ]
-      }
-    },
-    {
-      "name": "Guard",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "create_key",
-            "type": "pubkey"
           },
           {
-            "name": "proposer",
-            "docs": [
-              "The only key that can schedule (the multisig vault)."
-            ],
-            "type": "pubkey"
-          },
-          {
-            "name": "guardians",
-            "docs": [
-              "Any one of them can veto a pending action."
-            ],
-            "type": {
-              "vec": "pubkey"
-            }
-          },
-          {
-            "name": "delay_seconds",
-            "type": "u32"
-          },
-          {
-            "name": "action_count",
+            "name": "config_version",
             "type": "u64"
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "signer_bump",
-            "type": "u8"
           }
         ]
       }
@@ -918,6 +969,57 @@
           {
             "name": "data",
             "type": "bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GuardV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "create_key",
+            "type": "pubkey"
+          },
+          {
+            "name": "proposer",
+            "docs": [
+              "The only key that can schedule (the multisig vault)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "guardians",
+            "docs": [
+              "Any one of them can veto a pending action."
+            ],
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "delay_seconds",
+            "type": "u32"
+          },
+          {
+            "name": "action_count",
+            "type": "u64"
+          },
+          {
+            "name": "config_version",
+            "docs": [
+              "Goes up with every configuration change; an action executes only under the version it was scheduled with."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "signer_bump",
+            "type": "u8"
           }
         ]
       }

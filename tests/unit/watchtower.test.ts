@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GuardActionInspection, GuardOverview } from "@/lib/guard/types";
 import type { InspectResult, MultisigOverview, ProposalInspection, ProposalSummary } from "@/lib/multisig/types";
 import { handleMessage, type BotDeps, type IncomingMessage } from "../../watchtower/bot";
-import { diffGuard, diffOverview, emptyState, escapeHtml, formatAlert, formatGuardAlert, parseCommand, verifyLink } from "../../watchtower/core";
+import { diffGuard, diffOverview, emptyState, escapeHtml, formatAlert, formatGuardAlert, formatInspectSummary, parseCommand, verifyLink } from "../../watchtower/core";
 import { createRateLimiter, cycleTargets, LIMITS, runLimited } from "../../watchtower/limits";
 import { ENV_CHAT, WatchStore } from "../../watchtower/store";
 
@@ -108,6 +108,20 @@ describe("watchtower guard diff and alerts", () => {
     expect(a.text).toContain("setAuthority(MintTokens) → H7Pi…7ZgL (NOT controlled by the multisig or guard)");
     expect(a.text).toContain("Review or veto: https://presign.example/verify?q=Act1on");
     expect(a.html).not.toContain("<b>rotate</b>");
+  });
+});
+
+describe("watchtower /check on a guard", () => {
+  const reply = (r: unknown) => formatInspectSummary(r as Parameters<typeof formatInspectSummary>[0], "https://presign.example", 1000);
+
+  it("does not count or announce an action that can no longer execute", () => {
+    const o = guardOverview([{ index: "1", status: "Pending" }, { index: "0", status: "Pending" }]);
+    (o.actions[1] as { neverExecutes: string | null }).neverExecutes = "expired";
+    expect(reply({ kind: "guard", overview: o })).toContain("1 pending action(s)");
+    const action = (neverExecutes: string | null) => ({ kind: "guard-action", inspection: { address: "act", neverExecutes, risk: { level: "LOW" }, action: { index: "0", status: "Pending", eta: "4600" } } });
+    expect(reply(action(null))).toContain("Executes in 1h 0m unless vetoed.");
+    expect(reply(action("expired"))).toContain("It can no longer execute.");
+    expect(reply(action("expired"))).not.toContain("unless vetoed");
   });
 });
 

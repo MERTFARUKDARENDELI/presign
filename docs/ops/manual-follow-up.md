@@ -39,7 +39,9 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
    Confirm or change the stated response times (3 business days to acknowledge, 10 to a first assessment), and
    renew `Expires` in security.txt every year.
 10. **Presign Guard on devnet (SOL-010).** The deployed program still has the old veto rule. Upgrading it is a devnet
-    transaction signed by the upgrade authority — the owner's decision; nothing was deployed.
+    transaction signed by the upgrade authority — the owner's decision; nothing was deployed. The
+    source is now version 2, which must not replace the devnet program in place: decide between a new program id
+    (recommended) and moving the authorities out first (`guard/DESIGN.md`, "Version 2").
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
     points to and say so in the bot's description.
 12. **Releases (CI-006).** `npm run package:extension` builds `extension/release/presign-extension-<version>.zip` and
