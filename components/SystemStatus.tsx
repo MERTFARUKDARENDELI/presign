@@ -75,7 +75,9 @@ export default function SystemStatus() {
   }
 
   // Only a successful provider call counts as "ready"; a merely present key is shown as unverified.
-  const degraded = !health.helius || health.ai !== "READY";
+  const degraded = !health.helius || health.ai === "INVALID_KEY" || health.ai === "UNAVAILABLE";
+  // An AI that no request has used yet, or that is switched off, is no fault: said in words, without a warning color.
+  const quiet = !degraded && health.ai !== "READY";
   async function verifyAi() {
     setVerifying(true);
     setCheck(null);
@@ -107,7 +109,7 @@ export default function SystemStatus() {
   // editing a text node in place, so updates stay visible under browser page translation.
   return (
     <span className="relative inline-flex items-center gap-2">
-      <span title={title} className={cn("rounded-full border px-3 py-1 text-xs", degraded ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300")}>
+      <span title={title} className={cn("rounded-full border px-3 py-1 text-xs", degraded ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : quiet ? "border-zinc-700 text-zinc-300" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300")}>
         <span className="mr-1.5">●</span>
         {clusterLabel(health.cluster)}
         <span key={`ai-${health.ai}`}>{AI_SUFFIX[health.ai]}</span>

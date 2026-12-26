@@ -1,10 +1,8 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Notice } from "@/components/layout/Panel";
+import { LoadingState, Notice } from "@/components/layout/Panel";
 import { WalletDashboard } from "@/components/dashboard/WalletDashboard";
 import { DemoBadge } from "@/components/security/badges";
 import { TransactionReport } from "@/components/transaction/TransactionReport";
@@ -78,35 +76,12 @@ function applyDemoOutcomes(scan: WalletSecurityScan, done: DemoCleanupPreview[])
   };
 }
 
-export default function DemoPage() {
-  const [data, setData] = useState<DemoPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState(0);
-  const [done, setDone] = useState<DemoCleanupPreview[]>([]);
-
-  useEffect(() => {
-    api<DemoPayload>("/api/demo").then(setData).catch((e) => setError(e instanceof ApiClientError ? e.message : "Demo failed to load."));
-  }, []);
-
-  const scan = useMemo(() => (data ? applyDemoOutcomes(data.scan, done) : null), [data, done]);
-
-  if (error) return <Notice tone="danger" title="The demo did not load.">{error}</Notice>;
-  if (!data || !scan) return <div className="space-y-3"><p className="flex items-center gap-2 text-sm text-zinc-400"><Loader2 className="size-4 animate-spin" /> Loading demo…</p><Skeleton className="h-64 w-full" /></div>;
-
-  const symbols = Object.fromEntries(data.scan.tokens.map((t) => [t.holding.mint, t.holding.metadata?.symbol ?? ""]));
-  const metrics = {
-    "Analyzed transactions": step >= 2 ? 1 : 0,
-    "Detected threats": data.scan.walletRisk.signals.length + data.transaction.risk.signals.filter((s) => s.severity !== "LOW").length,
-    "High-risk tokens & NFTs":data.scan.tokens.filter((t) => ["HIGH", "CRITICAL"].includes(t.report?.risk.level ?? "")).length + data.scan.assets.filter((a) => ["HIGH", "CRITICAL"].includes(a.risk.level)).length,
-    "Cleaned token accounts": done.filter((d) => d.intent.action !== "REVOKE").length,
-    "Reclaimed (est.)": `${formatLamports(sumRaw(done.map((d) => (d.reclaim && !d.reclaim.estimatedNetLamports.startsWith("-") ? d.reclaim.estimatedNetLamports : "0"))), 6)} SOL`,
-    "Revoked authorizations": done.filter((d) => d.intent.action === "REVOKE").length,
-  };
-
+/** What the demo is: the same on every step, and before its data has loaded. */
+function DemoIntro() {
   return (
-    <div className="space-y-6">
+    <>
       <header className="space-y-2">
-        <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Guided demo</h2>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Guided demo</h1>
         <p className="max-w-3xl text-sm leading-6 text-zinc-400">
           Five steps through a sample wallet: the scan, the risks it finds, a suspicious transaction before signing, scam tokens and NFTs, then cleanup. No wallet needed.
         </p>
@@ -125,6 +100,46 @@ export default function DemoPage() {
         <span className="font-semibold text-zinc-100">Pre-sign demo with your own wallet →</span>
         <span className="mt-1 block text-sm text-zinc-300">A controlled demo dApp sends real signing requests (safe, risky, critical, unverifiable) through Presign Secure Connect and the pre-sign review. Presign warns; you decide.</span>
       </a>
+    </>
+  );
+}
+
+export default function DemoPage() {
+  const [data, setData] = useState<DemoPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState(0);
+  const [done, setDone] = useState<DemoCleanupPreview[]>([]);
+
+  useEffect(() => {
+    api<DemoPayload>("/api/demo").then(setData).catch((e) => setError(e instanceof ApiClientError ? e.message : "Demo failed to load."));
+  }, []);
+
+  const scan = useMemo(() => (data ? applyDemoOutcomes(data.scan, done) : null), [data, done]);
+
+  if (error) return <Notice tone="danger" title="The demo did not load.">{error}</Notice>;
+  // The intro needs no data, so it stands from the first paint.
+  if (!data || !scan) {
+    return (
+      <div className="space-y-6">
+        <DemoIntro />
+        <LoadingState steps="Loading demo…" blocks={[160, 320]} />
+      </div>
+    );
+  }
+
+  const symbols = Object.fromEntries(data.scan.tokens.map((t) => [t.holding.mint, t.holding.metadata?.symbol ?? ""]));
+  const metrics = {
+    "Analyzed transactions": step >= 2 ? 1 : 0,
+    "Detected threats": data.scan.walletRisk.signals.length + data.transaction.risk.signals.filter((s) => s.severity !== "LOW").length,
+    "High-risk tokens & NFTs":data.scan.tokens.filter((t) => ["HIGH", "CRITICAL"].includes(t.report?.risk.level ?? "")).length + data.scan.assets.filter((a) => ["HIGH", "CRITICAL"].includes(a.risk.level)).length,
+    "Cleaned token accounts": done.filter((d) => d.intent.action !== "REVOKE").length,
+    "Reclaimed (est.)": `${formatLamports(sumRaw(done.map((d) => (d.reclaim && !d.reclaim.estimatedNetLamports.startsWith("-") ? d.reclaim.estimatedNetLamports : "0"))), 6)} SOL`,
+    "Revoked authorizations": done.filter((d) => d.intent.action === "REVOKE").length,
+  };
+
+  return (
+    <div className="space-y-6">
+      <DemoIntro />
 
       <ol className="flex gap-2 overflow-x-auto pb-1" aria-label="Demo steps">
         {STEPS.map((s, i) => (

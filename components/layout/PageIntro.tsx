@@ -28,7 +28,7 @@ export function PageIntro({ group, title, needs, children }: { group: NavGroup["
   return (
     <header className="space-y-2">
       <Breadcrumb group={group} />
-      <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h2>
+      <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
       <div className="max-w-3xl text-sm leading-6 text-zinc-400">{children}</div>
       {needs && <WalletNeedTag need={needs} className="text-xs" />}
     </header>

@@ -10,13 +10,13 @@ export const metadata: Metadata = {
 };
 
 function Code({ children }: { children: string }) {
-  return <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs leading-relaxed text-zinc-200"><code>{children}</code></pre>;
+  return <pre tabIndex={0} className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs leading-relaxed text-zinc-200"><code>{children}</code></pre>;
 }
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} aria-labelledby={`${id}-h`} className="scroll-mt-6 space-y-3">
-      <h3 id={`${id}-h`} className="text-xl font-semibold">{title}</h3>
+      <h2 id={`${id}-h`} className="text-xl font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -58,7 +58,7 @@ export default function DocsPage() {
     <div className="max-w-4xl min-w-0 space-y-12 [&_span.font-mono]:break-all">
       <header className="space-y-2">
         <Breadcrumb group="build" />
-        <h2 className="text-3xl font-bold">API, agents &amp; alerts</h2>
+        <h1 className="text-3xl font-bold">API, agents &amp; alerts</h1>
         <p className="mt-3 text-zinc-400">
           The same deterministic engine behind the {BRAND.name} UI, three ways: an HTTP API for wallets and backends, an MCP server for AI agents, and Watchtower alerts for
           multisig teams. {BRAND.name} never takes your keys and never signs for your wallet; it relays only transactions your wallet signed after a review (or that it prepared, for Guard), and sends findings to an AI model only when you ask.
@@ -67,7 +67,7 @@ export default function DocsPage() {
           {[["api", "HTTP API"], ["gate", "The gate"], ["presign-flow", "Secure connect & pre-sign"], ["extension", "Browser extension"], ["policy", "Team policy"], ["mcp", "MCP for agents"], ["agent-guard", "Guard snippet"], ["watchtower", "Watchtower"], ["presign-guard", "Presign Guard (on-chain)"]].map(([id, label]) => (
             <a key={id} href={`#${id}`} className="rounded-md border border-zinc-800 px-2 py-1 text-zinc-300 hover:bg-zinc-900">{label}</a>
           ))}
-          <a href="/rules" className="rounded-md border border-fuchsia-500/40 px-2 py-1 text-fuchsia-200 hover:bg-zinc-900">Rule catalog →</a>
+          <a href="/rules" className="rounded-md border border-brand/50 px-2 py-1 text-brand-soft hover:bg-zinc-900">Rule catalog →</a>
         </nav>
       </header>
 
@@ -76,7 +76,7 @@ export default function DocsPage() {
           JSON in, JSON out. Every response uses the envelope <span className="font-mono">{"{ success, data, error }"}</span>; errors carry a stable <span className="font-mono">code</span> and a message that never
           contains provider URLs, keys or stack traces. Requests are rate-limited per client.
         </p>
-        <div className="overflow-x-auto rounded-xl border border-zinc-800">
+        <div tabIndex={0} role="region" aria-label="HTTP API endpoints" className="overflow-x-auto rounded-xl border border-zinc-800">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="bg-zinc-900 text-xs uppercase text-zinc-500">
               <tr><th className="p-3">Endpoint</th><th className="p-3">Body</th><th className="p-3">What it does</th></tr>
@@ -84,7 +84,7 @@ export default function DocsPage() {
             <tbody className="divide-y divide-zinc-800">
               {ENDPOINTS.map((e) => (
                 <tr key={e.path}>
-                  <td className="p-3 align-top font-mono text-xs"><span className="text-fuchsia-300">{e.method}</span> {e.path}</td>
+                  <td className="p-3 align-top font-mono text-xs"><span className="text-brand-soft">{e.method}</span> {e.path}</td>
                   <td className="p-3 align-top font-mono text-xs text-zinc-400">{e.body}</td>
                   <td className="p-3 align-top text-zinc-300">{e.does}</td>
                 </tr>
@@ -127,9 +127,9 @@ export default function DocsPage() {
         <p className="text-sm text-zinc-400">
           An integration hands {BRAND.name} its context with a link such as <span className="font-mono text-xs">/connect?target=https://app.example&amp;name=Example&amp;return=https://app.example/done</span> (the return
           address must be on the target&apos;s own origin), then sends each signing request to <span className="font-mono text-xs">/api/presign/signing/analyze</span> before forwarding it to the wallet.
-          A standalone website cannot see what other websites ask a wallet to sign; the <a href="#extension" className="text-violet-300 underline">{BRAND.name} browser extension</a> does that, on the same boundary
+          A standalone website cannot see what other websites ask a wallet to sign; the <a href="#extension" className="text-brand-soft underline underline-offset-4">{BRAND.name} browser extension</a> does that, on the same boundary
           (<span className="font-mono text-xs">lib/presign/interceptor.ts</span> — the web app&apos;s own implementation is used by the demo dApp). An integration can also declare what a request is supposed
-          to do (<span className="font-mono text-xs">expectedEffects</span>); a simulation that moves more, or moves tokens it did not mention, is a HIGH finding. Try it with your own wallet in the <a href="/demo/sign" className="text-violet-300 underline">pre-sign demo</a>.
+          to do (<span className="font-mono text-xs">expectedEffects</span>); a simulation that moves more, or moves tokens it did not mention, is a HIGH finding. Try it with your own wallet in the <a href="/demo/sign" className="text-brand-soft underline underline-offset-4">pre-sign demo</a>.
         </p>
       </Section>
 
@@ -163,12 +163,12 @@ export default function DocsPage() {
         <p className="text-sm text-zinc-400">
           Write your team&apos;s rules once; {BRAND.name} checks every proposal and signature against them. A broken rule becomes a signal with the policy&apos;s severity, so the verdict, the
           gate and every Watchtower alert reflect it. A rule that cannot be checked — contents not decoded, not simulated, an account not loaded — is reported as such (MEDIUM), never as
-          compliant. The policy is plain JSON: paste it in <a href="/verify" className="text-fuchsia-300 underline-offset-4 hover:underline">/verify</a> (kept in your browser), send it as{" "}
+          compliant. The policy is plain JSON: paste it in <a href="/verify" className="text-brand-soft underline underline-offset-4">/verify</a> (kept in your browser), send it as{" "}
           <span className="font-mono">policy</span> to <span className="font-mono">/api/multisig/inspect</span> or <span className="font-mono">/api/transaction/analyze</span>, or set{" "}
           <span className="font-mono">PRESIGN_POLICY_FILE</span> for Watchtower and the MCP server (one policy, or an array told apart by <span className="font-mono">multisig</span>).
         </p>
         <Code>{JSON.stringify(EXAMPLE_POLICY, null, 2)}</Code>
-        <div className="overflow-x-auto rounded-xl border border-zinc-800">
+        <div tabIndex={0} role="region" aria-label="Team policy rules" className="overflow-x-auto rounded-xl border border-zinc-800">
           <table className="w-full min-w-[560px] text-left text-sm">
             <thead className="bg-zinc-900 text-xs uppercase text-zinc-500">
               <tr><th className="p-3">Rule</th><th className="p-3">What it checks</th></tr>
@@ -242,7 +242,7 @@ npm run watchtower            # add -- --once for a single cycle (cron)`}</Code>
         <ul className="list-disc space-y-1 pl-5 text-sm text-zinc-400">
           <li><span className="font-mono">ALERT_WEBHOOK_URL</span>: Slack or Discord incoming webhook for environment targets.</li>
           <li><span className="font-mono">POLL_SECONDS</span> (default 30, minimum 10), <span className="font-mono">PRESIGN_PUBLIC_URL</span> for links, <span className="font-mono">WATCH_DB</span> for the state file, <span className="font-mono">ALERT_EXISTING=true</span> to report already-pending items on first start.</li>
-          <li><span className="font-mono">PRESIGN_POLICY_FILE</span>: your <a href="#policy" className="text-fuchsia-300 underline-offset-4 hover:underline">team policy</a>; every alert then says whether the proposal complies.</li>
+          <li><span className="font-mono">PRESIGN_POLICY_FILE</span>: your <a href="#policy" className="text-brand-soft underline underline-offset-4">team policy</a>; every alert then says whether the proposal complies.</li>
           <li>Tokens are read from the environment only and never logged.</li>
         </ul>
         <Code>{`🛑 New proposal #7 on multisig 2LW6…hx88 — CRITICAL
@@ -262,7 +262,7 @@ Verify before signing: https://<your-presign-host>/verify#q=…`}</Code>
           <li>The multisig vault is the proposer: a normal Squads proposal calls <span className="font-mono">schedule</span>; the action then waits the delay.</li>
           <li>Guardians (members, or an independent security key) can veto alone; they can never execute anything.</li>
           <li>After the delay anyone can execute; only then does the guard&apos;s PDA sign. Configuration changes go through the same delay and veto.</li>
-          <li>Presign decodes scheduled actions inside proposals, shows the countdown in <a href="/verify" className="text-fuchsia-300 underline-offset-4 hover:underline">/verify</a> (paste a guard or action address), offers veto / execute, and Watchtower announces every scheduled action.</li>
+          <li>Presign decodes scheduled actions inside proposals, shows the countdown in <a href="/verify" className="text-brand-soft underline underline-offset-4">/verify</a> (paste a guard or action address), offers veto / execute, and Watchtower announces every scheduled action.</li>
         </ul>
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
           Status: deployed on devnet (program <span className="font-mono">A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS</span>) and exercised end-to-end with a real Squads multisig — schedule, CRITICAL alert, veto, execution refused. Unaudited — do not hand it mainnet authorities.

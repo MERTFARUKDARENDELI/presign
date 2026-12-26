@@ -6,7 +6,7 @@ const ICON: Record<PolicyCheckStatus, { Icon: typeof Check; cls: string; label: 
   pass: { Icon: Check, cls: "text-emerald-300", label: "passes" },
   violation: { Icon: X, cls: "text-red-300", label: "broken" },
   unverifiable: { Icon: CircleHelp, cls: "text-amber-300", label: "could not be checked" },
-  "not-applicable": { Icon: Minus, cls: "text-zinc-600", label: "does not apply here" },
+  "not-applicable": { Icon: Minus, cls: "text-zinc-500", label: "does not apply here" },
 };
 
 const HEADLINE: Record<PolicyReport["status"], { text: string; cls: string }> = {

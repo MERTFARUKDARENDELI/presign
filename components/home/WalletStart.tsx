@@ -43,11 +43,11 @@ export function WalletStart() {
       <section aria-labelledby="wallet-start" className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
-            <h3 id="wallet-start" className="flex flex-wrap items-center gap-2 font-semibold">
+            <h2 id="wallet-start" className="flex flex-wrap items-center gap-2 font-semibold">
               <Wallet className="size-4 text-brand-green" aria-hidden />
               {wallet?.adapter.name ?? "Wallet"} connected
               <span className="font-mono text-sm font-normal text-zinc-400" title={address}>{shortAddr(address, 6)}</span>
-            </h3>
+            </h2>
             {!checked ? (
               <p className="text-sm text-zinc-500">Checking whether ownership was verified in this session…</p>
             ) : isVerified ? (
@@ -74,7 +74,7 @@ export function WalletStart() {
     <section aria-labelledby="wallet-start" className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-3xl space-y-1">
-          <h3 id="wallet-start" className="font-semibold">You can start without a wallet</h3>
+          <h2 id="wallet-start" className="font-semibold">You can start without a wallet</h2>
           <p className="text-sm text-zinc-400">
             Paste a transaction, a Squads proposal or any address. Connect a wallet when you want to clean up its tokens, run the pre-sign review on your own wallet or
             veto a Guard action as a guardian (devnet). Presign reads only its public address and never asks for a seed phrase.

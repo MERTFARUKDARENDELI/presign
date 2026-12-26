@@ -32,7 +32,7 @@ export function PolicyEditor({ onApplied }: { onApplied?: () => void }) {
     <div className="rounded-xl border border-zinc-800 bg-zinc-900/40">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm">
         <span className="flex items-center gap-2">
-          <ScrollText className="size-4 text-fuchsia-300" aria-hidden />
+          <ScrollText className="size-4 text-brand-soft" aria-hidden />
           Team policy
           <span className={cn("rounded px-1.5 text-xs", stored.policy ? "bg-brand/15 text-brand-soft" : "text-zinc-500")}>
             {stored.policy ? `“${stored.policy.name}” active` : stored.errors.length ? "invalid, not applied" : "none"}
@@ -45,7 +45,7 @@ export function PolicyEditor({ onApplied }: { onApplied?: () => void }) {
           <p className="text-xs text-zinc-400">
             Your team&apos;s rules, checked on every proposal: approved authority holders, actions that must go through Presign Guard, minimum time lock and threshold, approved programs and
             recipients, outflow limits, verified upgrades. Violations raise the verdict; rules that cannot be checked are flagged, never assumed. Kept in this browser only and sent with each check. See{" "}
-            <a href="/docs#policy" className="text-fuchsia-300 underline-offset-4 hover:underline">the rule reference</a>.
+            <a href="/docs#policy" className="text-brand-soft underline underline-offset-4">the rule reference</a>.
           </p>
           <Textarea
             value={value}

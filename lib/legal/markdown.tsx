@@ -47,8 +47,8 @@ export function renderMarkdown(source: string): ReactNode[] {
     if (h) {
       const level = h[1].length;
       const cls = level === 1 ? "text-3xl font-bold" : level === 2 ? "mt-8 text-xl font-semibold" : "mt-6 text-lg font-semibold";
-      // One level down: the site header holds the page's h1, and pages title themselves with h2.
-      blocks.push(level === 1 ? <h2 key={key} className={cls}>{inline(h[2], key)}</h2> : level === 2 ? <h3 key={key} className={cls}>{inline(h[2], key)}</h3> : <h4 key={key} className={cls}>{inline(h[2], key)}</h4>);
+      // The document's own title is the page's h1 (the site header has no heading).
+      blocks.push(level === 1 ? <h1 key={key} className={cls}>{inline(h[2], key)}</h1> : level === 2 ? <h2 key={key} className={cls}>{inline(h[2], key)}</h2> : <h3 key={key} className={cls}>{inline(h[2], key)}</h3>);
       i++;
       continue;
     }

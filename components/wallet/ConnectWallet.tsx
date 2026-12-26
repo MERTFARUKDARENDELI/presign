@@ -64,7 +64,7 @@ export default function ConnectWallet() {
           }}
           aria-label="Disconnect wallet"
         >
-          <LogOut /> <span className="sm:hidden">{shortAddr(address)}</span>
+          <LogOut /> <span className="sm:hidden">{shortAddr(address, 3)}</span>
           <span className="hidden sm:inline">Disconnect</span>
         </Button>
       </div>

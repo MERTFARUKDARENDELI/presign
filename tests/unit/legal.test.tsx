@@ -59,10 +59,9 @@ describe("legal texts (plans A4-03, A4-04)", () => {
 
   it("renders headings, lists, tables, bold, code and safe links", () => {
     const out = html(renderMarkdown("# Title\n\n## Part\n\nSome **bold** and `code`, a [link](https://example.com/x) and a [page](/privacy).\n\n- one\n- two\n\n1. first\n2. second\n\n| A | B |\n|---|---|\n| a1 | b1 |"));
-    // One level down: the site header holds the page's h1.
-    expect(out).not.toContain("<h1");
-    expect(out).toMatch(/<h2[^>]*>Title<\/h2>/);
-    expect(out).toMatch(/<h3[^>]*>Part<\/h3>/);
+    // The document's title is the page's only h1: the site header has no heading.
+    expect(out).toMatch(/<h1[^>]*>Title<\/h1>/);
+    expect(out).toMatch(/<h2[^>]*>Part<\/h2>/);
     expect(out).toContain("<strong>bold</strong>");
     expect(out).toMatch(/<code[^>]*>code<\/code>/);
     expect(out).toMatch(/<a href="https:\/\/example.com\/x"[^>]*rel="noreferrer"/);

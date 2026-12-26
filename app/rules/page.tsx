@@ -23,7 +23,7 @@ export default function RulesPage() {
     <div className="max-w-5xl space-y-10">
       <header className="max-w-3xl space-y-2">
         <Breadcrumb group="build" />
-        <h2 className="text-3xl font-bold">Rule catalog</h2>
+        <h1 className="text-3xl font-bold">Rule catalog</h1>
         <p className="mt-3 text-zinc-400">
           {BRAND.name}&apos;s verdicts come from these {RULE_CATALOG.length} rules — no model decides. Every signal cites its evidence (instruction, account, IDL field or simulation), the
           verdict is the highest severity found, and missing data can never produce &quot;no risk&quot;. The <span className="font-mono">code</span> is what the API, MCP tools and Watchtower
@@ -41,7 +41,7 @@ export default function RulesPage() {
       {FAMILIES.map((f) => (
         <section key={f} id={f} aria-labelledby={`${f}-h`} className="scroll-mt-6 space-y-3">
           <div>
-            <h3 id={`${f}-h`} className="text-xl font-semibold">{FAMILY_INFO[f].title}</h3>
+            <h2 id={`${f}-h`} className="text-xl font-semibold">{FAMILY_INFO[f].title}</h2>
             <p className="text-sm text-zinc-400">{FAMILY_INFO[f].about}</p>
           </div>
           <ul className="divide-y divide-zinc-800 rounded-xl border border-zinc-800">

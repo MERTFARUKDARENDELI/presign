@@ -4,9 +4,11 @@ import { DecisionTable } from "@/components/home/DecisionTable";
 import { SigningPath } from "@/components/home/SigningPath";
 import { WalletStart } from "@/components/home/WalletStart";
 import { WalletNeedTag } from "@/components/layout/WalletNeedTag";
+import { buttonVariants } from "@/components/ui/button";
 import { BRAND } from "@/lib/brand";
 import { DEMO_ITEM, NAV_GROUPS } from "@/lib/navigation";
 import { RULE_CATALOG } from "@/lib/security/catalog";
+import { cn } from "@/lib/utils";
 import census from "@/docs/research/multisig-census.json";
 
 const CATCHES = [
@@ -23,7 +25,7 @@ const PRINCIPLES = [
   { icon: ShieldAlert, title: "No keys, no signing", body: "Presign never asks for keys or seed phrases and never signs for your wallet. It relays only what your wallet signed after your review, and sends findings to an AI model only when you ask." },
 ];
 
-const LINK = "text-brand-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-brand";
+const LINK = "text-brand-soft underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-brand";
 
 export default function Home() {
   return (
@@ -32,7 +34,7 @@ export default function Home() {
       <section className="grid items-center gap-10 pt-6 sm:pt-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-14">
         <div>
           <p className="mb-5 inline-flex rounded-full border border-brand/40 bg-brand/10 px-3 py-1 text-sm text-brand-soft">Pre-sign security for Solana</p>
-          <h2 className="text-4xl font-bold tracking-tight text-balance sm:text-5xl lg:text-6xl">{BRAND.tagline}</h2>
+          <h1 className="text-4xl font-bold tracking-tight text-balance sm:text-5xl lg:text-6xl">{BRAND.tagline}</h1>
           <p className="mt-5 max-w-xl text-base leading-7 text-zinc-400 sm:text-lg sm:leading-8">
             {BRAND.name} shows what a Solana transaction, message or multisig proposal will do before you sign it: decoded, simulated and checked by deterministic rules,
             with the evidence behind every warning. You make the call; your wallet signs.
@@ -40,13 +42,13 @@ export default function Home() {
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link
               href="/transaction"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-6 py-3 font-semibold text-white transition-colors hover:bg-[#8733f5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-soft"
+              className={cn(buttonVariants(), "h-12 rounded-xl px-6 text-base font-semibold")}
             >
               <FileSearch className="size-4" aria-hidden /> Check a transaction
             </Link>
             <a
               href="#how-it-works"
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-700 px-6 py-3 font-semibold text-zinc-100 transition-colors hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className={cn(buttonVariants({ variant: "outline" }), "h-12 rounded-xl px-6 text-base font-semibold")}
             >
               See how it works
             </a>
@@ -66,7 +68,7 @@ export default function Home() {
       <section aria-labelledby="start">
         <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h3 id="start" className="text-2xl font-semibold tracking-tight">What do you want to check?</h3>
+            <h2 id="start" className="text-2xl font-semibold tracking-tight">What do you want to check?</h2>
             <p className="mt-1 text-zinc-400">Pick the problem you have. Each tool says whether it needs your wallet.</p>
           </div>
           <p className="text-sm text-zinc-400">
@@ -77,7 +79,7 @@ export default function Home() {
           {NAV_GROUPS.map((g) => (
             <div key={g.id} className="grid gap-4 py-6 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:gap-10">
               <div>
-                <h4 className="text-lg font-semibold">{g.title}</h4>
+                <h3 className="text-lg font-semibold">{g.title}</h3>
                 <p className="mt-1 text-sm text-zinc-400">{g.summary}</p>
               </div>
               <ul className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
@@ -105,7 +107,7 @@ export default function Home() {
       {/* How it works: the two decision layers, computed from the engine itself. */}
       <section id="how-it-works" aria-labelledby="how" className="scroll-mt-6">
         <div className="mb-6 max-w-3xl">
-          <h3 id="how" className="text-2xl font-semibold tracking-tight">How it works</h3>
+          <h2 id="how" className="text-2xl font-semibold tracking-tight">How it works</h2>
           <p className="mt-2 text-zinc-400">
             This site, the API, the MCP server and the browser extension run the same pipeline: decode, simulate, then {RULE_CATALOG.length} deterministic rules set the risk level.
             What happens next depends on who is about to sign. Automated signers follow a fixed gate. A person gets a recommendation and the final say, except for a request
@@ -121,7 +123,7 @@ export default function Home() {
 
       <section aria-labelledby="catches">
         <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
-          <h3 id="catches" className="text-2xl font-semibold tracking-tight">What {BRAND.name} catches in multisig proposals</h3>
+          <h2 id="catches" className="text-2xl font-semibold tracking-tight">What {BRAND.name} catches in multisig proposals</h2>
           <Link href="/rules" className={LINK}>Browse the rule catalog</Link>
         </div>
         <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
@@ -137,7 +139,7 @@ export default function Home() {
 
       <section aria-labelledby="drift" className="grid gap-8 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-5 sm:p-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div>
-          <h3 id="drift" className="text-2xl font-semibold tracking-tight">Why it matters: the Drift exploit</h3>
+          <h2 id="drift" className="text-2xl font-semibold tracking-tight">Why it matters: the Drift exploit</h2>
           <p className="mt-3 text-zinc-400">
             On April 1, 2026, about $285M was drained from Drift&apos;s users (Drift later put the loss at $295M). No contract bug, no stolen private key: after months of social
             engineering, two of its five Security Council members had pre-signed approvals they did not fully understand.
@@ -175,9 +177,9 @@ export default function Home() {
       <section aria-labelledby="guard" className="flex flex-col gap-4 sm:flex-row sm:items-start">
         <Hourglass className="size-6 shrink-0 text-brand-soft" aria-hidden />
         <div className="max-w-3xl space-y-2">
-          <h3 id="guard" className="text-xl font-semibold">
+          <h2 id="guard" className="text-xl font-semibold">
             Presign Guard <span className="ml-1 rounded border border-sky-500/40 px-1.5 align-middle text-xs font-normal text-sky-200">on devnet</span>
-          </h3>
+          </h2>
           <p className="text-zinc-400">
             A warning helps only if someone can act on it. Presign Guard is an on-chain program that holds a protocol&apos;s critical authorities: anything done with them is
             scheduled, waits a fixed delay, and any single guardian can veto it. Routine operations stay fast.
@@ -190,7 +192,7 @@ export default function Home() {
       </section>
 
       <section aria-labelledby="principles">
-        <h3 id="principles" className="mb-5 text-2xl font-semibold tracking-tight">Principles</h3>
+        <h2 id="principles" className="mb-5 text-2xl font-semibold tracking-tight">Principles</h2>
         <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
           {PRINCIPLES.map((p) => (
             <div key={p.title} className="flex gap-3">

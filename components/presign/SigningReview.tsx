@@ -68,7 +68,7 @@ function toB64(bytes: Uint8Array): string {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2 border-t border-zinc-800 pt-4">
-      <h4 className="text-sm font-semibold text-zinc-200">{title}</h4>
+      <h3 className="text-sm font-semibold text-zinc-200">{title}</h3>
       {children}
     </section>
   );
@@ -228,7 +228,7 @@ export function SigningReview({ review, allowSubmit = false, onClose, external, 
   return (
     <article className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-xl shadow-black/30" aria-labelledby="presign-review-title">
       <header className="space-y-3">
-        <p id="presign-review-title" className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Presign pre-sign security check</p>
+        <h2 id="presign-review-title" className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Presign pre-sign security check</h2>
         <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div><dt className="text-xs text-zinc-500">Application</dt><dd className="text-zinc-100">{review.connection.name ?? "Not provided"}{review.connection.name && !review.connection.verifiedByPresign && <span className="ml-1 font-sans text-[11px] text-amber-200">(declared, not verified)</span>}</dd></div>
           <div>
