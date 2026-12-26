@@ -38,9 +38,9 @@ reports which features are configured, never a value.
 
 To keep data inside your network, set `SOLANA_DISABLE_PUBLIC_FALLBACK=true` (address lookups then never go to Solana's
 public endpoint) and `RUGCHECK_DISABLED=true` (token addresses are not sent to RugCheck; token checks are then
-incomplete), and leave the AI keys unset. The OtterSec check has no switch yet: when a transaction upgrades a program,
-that program's address is sent to `verify.osec.io`. Block that host at your firewall if you must: the check is then
-reported as unavailable.
+incomplete), set `OTTERSEC_DISABLED=true` (the address of a program being upgraded is not sent to `verify.osec.io`; a
+proposal that upgrades a program is then reported as incomplete), and leave the AI keys unset. `GET /api/health` shows
+the three settings as `publicRpcFallback`, `rugcheck` and `verifiedBuilds`.
 
 ## The browser extension against a self-hosted Presign
 

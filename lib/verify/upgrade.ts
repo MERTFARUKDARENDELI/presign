@@ -12,6 +12,9 @@ import type { DecodedTransaction } from "@/lib/transaction/types";
  * follow `solana-verify` (sha256 of the executable bytes after the loader
  * header, trailing zero bytes removed) — checked against OtterSec's
  * on_chain_hash for a live program.
+ *
+ * OTTERSEC_DISABLED=true keeps the program's address on this server: the registry
+ * is not asked, and the report says the comparison did not run (plan 2.4).
  */
 
 export const PROGRAMDATA_HEADER = 45;
@@ -39,7 +42,8 @@ export interface UpgradeCheck {
   /** solana-verify hash of the code the upgrade would deploy. */
   bufferHash: string | null;
   registry: VerifiedBuildStatus | null;
-  registryStatus: "OK" | "UNAVAILABLE";
+  /** DISABLED: the operator turned the registry off, so nothing was sent. */
+  registryStatus: "OK" | "UNAVAILABLE" | "DISABLED";
   /** True when the new code is exactly a build the registry verified. */
   matchesVerifiedBuild: boolean | null;
 }
@@ -48,7 +52,10 @@ const registryCache = new TtlCache<VerifiedBuildStatus | null>(10 * 60_000, 500)
 
 const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
 
+export const verifiedBuildsEnabled = () => process.env.OTTERSEC_DISABLED !== "true";
+
 export async function verifiedBuildStatus(program: string): Promise<VerifiedBuildStatus | null> {
+  if (!verifiedBuildsEnabled()) return null;
   return registryCache.getOrLoad(program, async () => {
     try {
       const res = await fetch(`https://verify.osec.io/status/${encodeURIComponent(program)}`, { signal: AbortSignal.timeout(8_000), cache: "no-store" });
@@ -91,7 +98,7 @@ export async function checkUpgrades(decoded: DecodedTransaction): Promise<Upgrad
       bufferStatus: b.status,
       bufferHash: b.hash,
       registry,
-      registryStatus: registry ? "OK" : "UNAVAILABLE",
+      registryStatus: registry ? "OK" : verifiedBuildsEnabled() ? "UNAVAILABLE" : "DISABLED",
       // A hash recorded by the registry is a verified build only when the registry marks it verified (audit 2026-10-18, SOL-020).
       matchesVerifiedBuild: b.hash && registry?.executableHash ? registry.verified && b.hash === registry.executableHash : null,
     });

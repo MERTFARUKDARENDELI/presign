@@ -22,7 +22,7 @@ a change to what is collected or sent changes this table in the same pull reques
 | IP address, path, timestamps | The request | Vercel's platform logs | [Vercel plan retention] | Operation, security |
 | Error details | Server errors | Structured logs, with keys, tokens, cookies and sealed tokens redacted; operator alerts carry event, route, code and a redacted message | [Vercel plan retention]; alerts as the operator's channel keeps them | Operation |
 | Findings sent for an AI explanation | Only when the user asks for one | Anthropic (Claude); Google (Gemini) as a backup, in production only with a paid-tier key. Text from transactions, programs and dApps is quoted as untrusted data | [Provider retention, per their terms and our settings] | Plain-language explanation |
-| Program ids | From the transaction | OtterSec's verification service | Not stored by Presign | Verified-build status |
+| Program ids | From the transaction, when it upgrades a program | OtterSec's verification service, unless the operator sets `OTTERSEC_DISABLED=true` | Not stored by Presign | Verified-build status |
 | Metrics | Every request | Vercel Custom Metrics: route, outcome, analysis status and verdict, provider name; never an address, payload, IP or request id | [Vercel retention] | Reliability |
 
 Cookies: only the two above. Both are strictly necessary for the security review, and there are no analytics or

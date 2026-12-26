@@ -80,6 +80,16 @@ describe("A5-01 — mainnet and mainnet-beta are the same cluster", () => {
     expect(body.data).toMatchObject({ cluster: "mainnet-beta", clusterError: null, rugcheck: true });
   });
 
+  it("/api/health reports whether program upgrades are compared with OtterSec's registry (plan 2.4)", async () => {
+    const verifiedBuilds = async (value: string) => {
+      vi.stubEnv("OTTERSEC_DISABLED", value);
+      const res = await healthRoute(new Request("https://presign.example/api/health", { headers: { "x-forwarded-for": "10.3.3.5" } }));
+      return ((await res.json()) as { data: { verifiedBuilds: boolean } }).data.verifiedBuilds;
+    };
+    expect(await verifiedBuilds("true")).toBe(false);
+    expect(await verifiedBuilds("")).toBe(true);
+  });
+
   it("the browser accepts NEXT_PUBLIC_SOLANA_CLUSTER=mainnet and matches a server on mainnet-beta (no false mismatch)", async () => {
     vi.resetModules();
     vi.stubEnv("NEXT_PUBLIC_SOLANA_CLUSTER", "mainnet");

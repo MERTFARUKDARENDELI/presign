@@ -153,13 +153,12 @@ describe("limits and self-hosting", () => {
     expect(html(<YourDataPage />).includes('href="/privacy"')).toBe(published);
   });
 
-  it("the settings it promises to self-hosters exist, and OtterSec still has none", () => {
-    expect(page()).toContain("Two settings turn off Solana's public endpoint and RugCheck");
+  it("the settings it promises to self-hosters exist", () => {
+    expect(page()).toContain("Three settings turn off Solana's public endpoint, RugCheck and OtterSec");
     expect(read("lib/solana/config.ts")).toContain('process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true"');
     expect(read("lib/token/rugcheck.ts")).toContain('process.env.RUGCHECK_DISABLED === "true"');
-    for (const name of ["SOLANA_DISABLE_PUBLIC_FALLBACK", "RUGCHECK_DISABLED"]) expect(read("docs/self-host.md"), name).toContain(name);
-    expect(page()).toContain("the OtterSec check has no off switch yet");
-    expect(read("lib/verify/upgrade.ts")).not.toContain("process.env");
+    for (const name of ["SOLANA_DISABLE_PUBLIC_FALLBACK", "RUGCHECK_DISABLED", "OTTERSEC_DISABLED"]) expect(read("docs/self-host.md"), name).toContain(name);
+    expect(read("lib/verify/upgrade.ts")).toContain('process.env.OTTERSEC_DISABLED !== "true"');
   });
 
   it("is linked from every page's footer and from the box where a transaction is pasted", () => {
