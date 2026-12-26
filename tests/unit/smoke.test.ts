@@ -57,13 +57,25 @@ describe("post-deploy check (plan A3-14)", () => {
     expect(await smoke("http://localhost:3100", { ...site({ singleUse: "memory" }), profile: "basic" })).toEqual([]);
   });
 
-  it("the workflow is read-only, uses pinned actions, and never interpolates event values into the script", () => {
-    // Line endings normalized: a Windows checkout has CRLF (core.autocrlf), CI's Linux checkout LF.
-    const wf = readFileSync(path.join(import.meta.dirname, "../../.github/workflows/post-deploy.yml"), "utf8").replace(/\r\n/g, "\n");
+  // Line endings normalized: a Windows checkout has CRLF (core.autocrlf), CI's Linux checkout LF.
+  const workflow = (file: string) => readFileSync(path.join(import.meta.dirname, "../../.github/workflows", file), "utf8").replace(/\r\n/g, "\n");
+
+  it.each(["post-deploy.yml", "uptime.yml"])("%s is read-only, uses pinned actions, and never interpolates event values into the script", (file) => {
+    const wf = workflow(file);
     expect(wf).toMatch(/^permissions:\n {2}contents: read\n/m);
     expect(wf).not.toMatch(/secrets\./);
     for (const uses of wf.match(/uses: \S+/g) ?? []) expect(uses).toMatch(/@[0-9a-f]{40}$/);
     const runBlocks = wf.split(/\n\s+- name: /).flatMap((step) => step.match(/run: \|?([\s\S]*?)(?=\n\s+- |\n\S|$)/g) ?? []);
+    expect(runBlocks.length).toBeGreaterThan(0);
     for (const block of runBlocks) expect(block).not.toMatch(/\$\{\{/);
+  });
+
+  it("the scheduled check covers both production sites with the full profile, and one site down does not hide the other", () => {
+    const wf = workflow("uptime.yml");
+    expect(wf).toMatch(/^ {2}schedule:\n {4}- cron: "[\d,]+ \* \* \* \*"/m);
+    expect(wf).toMatch(/fail-fast: false/);
+    expect(wf).toMatch(/site: \[presign-app, presign-devnet\]/);
+    expect(wf).toMatch(/node scripts\/ops\/smoke\.mjs "\$url"/);
+    expect(wf).not.toMatch(/--profile|continue-on-error|\|\| true/);
   });
 });
