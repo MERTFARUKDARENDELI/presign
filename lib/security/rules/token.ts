@@ -66,6 +66,9 @@ function slug(s: string): string {
   return s.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
 }
 
+/** The RugCheck source line when RugCheck gave no answer at all (down, malformed, or switched off by the operator). */
+export const RUGCHECK_NOT_RUN = "RugCheck unavailable";
+
 function rugcheckSignals(c: Collector, data: RugcheckData) {
   if (data.rugged === true) {
     const id = c.ev("rugcheck.rugged", { source: "RUGCHECK", label: "RugCheck rugged flag", observed: true, condition: "rugged = true" });
@@ -193,7 +196,7 @@ export function evaluateTokenRisk(input: TokenRuleInput): RiskAssessment {
     sources.push({ source: "RUGCHECK", status: "UNSUPPORTED", detail: "RugCheck indexes mainnet only; not used on this cluster" });
     statuses.push("PARTIAL");
   } else {
-    sources.push({ source: "RUGCHECK", status: "FAILED", detail: input.rugcheck.reason === "NOT_FOUND" ? "Token not indexed by RugCheck" : "RugCheck unavailable" });
+    sources.push({ source: "RUGCHECK", status: "FAILED", detail: input.rugcheck.reason === "NOT_FOUND" ? "Token not indexed by RugCheck" : RUGCHECK_NOT_RUN });
     statuses.push("PARTIAL");
   }
 
