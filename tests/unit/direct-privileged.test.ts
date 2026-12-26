@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { PublicKey, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import { AuthorityType, createApproveInstruction, createCloseAccountInstruction, createInitializeAccount2Instruction, createInitializeAccount3Instruction, createInitializeAccountInstruction, createSetAuthorityInstruction, createTransferInstruction, NATIVE_MINT } from "@solana/spl-token";
+import { PublicKey, SystemProgram, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { gateFor } from "@/lib/agent/gate";
 import { clearIdlCache, idlAddress } from "@/lib/anchor/source";
@@ -470,6 +471,180 @@ describe("AUD-01 — a withdrawal or claim that pays someone else", () => {
         e.solChanges.find((c) => c.address === THEIRS)!.preLamports = "0";
       };
       expect(rated("claim", [], { sol: { [W]: "8000000", [THEIRS]: "2039280" }, change }).payout).toEqual([]);
+    });
+  });
+
+  describe("a token account opened for the wallet and closed again in the same transaction", () => {
+    const [TEMP, POOL_WSOL, SOMEONES] = [key(66), key(67), key(68)];
+    const PAID = 700_000_000n;
+    const cpi = (type: string, info: Record<string, string | object>) => ({ program: "spl-token", programId: TOKEN_PROGRAM_ID, parsed: { type, info } });
+    const openFor = (owner: PublicKey) => createInitializeAccount3Instruction(TEMP, NATIVE_MINT, owner);
+    const close = (to: PublicKey = WALLET) => createCloseAccountInstruction(TEMP, to, WALLET);
+    const send = (to: PublicKey, lamports: bigint) => SystemProgram.transfer({ fromPubkey: WALLET, toPubkey: to, lamports });
+
+    /**
+     * A withdrawal whose program pays wrapped SOL into TEMP. No balance names TEMP's owner: it exists neither before
+     * nor after. `opened`: how the account is opened; `after`: what follows the withdrawal; `sol`: lamport changes.
+     */
+    function rate(opened: TransactionInstruction | "cpi" | null, after: TransactionInstruction[], sol: Record<string, bigint>, tokens: TransactionEffects["tokenChanges"] = [], inside: ReturnType<typeof cpi>[] = []) {
+      const program = new TransactionInstruction({ programId: DRIFT, keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }, { pubkey: TEMP, isSigner: false, isWritable: true }], data: Buffer.from([1]) });
+      const first = opened instanceof TransactionInstruction ? opened : new TransactionInstruction({ programId: new PublicKey(ASSOCIATED_TOKEN_PROGRAM_ID), keys: [{ pubkey: WALLET, isSigner: true, isWritable: true }], data: Buffer.from([1]) });
+      const d = decodeTransaction(VersionedTransaction.deserialize(buildTx([first, program, ...after]).bytes));
+      d.instructions[1].type = "anchor:withdraw";
+      d.undecodedInstructions = [];
+      const paid = { source: POOL_WSOL.toBase58(), destination: TEMP.toBase58(), authority: POOL_PDA, mint: NATIVE_MINT.toBase58(), tokenAmount: { amount: PAID.toString(), decimals: 9 } };
+      applyInnerInstructions(d, [
+        ...(opened === "cpi" ? [{ index: 0, instructions: [cpi("initializeAccount3", { account: TEMP.toBase58(), mint: NATIVE_MINT.toBase58(), owner: W })] }] : []),
+        { index: 1, instructions: [cpi("transferChecked", paid), ...inside] },
+      ], "SIMULATION");
+      const effects: TransactionEffects = {
+        source: "SIMULATION", success: true, error: null, logs: [], logsTruncated: false, unitsConsumed: 1, slot: 1, preStateSlot: 1, preStateConsistency: { kind: "EXACT", laterSlot: null, concurrent: [] }, stale: false, blockhashValid: true, feeLamports: "5000",
+        solChanges: Object.entries(sol).map(([address, delta]) => ({ address, preLamports: "10000000000", postLamports: (10_000_000_000n + delta).toString(), deltaLamports: delta.toString() })),
+        tokenChanges: tokens, accountChanges: [], notes: [],
+      };
+      const r = evaluateTransactionRisk({ decoded: d, effects, wallet: W, effectsStatus: "COMPLETE" });
+      return { payout: r.signals.filter((s) => s.code.startsWith("TX_PAYOUT")).map((s) => s.code), observed: r.evidence.filter((e) => e.label.endsWith("who is paid")).map((e) => e.observed).join(" ") };
+    }
+    const home = { [W]: PAID - 5000n, [POOL_WSOL.toBase58()]: -PAID };
+    const gone = { [W]: -5000n, [POOL_WSOL.toBase58()]: -PAID, [A]: PAID };
+
+    it.each([
+      ["initializeAccount", createInitializeAccountInstruction(TEMP, NATIVE_MINT, WALLET)],
+      ["initializeAccount2", createInitializeAccount2Instruction(TEMP, NATIVE_MINT, WALLET)],
+      ["initializeAccount3", openFor(WALLET)],
+      ["a call of the associated token program", "cpi"],
+    ] as Array<[string, TransactionInstruction | "cpi"]>)("is the wallet's: the payout is not someone else's (opened by %s)", (_, opened) => {
+      expect(rate(opened, [close()], home).payout).toEqual([]);
+    });
+
+    it("is not the wallet's when nothing shows it was opened for the wallet", () => {
+      expect(rate(null, [close()], home).payout).toHaveLength(1);
+      expect(rate(openFor(ATTACKER), [close()], home).payout).toHaveLength(1);
+      // Opened twice, once for someone else.
+      expect(rate(openFor(WALLET), [close(), openFor(ATTACKER), close()], home).payout).toHaveLength(1);
+    });
+
+    it("is not the wallet's when it closes to someone else, or is never closed", () => {
+      expect(rate(openFor(WALLET), [close(ATTACKER)], gone).payout).toHaveLength(1);
+      expect(rate(openFor(WALLET), [close(), openFor(WALLET), close(ATTACKER)], gone).payout).toHaveLength(1);
+      expect(rate(openFor(WALLET), [], home).payout).toHaveLength(1);
+      // Also when a far larger gain of the wallet would make that look like a fee.
+      expect(rate(openFor(WALLET), [close(ATTACKER)], { ...gone, [W]: PAID * 20n }).payout).toHaveLength(1);
+    });
+
+    it("is not the wallet's once an authority over it changes, or an instruction on it cannot be read", () => {
+      for (const type of [AuthorityType.AccountOwner, AuthorityType.CloseAccount]) expect(rate(openFor(WALLET), [createSetAuthorityInstruction(TEMP, WALLET, type, ATTACKER), close()], home).payout).toHaveLength(1);
+      const unread = new TransactionInstruction({ programId: new PublicKey(TOKEN_PROGRAM_ID), keys: [{ pubkey: TEMP, isSigner: false, isWritable: true }, { pubkey: ATTACKER, isSigner: false, isWritable: true }, { pubkey: WALLET, isSigner: true, isWritable: false }], data: Buffer.from([200]) });
+      expect(rate(openFor(WALLET), [unread, close()], home).payout).toHaveLength(1);
+      // Reading it does not depend on a delegate: the approval has its own rule.
+      expect(rate(openFor(WALLET), [createApproveInstruction(TEMP, ATTACKER, WALLET, 1n), close()], home).payout).toEqual([]);
+    });
+
+    it("a balance that names another owner wins over the opening", () => {
+      const owned = { tokenAccount: TEMP.toBase58(), owner: A, mint: NATIVE_MINT.toBase58(), decimals: 9, preRaw: "0", postRaw: PAID.toString(), deltaRaw: PAID.toString() };
+      expect(rate(openFor(WALLET), [close()], home, [owned]).payout).toHaveLength(1);
+    });
+
+    it("a payout into it that is sent on is still caught: as SOL after the close, or as wrapped SOL before it", () => {
+      const asSol = rate(openFor(WALLET), [close(), send(ATTACKER, PAID)], gone);
+      expect(asSol.payout).toHaveLength(1);
+      expect(asSol.observed).toContain(`${PAID} lamports sent on to ${A}`);
+      const theirs = { tokenAccount: SOMEONES.toBase58(), owner: A, mint: NATIVE_MINT.toBase58(), decimals: 9, preRaw: "0", postRaw: PAID.toString(), deltaRaw: PAID.toString() };
+      const wrapped = { [W]: -5000n, [POOL_WSOL.toBase58()]: -PAID, [SOMEONES.toBase58()]: PAID };
+      expect(rate(openFor(WALLET), [createTransferInstruction(TEMP, SOMEONES, WALLET, PAID), close()], wrapped, [theirs]).payout).toHaveLength(1);
+      // The same call passes it on to someone else.
+      expect(rate(openFor(WALLET), [close()], wrapped, [theirs], [cpi("transfer", { source: TEMP.toBase58(), destination: SOMEONES.toBase58(), authority: W, amount: PAID.toString() })]).payout).toHaveLength(1);
+    });
+  });
+
+  describe("rent the wallet pays for an account another call opens", () => {
+    const POSITION = key(69).toBase58();
+    const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+    const RENT = rentExemptMinimum(216n);
+    /**
+     * The withdrawal (instruction 0) also gives the wallet the rent of what it closes, as moving a liquidity position
+     * does; instruction 1 opens an account with `deposit` lamports of `payer`, which ends with `gain`.
+     */
+    const run = (o: { deposit?: bigint; gain?: bigint; payer?: string; owner?: string; pre?: string; back?: bigint } = {}) => {
+      const { deposit = RENT, gain = deposit, payer = W, owner = TOKEN_2022, pre = "0", back = 0n } = o;
+      return rated("decreaseLiquidityV2", [{ to: MINE, amount: "500" }], {
+        sol: { [W]: (RENT - 5000n - (payer === W ? deposit - back : 0n)).toString(), [POSITION]: gain.toString() },
+        change: (d, e) => {
+          applyInnerInstructions(d, [{ index: 1, instructions: [{ program: "system", programId: SYSTEM_PROGRAM_ID, parsed: { type: "createAccount", info: { source: payer, newAccount: POSITION, lamports: Number(deposit), space: 216, owner } } }] }], "SIMULATION");
+          e.solChanges.find((c) => c.address === POSITION)!.preLamports = pre;
+        },
+      }).payout;
+    };
+
+    it("is not a payout, also when the program returns part of the deposit", () => {
+      expect(run()).toEqual([]);
+      expect(run({ deposit: RENT * 2n, gain: RENT, back: RENT })).toEqual([]);
+    });
+
+    it("counts beyond the rent, or when the wallet did not pay it", () => {
+      expect(run({ deposit: RENT * 3n })).toHaveLength(1);
+      expect(run({ payer: VAULT })).toHaveLength(1);
+      // Only what the wallet paid is rent; the rest came from the payout.
+      expect(run({ deposit: 100_000n, gain: RENT })).toHaveLength(1);
+    });
+
+    it("counts when the account was there before, or an unverified program could take it back", () => {
+      expect(run({ pre: "2000000" })).toHaveLength(1);
+      expect(run({ owner: UNKNOWN.toBase58() })).toHaveLength(1);
+    });
+  });
+
+  describe("a payout-named call inside another call", () => {
+    const [USDC, POOL_USDC, HOP_IN, HOP_OUT, WSOL_ACC] = [70, 71, 72, 73, 74].map((n) => key(n).toBase58());
+    const HOP = key(75).toBase58();
+    const WSOL = NATIVE_MINT.toBase58();
+    type Call = { height: number | null; name?: string; type?: string; info?: Record<string, unknown> };
+    const transfer = (height: number | null, source: string, destination: string, mint: string | null, amount: number): Call =>
+      mint ? { height, type: "transferChecked", info: { source, destination, authority: POOL_PDA, mint, tokenAmount: { amount: String(amount), decimals: 6 } } } : { height, type: "transfer", info: { source, destination, authority: POOL_PDA, amount: String(amount) } };
+    const payout = (height: number | null, name = "closeUserVolumeAccumulator"): Call => ({ height, name });
+
+    /** One `route` call of the wallet that makes `calls`; `tokens`: [account, owner, mint, delta]. */
+    function rate(calls: Call[], tokens: Array<[string, string, string, number]>, sol: Record<string, number> = {}) {
+      return rated("route", [], {
+        sol: Object.fromEntries(Object.entries(sol).map(([a, n]) => [a, String(n)])),
+        change: (d, e) => {
+          applyInnerInstructions(d, [{ index: 0, instructions: calls.map((c) => ({
+            ...(c.height === null ? {} : { stackHeight: c.height }),
+            ...(c.name ? { programId: DRIFT.toBase58(), accounts: [W], data: "2" } : c.type === "solTransfer" ? { program: "system", programId: SYSTEM_PROGRAM_ID, parsed: { type: "transfer", info: c.info } } : { program: "spl-token", programId: TOKEN_PROGRAM_ID, parsed: { type: c.type, info: c.info } }),
+          })) }], "SIMULATION");
+          calls.forEach((c, i) => c.name && Object.assign(d.innerInstructions[i], { type: `anchor:${c.name}`, parsed: true }));
+          e.tokenChanges = tokens.map(([tokenAccount, owner, mint, n]) => ({ tokenAccount, owner, mint, decimals: 6, preRaw: "1000000", postRaw: String(1_000_000 + n), deltaRaw: String(n) }));
+        },
+      }).payout;
+    }
+    /** A two-hop swap: the wallet's MINT for HOP in one pool, HOP for USDC in the next. */
+    const swap = (h: number | null) => [transfer(h, MINE, VAULT, MINT, 500), transfer(h, HOP_OUT, HOP_IN, HOP, 900), transfer(h, POOL_USDC, USDC, "usdc".padEnd(32, "1"), 300)];
+    const swapped: Array<[string, string, string, number]> = [[MINE, W, MINT, -500], [VAULT, POOL_PDA, MINT, 500], [HOP_OUT, POOL_PDA, HOP, -900], [HOP_IN, A, HOP, 900], [POOL_USDC, POOL_PDA, "usdc".padEnd(32, "1"), -300], [USDC, W, "usdc".padEnd(32, "1"), 300]];
+
+    it("does not make the rest of that call a payout: a swap that closes a small account on the way", () => {
+      expect(rate([...swap(2), payout(2)], swapped)).toEqual([]);
+      expect(rate([payout(2), ...swap(2)], swapped)).toEqual([]);
+    });
+
+    it("is judged when it pays someone else itself, at any depth below it", () => {
+      const theirs: Array<[string, string, string, number]> = [[VAULT, POOL_PDA, MINT, -500], [THEIRS, A, MINT, 500]];
+      expect(rate([payout(2, "withdraw"), transfer(3, VAULT, THEIRS, MINT, 500)], theirs)).toHaveLength(1);
+      expect(rate([payout(2, "withdraw"), { height: 3, name: "settle" }, transfer(4, VAULT, THEIRS, null, 500)], theirs)).toHaveLength(1);
+      // A second payout in the same call counts as well as the first.
+      expect(rate([payout(2), payout(2, "withdraw"), transfer(3, VAULT, THEIRS, MINT, 500)], theirs)).toHaveLength(1);
+    });
+
+    it("is judged when the call around it passes the payout on, also as SOL", () => {
+      const passed: Array<[string, string, string, number]> = [[VAULT, POOL_PDA, MINT, -500], [THEIRS, A, MINT, 500]];
+      expect(rate([payout(2, "withdraw"), transfer(3, VAULT, MINE, MINT, 500), transfer(2, MINE, THEIRS, MINT, 500)], passed)).toHaveLength(1);
+      const paid = transfer(3, POOL_USDC, WSOL_ACC, WSOL, 700_000_000);
+      const onward: Call = { height: 2, type: "solTransfer", info: { source: VAULT, destination: A, lamports: 700_000_000 } };
+      // Nothing but the transfer shows where the SOL went: the wrapped SOL the payout moved stands for it.
+      expect(rate([payout(2, "withdraw"), paid, onward], [[WSOL_ACC, W, WSOL, 0]])).toHaveLength(1);
+    });
+
+    it("the whole call is judged when the calls cannot be placed in a tree", () => {
+      expect(rate([...swap(null), payout(null)], swapped)).toHaveLength(1);
     });
   });
 

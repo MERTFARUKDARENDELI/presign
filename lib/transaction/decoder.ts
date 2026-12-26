@@ -525,6 +525,15 @@ function decodeToken(ix: TransactionInstruction, index: number, out: DecodedTran
       const x = d as import("@solana/spl-token").DecodedMintToInstruction;
       return base(t, true, ["mint", "destination", "authority"], { mint: b58(x.keys.mint.pubkey), destination: b58(x.keys.destination.pubkey), authority: b58(x.keys.authority.pubkey), amount: (d.data as { amount: bigint }).amount.toString() });
     }
+    case TokenInstruction.InitializeAccount: {
+      const x = d as import("@solana/spl-token").DecodedInitializeAccountInstruction;
+      return base(t, true, ["account", "mint", "owner"], { account: b58(x.keys.account.pubkey), mint: b58(x.keys.mint.pubkey), owner: b58(x.keys.owner.pubkey) });
+    }
+    case TokenInstruction.InitializeAccount2:
+    case TokenInstruction.InitializeAccount3: {
+      const x = d as import("@solana/spl-token").DecodedInitializeAccount2Instruction | import("@solana/spl-token").DecodedInitializeAccount3Instruction;
+      return base(t, true, ["account", "mint"], { account: b58(x.keys.account.pubkey), mint: b58(x.keys.mint.pubkey), owner: b58(x.data.owner) });
+    }
     case TokenInstruction.FreezeAccount:
     case TokenInstruction.ThawAccount: {
       const x = d as import("@solana/spl-token").DecodedFreezeAccountInstruction;
