@@ -17,6 +17,7 @@ import RulesPage from "@/app/rules/page";
 import TradeGuardPage from "@/app/trade-guard/page";
 import TransactionClient from "@/app/transaction/TransactionClient";
 import VerifyClient from "@/app/verify/VerifyClient";
+import YourDataPage from "@/app/your-data/page";
 import SecurityHeader from "@/components/SecurityHeader";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { buildDemoWalletScan } from "@/lib/demo/scenario";
@@ -51,6 +52,7 @@ const PAGES: Record<string, () => ReactNode> = {
   "/demo (loading)": () => <DemoPage />,
   "/demo/sign": () => <DemoSignClient />,
   "/connect": () => <ConnectClient />,
+  "/your-data": () => <YourDataPage />,
   "/extension/review": () => <ExtensionReviewClient />,
 };
 const levels = (root: ParentNode) => [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((h) => Number(h.tagName[1]));

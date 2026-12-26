@@ -117,7 +117,8 @@ describe("RPC circuit breaker (plan A3-11)", () => {
 
   it("a heavy query a caller can steer cannot switch a provider off for everyone: its timeouts and 5xx never count", async () => {
     const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
-    const heavy = (method: string) => rpcCall(method, ["x"], { retries: 0 });
+    // A method that carries an unsent transaction has no public fallback (audit 2026-12-25, AUD-02): it fails instead.
+    const heavy = (method: string) => rpcCall(method, ["x"], { retries: 0 }).catch(() => null);
     helius = timeout;
     // Every method whose parameters a caller chooses, the usually cheap ones too (getSignatureStatuses can search history).
     for (const method of ["simulateTransaction", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getProgramAccounts", "getSignatureStatuses", "getBalance", "getFeeForMessage", "isBlockhashValid"]) for (let i = 0; i < RPC_FAILURES_TO_OPEN; i++) await heavy(method);

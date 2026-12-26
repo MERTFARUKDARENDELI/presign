@@ -7,13 +7,17 @@ operator alert names the environment it came from (`Presign ERROR (staging): …
 | Environment | Vercel project | Deploys from | Network | `environment` in `/api/health` |
 |---|---|---|---|---|
 | Production, mainnet | `presign-app` | `main` | mainnet (`cluster: mainnet-beta`) | `production` |
-| Production, devnet | `presign-devnet` | `main` | devnet | `production` (`cluster: devnet`) |
+| Production, devnet | `presign-devnet` | `main` | devnet | `devnet` (derived from `SOLANA_CLUSTER`, nothing to set) |
 | Staging | `presign-staging` (to be created) | `staging` | devnet | `staging` (`PRESIGN_ENVIRONMENT=staging`) |
 | Preview | each project's previews | any branch or pull request | that project's | `preview` |
 | Development | none (`npm run dev`, tests) | the working tree | `.env.local` | `development` |
 
 Every deployment built for production behaves as production, previews and staging included: missing secrets make
 features refuse (fail closed); `environment` is for reporting and never relaxes a check.
+
+Search engines may list the mainnet production site only. Everywhere else each page carries `X-Robots-Tag: noindex`
+(`proxy.ts`) and `/sitemap.xml` is empty. `/robots.txt` blocks nothing, because a crawler has to read a page to see its
+`noindex`. The post-deploy check fails when a site has it the wrong way round.
 
 ## Secrets per environment
 

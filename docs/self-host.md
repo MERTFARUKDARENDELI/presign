@@ -36,6 +36,12 @@ Optional: AI explanations (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` with `GEMINI_PA
 (`PRESIGN_ALERT_WEBHOOK_URL`), the AI daily cap (`PRESIGN_AI_DAILY_LIMIT`). Check them with `GET /api/health`: it
 reports which features are configured, never a value.
 
+To keep data inside your network, set `SOLANA_DISABLE_PUBLIC_FALLBACK=true` (address lookups then never go to Solana's
+public endpoint) and `RUGCHECK_DISABLED=true` (token addresses are not sent to RugCheck; token checks are then
+incomplete), and leave the AI keys unset. The OtterSec check has no switch yet: when a transaction upgrades a program,
+that program's address is sent to `verify.osec.io`. Block that host at your firewall if you must: the check is then
+reported as unavailable.
+
 ## The browser extension against a self-hosted Presign
 
 The published extension trusts only Presign's own origins and the approval keys pinned in its build (plan A2-04). A

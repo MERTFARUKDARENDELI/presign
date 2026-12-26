@@ -94,6 +94,13 @@ export const DEMO_ITEM: NavItem = {
   wallet: "none",
 };
 
+/** What the hosted Presign does with a visitor's data. Linked from the footer and from where a transaction is pasted. */
+export const DATA_ITEM: NavItem = {
+  href: "/your-data",
+  label: "What happens to your data",
+  description: "What Presign reads, who else sees it, how long it stays, and what it cannot keep private.",
+};
+
 /** Direct links in the desktop header: the four starting points. Everything else is one menu away. */
 export const HEADER_LINKS: Array<{ href: string; label: string }> = [
   { href: "/transaction", label: "Check a transaction" },
@@ -104,7 +111,7 @@ export const HEADER_LINKS: Array<{ href: string; label: string }> = [
 
 /** Every distinct link in the architecture (page plus optional #section). */
 export function allNavHrefs(): string[] {
-  return [...new Set([...NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href)), DEMO_ITEM.href, ...HEADER_LINKS.map((l) => l.href)])];
+  return [...new Set([...NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href)), DEMO_ITEM.href, DATA_ITEM.href, ...HEADER_LINKS.map((l) => l.href)])];
 }
 
 /** True when `pathname` is the page `href` points to (ignoring its #section) or one of its subpages. */

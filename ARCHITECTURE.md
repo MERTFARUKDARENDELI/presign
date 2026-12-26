@@ -132,6 +132,7 @@ Phantom / Solflare / Backpack appear when installed; only Phantom has been exerc
 | `/` | `app/page.tsx` (+ `components/home/*`) | Product home: signing path, decision table, wallet start |
 | `/verify` | `app/verify/VerifyClient.tsx` | Squads proposal / multisig / guard inspection (Signer Brief, proposal report, guard views, policy card) |
 | `/transaction` | `app/transaction/TransactionClient.tsx` | Paste a serialized transaction or signature → decode, simulate, rules, sign panel |
+| `/your-data` | `app/your-data/page.tsx` | What happens to a visitor's data; each statement is tied to the code by `tests/security/your-data.test.tsx`. Not the legal notice |
 | `/case/drift` | `app/case/drift/page.tsx`, `DriftReplay.tsx` | Replay of Drift's 2026-04-01 approvals from real bytes (`lib/demo/drift.ts`) |
 | `/connect` | `app/connect/ConnectClient.tsx` | Secure Connect: context check → wallet picker → ownership signature |
 | `/demo`, `/demo/sign` | `app/demo/*` | Wallet-scanner demo; pre-sign review demo generating real SAFE / suspicious / HIGH / CRITICAL / invalid requests |

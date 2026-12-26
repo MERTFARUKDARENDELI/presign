@@ -32,6 +32,11 @@ const NOT_TRUE: Array<[RegExp, string]> = [
   [/\bno risk signal found by complete checks\b/i, "no_known_risk also covers informational LOW signals; it is not 'no signal'"],
   [/\bpresign (signs nothing|never signs(?! for)|never holds keys|holds no keys)\b/i, "Presign's own key signs the extension's approval confirmations (plan A2-04); it holds no wallet key and never signs for a wallet"],
   [/\beverything is read-only\b|\bpresign is read-only\b/i, "Presign relays signed transactions, asks for ownership signatures, holds extension requests and can send findings to an AI provider"],
+  // Audit 2026-12-25, plan 1.8 (what the site says about data is on /your-data):
+  [/\bend[- ]to[- ]end encrypt/i, "Presign's server reads the transaction to check it"],
+  [/\b(we|presign) (never|do not|don't|cannot|can't) sees? (your|the) (data|transactions?|wallet)/i, "Presign's server reads the transaction to check it"],
+  [/\b(we|presign) (never|do not|don't) shares? [^.\n]{0,40}\bthird[- ]part/i, "Helius, Vercel, Upstash and others receive parts of it"],
+  [/\b(KVKK|GDPR)[- ](compliant|compatible)\b|\bcompl(y|ies|iant) with (the )?(KVKK|GDPR)\b/i, "no lawyer has confirmed it, and the legal texts are drafts"],
 ];
 
 const SURFACES = /^(README\.md|extension\/README\.md|extension\/popup\.html|extension\/manifest\.json|app\/.*\.tsx|components\/.*\.tsx|lib\/brand\.ts|docs\/.*\.md)$/;
@@ -74,6 +79,10 @@ describe("Presign's own words make none of the claims the audit ruled out", () =
       "Watchtower sends real-time alerts.",
       "The review cannot be bypassed.",
       "With Presign you are safe.",
+      "Your transactions are end-to-end encrypted.",
+      "Presign never sees your data.",
+      "We do not share your data with third parties.",
+      "Presign is GDPR compliant.",
       "What Presign guarantees is the order and the input.",
       "Presign checked that your wallet signed exactly the reviewed bytes before the signature went back to the application.",
       "Every new multisig proposal, explained before anyone signs.",

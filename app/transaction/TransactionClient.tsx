@@ -19,6 +19,7 @@ import { keepInAddress, onPageLink } from "@/lib/client/page-link";
 import { currentStoredPolicy } from "@/lib/client/policy-store";
 import type { TeamPolicy } from "@/lib/policy/schema";
 import { api, ApiClientError } from "@/lib/client/api";
+import { DATA_ITEM } from "@/lib/navigation";
 import { MAX_TX_INPUT_LENGTH } from "@/lib/transaction/limits";
 import type { TransactionAnalysis } from "@/lib/transaction/types";
 import { isValidPublicKey, isValidSignature } from "@/lib/validation/schemas";
@@ -107,7 +108,7 @@ export default function TransactionClient() {
           </Button>
         </div>
         <PolicyEditor onApplied={() => input.trim() && analyze(input, wallet)} />
-        <p className="text-xs text-zinc-500">Never paste a private key or seed phrase anywhere. A transaction does not contain your keys.</p>
+        <p className="text-xs text-zinc-500">Never paste a private key or seed phrase anywhere. A transaction does not contain your keys. <a href={DATA_ITEM.href} className="text-brand-soft underline underline-offset-4">{DATA_ITEM.label}</a></p>
       </form>
 
       {error && <Notice tone="danger" title="The analysis did not finish.">{error}</Notice>}
