@@ -71,7 +71,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           </a>
           <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-6 sm:px-6">
             <SecurityHeader />
-            <main id="main" tabIndex={-1} className="flex flex-1 flex-col py-6 outline-none">{children}</main>
+            {/* At least a screen tall: the footer starts below the fold, so it cannot jump while a page loads its data. */}
+            <main id="main" tabIndex={-1} className="flex min-h-svh flex-1 flex-col py-6 outline-none">{children}</main>
             <SiteFooter />
           </div>
         </WalletProviders>

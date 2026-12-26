@@ -48,8 +48,8 @@ const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 async function reviewOf(payload: string, walletAddress: string): Promise<Review> {
   return JSON.parse(toJson(await analyzeSigning({ type: "TRANSACTION", payload, payloadEncoding: "base64", walletAddress }, SID))) as Review;
 }
-/** The card's own section (h4); the full report inside "Full decoded evidence" has its own panel (h3). */
-const tradeSection = () => screen.queryByRole("heading", { level: 4, name: /^Trading orders?$/ });
+/** The card's own section; the full report inside "Full decoded evidence" (a <details>) has its own panel. */
+const tradeSection = () => screen.queryAllByRole("heading", { level: 3, name: /^Trading orders?$/ }).find((h) => !h.closest("details")) ?? null;
 
 beforeEach(() => {
   resetReplayRegistry();

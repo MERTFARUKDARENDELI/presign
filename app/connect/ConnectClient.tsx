@@ -162,7 +162,7 @@ export default function ConnectClient() {
     <div className="mx-auto w-full max-w-2xl space-y-6">
       <div className="space-y-2">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Presign Secure Connect</p>
-        <h2 className="text-2xl font-bold">Before connecting your wallet, Presign checks the connection context.</h2>
+        <h1 className="text-2xl font-bold">Before connecting your wallet, Presign checks the connection context.</h1>
         <p className="text-sm text-zinc-400">Only your public address is used. Presign never asks for your seed phrase or private key, and it never signs for you.</p>
       </div>
 
@@ -182,11 +182,11 @@ export default function ConnectClient() {
         <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/40 p-5" aria-labelledby="target-app">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <h3 id="target-app" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Target application</h3>
+              <h2 id="target-app" className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Target application</h2>
               <p className="mt-1 text-sm text-zinc-100">{req?.targetName ? <>{req.targetName} <span className="text-xs text-zinc-500">(name as supplied by the request)</span></> : req?.targetOrigin ? "Unnamed application" : "Not provided"}</p>
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Domain</h3>
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Domain</h2>
               <p className="mt-1 flex flex-wrap items-center gap-2 font-mono text-sm text-zinc-100">{domain ? <>{domain.domain} <DomainStatusChip status={domain.status} /></> : <span className="font-sans text-zinc-400">Unknown / not provided</span>}</p>
             </div>
           </div>
@@ -209,7 +209,7 @@ export default function ConnectClient() {
 
       {state === "WALLET_CONNECTING" && (
         <section className="space-y-3 rounded-xl border border-zinc-800 p-5">
-          <h3 className="font-semibold">Choose your wallet</h3>
+          <h2 className="font-semibold">Choose your wallet</h2>
           <WalletPicker onChoose={() => setWalletError(null)} />
           {walletError && <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100" role="alert">The wallet did not connect: {walletError}. Nothing was shared. You can try again or choose another wallet.</p>}
           <div className="flex justify-end"><Button variant="outline" onClick={cancel}><X /> Cancel</Button></div>

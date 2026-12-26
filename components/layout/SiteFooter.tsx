@@ -33,7 +33,7 @@ export function SiteFooter() {
           </ul>
         </div>
       </nav>
-      <p className="mt-8 max-w-4xl text-xs leading-5 text-zinc-600">
+      <p className="mt-8 max-w-4xl text-xs leading-5 text-zinc-500">
         {BRAND.name} is open source (Apache-2.0) and runs on Solana. It never asks for private keys or seed phrases and never signs for you: your wallet does, after you decide. It relays only
         transactions your wallet signed after a {BRAND.name} review (or that it prepared for a cleanup or Guard action). Results are evidence-based signals, not guarantees.
       </p>

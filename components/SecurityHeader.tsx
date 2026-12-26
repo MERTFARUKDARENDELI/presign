@@ -18,8 +18,10 @@ export default function SecurityHeader() {
       <div className="flex items-center gap-3 lg:gap-6">
         <Link href="/" className="flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-brand" aria-label={`${BRAND.name} home`}>
           <Image src="/brand/presign-icon.png" alt="" width={40} height={40} priority className="size-9 sm:size-10" />
-          <div>
-            <h1 className="text-lg font-bold leading-tight">{BRAND.name}</h1>
+          {/* Below 360px the mark stands alone (the link is still named): the name would run into the wallet button.
+              Not a heading: each page titles itself with its own h1. */}
+          <div className="max-[360px]:hidden">
+            <p className="text-lg font-bold leading-tight">{BRAND.name}</p>
             <p className="hidden text-xs text-zinc-500 sm:block">{BRAND.tagline}</p>
           </div>
         </Link>

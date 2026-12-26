@@ -112,7 +112,7 @@ export default function ExtensionReviewClient() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
       <header className="space-y-2">
-        <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-violet-300"><Puzzle className="size-3.5" aria-hidden /> Presign extension · review before your wallet opens</p>
+        <h1 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-violet-300"><Puzzle className="size-3.5" aria-hidden /> Presign extension · review before your wallet opens</h1>
         {ticket && (
           <dl className="grid gap-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-zinc-500">Requested by</dt><dd className="font-mono text-zinc-100">{hostOf(ticket.origin)}</dd><dd className="text-[11px] text-zinc-500">Address observed by the extension in your browser, not stated by the site.</dd></div>
@@ -128,7 +128,7 @@ export default function ExtensionReviewClient() {
       {phase.kind === "loading" && (
         <ol className="space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-sm" aria-label="Analysis progress">
           {STEPS.map((s, i) => (
-            <li key={s} className={cn("flex items-center gap-2", i < phase.step ? "text-emerald-300" : i === phase.step ? "text-violet-200" : "text-zinc-600")}>
+            <li key={s} className={cn("flex items-center gap-2", i < phase.step ? "text-emerald-300" : i === phase.step ? "text-violet-200" : "text-zinc-500")}>
               {i < phase.step ? <CheckCircle2 className="size-4" aria-hidden /> : i === phase.step ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Circle className="size-4" aria-hidden />} {s}
             </li>
           ))}

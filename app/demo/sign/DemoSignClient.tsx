@@ -115,7 +115,7 @@ export default function DemoSignClient() {
       <div className="space-y-2">
         <Breadcrumb group="sign" />
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">Demo dApp · real signing requests</p>
-        <h2 className="text-2xl font-bold">Before you sign, Presign shows you what it does.</h2>
+        <h1 className="text-2xl font-bold">Before you sign, Presign shows you what it does.</h1>
         <p className="max-w-3xl text-sm text-zinc-400">
           Each button below makes this demo dApp ask your wallet to sign a real, unsigned request on {CLIENT_CLUSTER}. Presign analyzes the exact bytes with the same pipeline used everywhere else, then <strong className="text-zinc-200">you</strong> decide. Presign warns; the user decides — except when a request cannot be verified.
         </p>
@@ -157,7 +157,7 @@ export default function DemoSignClient() {
             const done = pipelineIndex > i || state === "SECURITY_REVIEW";
             const current = pipelineIndex === i;
             return (
-              <li key={p.label} className={cn("flex items-center gap-1", done ? "text-emerald-300" : current ? "text-violet-200" : "text-zinc-600")}>
+              <li key={p.label} className={cn("flex items-center gap-1", done ? "text-emerald-300" : current ? "text-violet-200" : "text-zinc-500")}>
                 {done ? <CheckCircle2 className="size-3.5" aria-hidden /> : current ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Circle className="size-3.5" aria-hidden />} {p.label}
               </li>
             );

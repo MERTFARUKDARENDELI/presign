@@ -51,7 +51,7 @@ export function PortfolioBar({ portfolio }: { portfolio: Record<RiskVerdict, num
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
         {ORDER.map((k) => (
-          <span key={k} className={cn(RISK_STYLES[k].text, portfolio[k] === 0 && "opacity-40")}>
+          <span key={k} className={portfolio[k] === 0 ? "text-zinc-500" : RISK_STYLES[k].text}>
             <span className={cn("mr-1 inline-block size-2 rounded-full", BAR[k])} />
             {k === "UNKNOWN" || k === "SAFE" ? RISK_STYLES[k].label : k}: {portfolio[k]}
           </span>

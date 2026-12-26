@@ -38,7 +38,7 @@ export default function DriftCasePage() {
       <header className="max-w-3xl">
         <div className="mb-3"><Breadcrumb group="multisig" /></div>
         <p className="text-sm font-semibold uppercase tracking-wider text-red-300">Case study · April 1, 2026</p>
-        <h2 className="mt-2 text-3xl font-bold sm:text-4xl">The Drift exploit, replayed</h2>
+        <h1 className="mt-2 text-3xl font-bold sm:text-4xl">The Drift exploit, replayed</h1>
         <p className="mt-4 text-zinc-400">
           About $285M was drained from the users of Drift Protocol, Solana&apos;s largest perpetuals exchange (Drift later put the loss at $295M). There was no contract bug and no
           private key was stolen. After a six-month social-engineering operation that, according to Drift, likely compromised two contributors&apos; devices, two of the five Security Council members
@@ -48,7 +48,7 @@ export default function DriftCasePage() {
       </header>
 
       <section aria-labelledby="timeline">
-        <h3 id="timeline" className="mb-4 text-sm font-semibold uppercase tracking-wider text-zinc-500">Timeline</h3>
+        <h2 id="timeline" className="mb-4 text-sm font-semibold uppercase tracking-wider text-zinc-500">Timeline</h2>
         <ol className="relative space-y-5 border-l border-zinc-800 pl-6">
           <li>
             <p className="text-sm text-zinc-500">Fall 2025 – March 2026 (per Drift)</p>
@@ -105,23 +105,23 @@ export default function DriftCasePage() {
       </section>
 
       <section aria-labelledby="lesson" className="max-w-3xl space-y-2 text-sm text-zinc-400">
-        <h3 id="lesson" className="text-sm font-semibold uppercase tracking-wider text-zinc-500">What was missing</h3>
+        <h2 id="lesson" className="text-sm font-semibold uppercase tracking-wider text-zinc-500">What was missing</h2>
         <p>
           A screen that says what a signature does, and a hand that can still say &quot;stop&quot;. The signers&apos; devices were compromised, so a warning on that same screen could
           have been faked too. That is why {"Presign"} sends the same brief to every signer&apos;s phone through Watchtower, shows the message hash to compare on a hardware wallet,
-          and why <a href="/docs#presign-guard" className="text-fuchsia-300 underline-offset-4 hover:underline">Presign Guard</a> makes critical actions wait for a veto by any
+          and why <a href="/docs#presign-guard" className="text-brand-soft underline underline-offset-4">Presign Guard</a> makes critical actions wait for a veto by any
           one guardian. We cannot say Presign would have stopped this attack; we can show what these bytes do.
         </p>
         <p>
           The trail was also public before the attack: the nonce accounts naming two council members as their authority were on chain {days(n1.blockTime, t1.blockTime)} days and{" "}
           {days(n2.blockTime, t2.blockTime)} day{days(n2.blockTime, t2.blockTime) === 1 ? "" : "s"} earlier, created by an address outside the council. Presign now flags any vote
-          that lands through a durable nonce, or through the programs replacing them (inspect <a href={`/verify#q=${DRIFT_MULTISIG}%20%237`} className="text-fuchsia-300 underline-offset-4 hover:underline">proposal #7</a>).
+          that lands through a durable nonce, or through the programs replacing them (inspect <a href={`/verify#q=${DRIFT_MULTISIG}%20%237`} className="text-brand-soft underline underline-offset-4">proposal #7</a>).
           Watching for new nonce accounts that name a member is on our roadmap: it needs a full transaction stream, because about 240 transactions per second touch durable nonces on mainnet.
         </p>
       </section>
 
       <section aria-labelledby="replay">
-        <h3 id="replay" className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">Run Presign on what they signed</h3>
+        <h2 id="replay" className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">Run Presign on what they signed</h2>
         <p className="mb-4 max-w-3xl text-sm text-zinc-400">
           Each button sends the exact message bytes that member signed (signatures removed) to the same analysis any signer would use. The multisig <Address value={DRIFT_MULTISIG} n={6} /> and Drift&apos;s
           IDL are read live from mainnet. The simulation fails today because those accounts have since changed — the verdict comes from the bytes themselves.
@@ -130,13 +130,13 @@ export default function DriftCasePage() {
       </section>
 
       <section aria-labelledby="sources" className="text-sm">
-        <h3 id="sources" className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">Sources</h3>
+        <h2 id="sources" className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-500">Sources</h2>
         <ul className="space-y-1">
           {SOURCES.map((s) => (
             <li key={s.href}><a href={s.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-200">{s.label} <ExternalLink className="size-3" aria-hidden /></a></li>
           ))}
         </ul>
-        <p className="mt-3 text-xs text-zinc-600">Transaction data is public mainnet data. Off-chain details (how signatures were obtained, the drain) are summarized from the reports above.</p>
+        <p className="mt-3 text-xs text-zinc-500">Transaction data is public mainnet data. Off-chain details (how signatures were obtained, the drain) are summarized from the reports above.</p>
       </section>
     </div>
   );

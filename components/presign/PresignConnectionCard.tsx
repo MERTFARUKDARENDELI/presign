@@ -38,9 +38,9 @@ export function PresignConnectionCard({ wallet, scan }: { wallet: string; scan: 
   return (
     <section className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 md:grid-cols-[1fr_1fr_1.4fr]" aria-label="Presign connection">
       <div className="space-y-1">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Wallet</h3>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Wallet</h2>
         <Address value={wallet} n={6} className="text-sm text-zinc-100" />
-        <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Connection</h3>
+        <h2 className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Connection</h2>
         {session === null ? (
           <p className="flex items-center gap-1.5 text-sm text-zinc-400"><CircleHelp className="size-4" aria-hidden /> Checking…</p>
         ) : verified ? (
@@ -50,17 +50,17 @@ export function PresignConnectionCard({ wallet, scan }: { wallet: string; scan: 
         )}
       </div>
       <div className="space-y-1">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Current wallet risk</h3>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Current wallet risk</h2>
         {risk ? (
           <div className="flex flex-wrap items-center gap-2"><RiskBadge level={risk.level} /> <StatusBadge status={risk.status} /></div>
         ) : (
           <p className="text-sm text-zinc-500">Scanning… (read-only, public address only)</p>
         )}
-        <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Security status</h3>
+        <h2 className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">Security status</h2>
         <p className="text-sm text-zinc-300">{verified ? "Signing requests can go through Presign's pre-sign review." : "Verify ownership to use Presign's pre-sign review."} <Link href="/demo/sign" className="text-violet-300 underline">Try it</Link></p>
       </div>
       <div className="space-y-1">
-        <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500"><History className="size-3.5" aria-hidden /> Recent security events (this tab)</h3>
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500"><History className="size-3.5" aria-hidden /> Recent security events (this tab)</h2>
         {events.length === 0 ? (
           <p className="text-sm text-zinc-500">No Presign decisions in this session yet.</p>
         ) : (

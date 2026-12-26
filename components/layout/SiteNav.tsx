@@ -134,7 +134,7 @@ export function SiteNav({ wallet }: { wallet: ReactNode }) {
           <div className="mt-6 flex flex-col gap-2 border-t border-zinc-800 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between">
             <p className="text-zinc-400">
               New here?{" "}
-              <Link href={DEMO_ITEM.href} onClick={() => setOpen(false)} className="text-brand-soft underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-brand">
+              <Link href={DEMO_ITEM.href} onClick={() => setOpen(false)} className="text-brand-soft underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-brand">
                 Take the guided demo
               </Link>{" "}
               with a sample wallet. No wallet needed.
