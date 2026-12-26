@@ -5,6 +5,11 @@
 //! it, and only then does the guard signer PDA — which holds the critical
 //! authorities — sign. Configuration changes follow the same path. See
 //! DESIGN.md for the threat model and invariants.
+//!
+//! Version 2: an action expires, a configuration change invalidates every action
+//! scheduled before it, and a closed action leaves its outcome on chain. The
+//! accounts have new names (`GuardV2`, `ActionV2`), so version 1 accounts are
+//! refused, never misread. Do not deploy this over version 1: see DESIGN.md.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
@@ -18,8 +23,10 @@ pub const SIGNER_SEED: &[u8] = b"signer";
 pub const ACTION_SEED: &[u8] = b"action";
 
 pub const MAX_GUARDIANS: usize = 10;
-pub const MIN_DELAY_SECONDS: u32 = 60;
+pub const MIN_DELAY_SECONDS: u32 = 60 * 60;
 pub const MAX_DELAY_SECONDS: u32 = 30 * 24 * 60 * 60;
+/// How long an action can be executed once its delay has passed. Later it has to be scheduled, and reviewed, again.
+pub const EXECUTION_WINDOW_SECONDS: i64 = 7 * 24 * 60 * 60;
 pub const MAX_INSTRUCTIONS: usize = 4;
 pub const MAX_ACCOUNTS_PER_INSTRUCTION: usize = 24;
 pub const MAX_DATA_LEN: usize = 900;
@@ -30,13 +37,14 @@ pub mod presign_guard {
     use super::*;
 
     pub fn create_guard(ctx: Context<CreateGuard>, config: GuardConfig) -> Result<()> {
-        config.validate()?;
+        config.validate(&ctx.accounts.guard.key(), &ctx.accounts.guard_signer.key())?;
         let guard = &mut ctx.accounts.guard;
         guard.create_key = ctx.accounts.create_key.key();
         guard.proposer = config.proposer;
         guard.guardians = config.guardians;
         guard.delay_seconds = config.delay_seconds;
         guard.action_count = 0;
+        guard.config_version = 0;
         guard.bump = ctx.bumps.guard;
         guard.signer_bump = ctx.bumps.guard_signer;
         emit!(GuardCreated {
@@ -66,7 +74,7 @@ pub mod presign_guard {
                 require!(ix.data.starts_with(update_config), GuardError::SelfCallNotAllowed);
                 // Exactly one valid config, no trailing bytes: what guardians review is what executes.
                 let config = GuardConfig::try_from_slice(&ix.data[update_config.len()..]).map_err(|_| GuardError::InvalidConfig)?;
-                config.validate()?;
+                config.validate(&ctx.accounts.guard.key(), &guard_signer)?;
             }
         }
 
@@ -79,6 +87,8 @@ pub mod presign_guard {
         action.rent_payer = ctx.accounts.payer.key();
         action.scheduled_at = now;
         action.eta = now.checked_add(i64::from(guard.delay_seconds)).ok_or(GuardError::Overflow)?;
+        action.expires_at = action.eta.checked_add(EXECUTION_WINDOW_SECONDS).ok_or(GuardError::Overflow)?;
+        action.config_version = guard.config_version;
         action.status = ActionStatus::Pending;
         action.vetoed_by = None;
         action.executed_at = 0;
@@ -87,7 +97,7 @@ pub mod presign_guard {
         action.bump = ctx.bumps.action;
         guard.action_count = guard.action_count.checked_add(1).ok_or(GuardError::Overflow)?;
 
-        emit!(ActionScheduled { guard: action.guard, action: action.key(), index: action.index, eta: action.eta, memo: action.memo.clone() });
+        emit!(ActionScheduled { guard: action.guard, action: action.key(), index: action.index, eta: action.eta, expires_at: action.expires_at, memo: action.memo.clone() });
         Ok(())
     }
 
@@ -102,6 +112,8 @@ pub mod presign_guard {
         // the current ones minus the vetoer (none added, so no replacing it with another
         // key). Removing several guardians, adding any, or bundling anything with it stays
         // vetoable by all of them; a sole guardian can therefore veto every config change.
+        // The exemption also needs two guardians to remain: with one of two offline, the other
+        // must be able to stop a proposer that removes it to be left without any veto.
         let update_config: &[u8] = &crate::instruction::UpdateConfig::DISCRIMINATOR[..];
         let instructions = &ctx.accounts.action.instructions;
         if let [ix] = instructions.as_slice() {
@@ -111,6 +123,7 @@ pub mod presign_guard {
                 let removes_only_vetoer = !new.guardians.contains(&guardian)
                     && new.proposer == guard.proposer
                     && new.delay_seconds >= guard.delay_seconds
+                    && new.guardians.len() >= 2
                     && new.guardians.len() + 1 == guard.guardians.len()
                     && new.guardians.iter().all(|g| guard.guardians.contains(g))
                     && guard.guardians.iter().all(|g| *g == guardian || new.guardians.contains(g));
@@ -133,7 +146,11 @@ pub mod presign_guard {
 
     pub fn execute<'info>(ctx: Context<'info, Execute<'info>>) -> Result<()> {
         let now = Clock::get()?.unix_timestamp;
-        require!(now >= ctx.accounts.action.eta, GuardError::TooEarly);
+        let action = &ctx.accounts.action;
+        require!(now >= action.eta, GuardError::TooEarly);
+        require!(now < action.expires_at, GuardError::ActionExpired);
+        // Reviewed under another proposer, guardian set or delay: it has to be scheduled again.
+        require!(action.config_version == ctx.accounts.guard.config_version, GuardError::ConfigChanged);
 
         // Mark executed before any cross-program call.
         let instructions = ctx.accounts.action.instructions.clone();
@@ -167,16 +184,44 @@ pub mod presign_guard {
     }
 
     pub fn update_config(ctx: Context<UpdateConfig>, config: GuardConfig) -> Result<()> {
-        config.validate()?;
+        config.validate(&ctx.accounts.guard.key(), &ctx.accounts.guard_signer.key())?;
         let guard = &mut ctx.accounts.guard;
         guard.proposer = config.proposer;
         guard.guardians = config.guardians;
         guard.delay_seconds = config.delay_seconds;
-        emit!(ConfigUpdated { guard: guard.key(), proposer: guard.proposer, guardians: guard.guardians.clone(), delay_seconds: guard.delay_seconds });
+        guard.config_version = guard.config_version.checked_add(1).ok_or(GuardError::Overflow)?;
+        emit!(ConfigUpdated {
+            guard: guard.key(),
+            proposer: guard.proposer,
+            guardians: guard.guardians.clone(),
+            delay_seconds: guard.delay_seconds,
+            config_version: guard.config_version,
+        });
         Ok(())
     }
 
-    pub fn close_action(_ctx: Context<CloseAction>) -> Result<()> {
+    /// Anyone may close an action that is finished or can no longer execute. The account stays as a
+    /// small record of the outcome; only the memo, the instructions and their rent are released.
+    pub fn close_action(ctx: Context<CloseAction>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let config_version = ctx.accounts.guard.config_version;
+        let action = &mut ctx.accounts.action;
+        // A scheduled action has at least one instruction; only a record has none.
+        require!(!action.instructions.is_empty(), GuardError::AlreadyClosed);
+        if action.status == ActionStatus::Pending {
+            require!(now >= action.expires_at || action.config_version != config_version, GuardError::StillPending);
+            action.status = ActionStatus::Expired;
+        }
+        action.instructions = Vec::new();
+        action.memo = String::new();
+
+        let space = Action::space(&[], "");
+        let info = action.to_account_info();
+        info.resize(space)?;
+        let refund = info.lamports().saturating_sub(Rent::get()?.minimum_balance(space));
+        action.sub_lamports(refund)?;
+        ctx.accounts.rent_payer.add_lamports(refund)?;
+        emit!(ActionClosed { guard: action.guard, action: action.key(), index: action.index, status: action.status });
         Ok(())
     }
 }
@@ -189,7 +234,7 @@ fn find_account<'info>(accounts: &[AccountInfo<'info>], key: &Pubkey) -> Result<
 
 #[account]
 #[derive(InitSpace)]
-pub struct Guard {
+pub struct GuardV2 {
     pub create_key: Pubkey,
     /// The only key that can schedule (the multisig vault).
     pub proposer: Pubkey,
@@ -198,6 +243,8 @@ pub struct Guard {
     pub guardians: Vec<Pubkey>,
     pub delay_seconds: u32,
     pub action_count: u64,
+    /// Goes up with every configuration change; an action executes only under the version it was scheduled with.
+    pub config_version: u64,
     pub bump: u8,
     pub signer_bump: u8,
 }
@@ -207,13 +254,17 @@ pub fn guard_signer_address(guard: &Pubkey, signer_bump: u8, program_id: &Pubkey
 }
 
 #[account]
-pub struct Action {
+pub struct ActionV2 {
     pub guard: Pubkey,
     pub index: u64,
     pub proposer: Pubkey,
     pub rent_payer: Pubkey,
     pub scheduled_at: i64,
     pub eta: i64,
+    /// Never executes from this moment on.
+    pub expires_at: i64,
+    /// The guard's `config_version` when this was scheduled.
+    pub config_version: u64,
     pub status: ActionStatus,
     pub vetoed_by: Option<Pubkey>,
     pub executed_at: i64,
@@ -222,10 +273,13 @@ pub struct Action {
     pub bump: u8,
 }
 
-impl Action {
+pub type Guard = GuardV2;
+pub type Action = ActionV2;
+
+impl ActionV2 {
     pub fn space(instructions: &[GuardInstruction], memo: &str) -> usize {
         let ixs: usize = instructions.iter().map(|ix| 32 + 4 + ix.accounts.len() * GuardAccountMeta::SIZE + 4 + ix.data.len()).sum();
-        8 + 32 + 8 + 32 + 32 + 8 + 8 + 1 + (1 + 32) + 8 + (4 + memo.len()) + (4 + ixs) + 1
+        8 + 32 + 8 + 32 + 32 + 8 + 8 + 8 + 8 + 1 + (1 + 32) + 8 + (4 + memo.len()) + (4 + ixs) + 1
     }
 }
 
@@ -235,6 +289,8 @@ pub enum ActionStatus {
     Executed,
     Vetoed,
     Cancelled,
+    /// Never executed and no longer can: its window passed or the configuration changed. Written by `close_action`.
+    Expired,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
@@ -263,11 +319,16 @@ pub struct GuardConfig {
 }
 
 impl GuardConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, guard: &Pubkey, guard_signer: &Pubkey) -> Result<()> {
         require!(!self.guardians.is_empty() && self.guardians.len() <= MAX_GUARDIANS, GuardError::InvalidGuardians);
         for (i, g) in self.guardians.iter().enumerate() {
             require!(!self.guardians[..i].contains(g), GuardError::DuplicateGuardian);
         }
+        // Keys nobody can sign with: such a proposer freezes the guard, such a guardian is a veto that does not exist.
+        for key in [&Pubkey::default(), guard, guard_signer] {
+            require!(self.proposer != *key && !self.guardians.contains(key), GuardError::UnusableKey);
+        }
+        require!(!self.guardians.contains(&self.proposer), GuardError::ProposerIsGuardian);
         require!((MIN_DELAY_SECONDS..=MAX_DELAY_SECONDS).contains(&self.delay_seconds), GuardError::InvalidDelay);
         Ok(())
     }
@@ -349,12 +410,10 @@ pub struct CloseAction<'info> {
     #[account(
         mut,
         has_one = guard,
-        has_one = rent_payer,
-        close = rent_payer,
-        constraint = action.status != ActionStatus::Pending @ GuardError::StillPending
+        has_one = rent_payer
     )]
     pub action: Account<'info, Action>,
-    /// CHECK: receives the rent; must be the account that paid it (has_one).
+    /// CHECK: receives the released rent; must be the account that paid it (has_one).
     #[account(mut)]
     pub rent_payer: UncheckedAccount<'info>,
 }
@@ -376,6 +435,7 @@ pub struct ActionScheduled {
     pub action: Pubkey,
     pub index: u64,
     pub eta: i64,
+    pub expires_at: i64,
     pub memo: String,
 }
 
@@ -402,11 +462,20 @@ pub struct ActionExecuted {
 }
 
 #[event]
+pub struct ActionClosed {
+    pub guard: Pubkey,
+    pub action: Pubkey,
+    pub index: u64,
+    pub status: ActionStatus,
+}
+
+#[event]
 pub struct ConfigUpdated {
     pub guard: Pubkey,
     pub proposer: Pubkey,
     pub guardians: Vec<Pubkey>,
     pub delay_seconds: u32,
+    pub config_version: u64,
 }
 
 // ---------------------------------------------------------------- errors
@@ -419,7 +488,7 @@ pub enum GuardError {
     NotGuardian,
     #[msg("The action is not pending")]
     NotPending,
-    #[msg("The action is still pending")]
+    #[msg("The action is still pending and can still execute")]
     StillPending,
     #[msg("The delay has not passed yet")]
     TooEarly,
@@ -441,7 +510,7 @@ pub enum GuardError {
     InvalidGuardians,
     #[msg("Duplicate guardian")]
     DuplicateGuardian,
-    #[msg("Delay must be between 60 seconds and 30 days")]
+    #[msg("Delay must be between 1 hour and 30 days")]
     InvalidDelay,
     #[msg("Invalid configuration data")]
     InvalidConfig,
@@ -451,4 +520,14 @@ pub enum GuardError {
     InvalidSigner,
     #[msg("Arithmetic overflow")]
     Overflow,
+    #[msg("The execution window has passed; schedule the action again")]
+    ActionExpired,
+    #[msg("The guard's configuration changed after this was scheduled; schedule the action again")]
+    ConfigChanged,
+    #[msg("The zero key, the guard and its signer cannot be the proposer or a guardian")]
+    UnusableKey,
+    #[msg("The proposer cannot be a guardian")]
+    ProposerIsGuardian,
+    #[msg("The action is already closed; only its record is left")]
+    AlreadyClosed,
 }

@@ -352,7 +352,9 @@ public key in `extension/src/lib/approval-keys.ts`. Build: `npm run build:extens
 
 Source `guard/programs/presign-guard/src/lib.rs` (Anchor), design `guard/DESIGN.md`, IDL `guard/idl/presign_guard.json`.
 Program id `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (`declare_id!`, `Anchor.toml` devnet + localnet).
-**Deployed on devnet only, unaudited.**
+**Deployed on devnet only, unaudited.** The source is version 2 and is not deployed; devnet runs version 1 (IDL
+`guard/idl/presign_guard_v1.json`). `lib/guard/` reads both. Differences and deployment rules: "Version 2" in
+`guard/DESIGN.md`. The tables below describe version 2.
 
 Purpose: critical authorities (protocol admin, program upgrade authority, mint / freeze authority) are handed to a
 Guard PDA. Using them requires scheduling an action that waits a fixed delay, during which **any single guardian
@@ -360,27 +362,27 @@ can veto**. The multisig keeps its routine authorities and stays fast.
 
 | Account | Seeds | Fields |
 |---|---|---|
-| `Guard` | `["guard", create_key]` | `create_key`, `proposer` (the Squads vault), `guardians` (1–10), `delay_seconds`, `action_count`, bumps |
+| `GuardV2` | `["guard", create_key]` | `create_key`, `proposer` (the Squads vault), `guardians` (1–10), `delay_seconds`, `action_count`, `config_version`, bumps |
 | Guard signer (PDA, no data) | `["signer", guard]` | Holds the critical authorities; signs only inside `execute` |
-| `Action` | `["action", guard, index u64 LE]` | `guard`, `index`, `proposer`, `rent_payer`, `scheduled_at`, `eta`, `status` (Pending / Executed / Vetoed / Cancelled), `vetoed_by`, `executed_at`, `memo` (≤ 128 B), `instructions` (≤ 4 × {program id, account metas, data}) |
+| `ActionV2` | `["action", guard, index u64 LE]` | `guard`, `index`, `proposer`, `rent_payer`, `scheduled_at`, `eta`, `expires_at`, `config_version`, `status` (Pending / Executed / Vetoed / Cancelled / Expired), `vetoed_by`, `executed_at`, `memo` (≤ 128 B), `instructions` (≤ 4 × {program id, account metas, data}) |
 
 | Instruction | Who signs | Effect |
 |---|---|---|
-| `create_guard(config)` | create key, payer | New guard; delay 60 s – 30 days |
-| `schedule(instructions, memo)` | proposer | Pending action, `eta = now + delay` |
+| `create_guard(config)` | create key, payer | New guard; delay 1 hour – 30 days |
+| `schedule(instructions, memo)` | proposer | Pending action, `eta = now + delay`, expires 7 days later |
 | `veto()` | any guardian | Pending → Vetoed (until executed, also after `eta`) |
 | `cancel()` | proposer | Pending → Cancelled |
-| `execute()` | anyone | Pending and `now ≥ eta` → Executed (status written **before** the CPIs), each instruction invoked with the guard signer's seeds |
-| `update_config(config)` | guard signer only | New proposer / guardians / delay; reachable only through a scheduled, delayed, vetoable action |
-| `close_action()` | anyone | Closes a finished action; rent only to its payer |
+| `execute()` | anyone | Pending, `eta ≤ now < expires_at` and configuration unchanged → Executed (status written **before** the CPIs), each instruction invoked with the guard signer's seeds |
+| `update_config(config)` | guard signer only | New proposer / guardians / delay, which invalidates every older action; reachable only through a scheduled, delayed, vetoable action |
+| `close_action()` | anyone | Finished or no longer executable: releases contents and rent (only to its payer), keeps the outcome |
 
-Security mechanisms (invariants, each covered by one of the 11 LiteSVM tests in `tests/guard.rs`): the guard signer
+Security mechanisms (invariants, each covered by one of the 18 LiteSVM tests in `tests/guard.rs`): the guard signer
 signs only in `execute` for a Pending, past-eta, never vetoed/cancelled action; a scheduled instruction may require
 exactly one signer, the guard signer (no smuggled authority); the only self-call allowed is `update_config`; a
 guardian cannot veto only the action that removes exactly itself and nothing else (no key added, delay not
-shortened, same proposer); bounds ≤ 4 instructions, ≤ 24 accounts each, ≤ 900 data bytes, ≤ 10 guardians;
+shortened, same proposer, two guardians remain); bounds ≤ 4 instructions, ≤ 24 accounts each, ≤ 900 data bytes, ≤ 10 guardians;
 `overflow-checks = true`. Events: `GuardCreated`, `ActionScheduled`, `ActionVetoed`, `ActionCancelled`,
-`ActionExecuted`, `ConfigUpdated`. Errors: `GuardError` (NotProposer, NotGuardian, NotPending, …).
+`ActionExecuted`, `ActionClosed`, `ConfigUpdated`. Errors: `GuardError` (NotProposer, NotGuardian, NotPending, …).
 
 Devnet state: demo multisig `4o3HbAWnHJXQQhvd5uzsAv4uGwCMKKMWu532m9WFJUyo`, guard
 `6f39E3LLfii5twDt9QAyHYu3jpiUBfbJUEGyh2bay3Gs` (10-minute delay), demo token
@@ -389,9 +391,8 @@ end to end (`docs/guides/devnet-demo.md`, `scripts/devnet/guard-demo.ts`).
 
 **Known gap:** the deployed devnet binary predates the 2026-10-18 tightening of the veto rule (invariant 4): on it a
 compromised proposer can swap a guardian for its own key without that guardian being able to veto (on a
-single-guardian guard nobody can). Upgrading it needs the owner's approval. Before mainnet (plan stage A15): raise
-`MIN_DELAY_SECONDS` (60 s is for the demo; Presign flags `GUARD_SHORT_DELAY` under one hour), decide how outcomes
-survive `close_action`, independent audit, sBPFv3 build (A5-05).
+single-guardian guard nobody can). Upgrading it needs the owner's approval. Before mainnet (plan stage A15):
+release version 2, independent audit, sBPFv3 build (A5-05).
 
 TypeScript side: `lib/guard/codec.ts` (instruction / account codec, IDL-checked), `analyze.ts` (decode scheduled
 instructions and classify them like immediate ones; one level lower only when delay and veto are verified
@@ -554,6 +555,6 @@ Most critical functions (change only with tests and the matching skill loaded):
 - Drift fixtures are real mainnet bytes; Squads and Guard discriminators are recomputed from names in tests.
 - Extension e2e in real Chrome (`scripts/extension-e2e.mjs`, isolated by `scripts/e2e/local.mjs` with a mock RPC and
   fake wallets): 96/96 checks locally on 2026-12-01; a CI job runs it headless.
-- Guard: 11 LiteSVM tests (`cargo test -p presign-guard`), IDL checked against the TS codec.
+- Guard: 18 LiteSVM tests (`cargo test -p presign-guard`), IDL checked against the TS codec.
 - Mutation testing (Stryker, `npm run test:mutation`, not in CI) over `lib/security/**` and `lib/agent/gate.ts`;
   property tests (fast-check), e.g. on the CPI call tree.

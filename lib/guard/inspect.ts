@@ -6,7 +6,7 @@ import { rpcCall } from "@/lib/solana/client";
 import { getCluster } from "@/lib/solana/config";
 import { hex } from "@/lib/squads/borsh";
 import { analyzeScheduledInstructions, fetchGuardProgramAccount, loadGuard } from "./analyze";
-import { decodeActionAccount, decodeGuardAccount } from "./codec";
+import { decodeActionAccount, decodeGuardAccount, neverExecutes } from "./codec";
 import { actionPda, GUARD_ACCOUNT_DISCRIMINATOR, guardProgramId, guardSignerPda } from "./constants";
 import type { GuardActionInspection, GuardActionSummary, GuardOverview } from "./types";
 
@@ -23,6 +23,7 @@ export async function inspectGuard(guard: string): Promise<GuardOverview> {
   const indexes: bigint[] = [];
   for (let i = count - 1n; i >= 0n && indexes.length < GUARD_OVERVIEW_LIMIT; i--) indexes.push(i);
   const addresses = indexes.map((i) => actionPda(programId, guard, i));
+  const now = BigInt(Math.floor(Date.now() / 1000));
   const actions: GuardActionSummary[] = [];
   const closedActions: string[] = [];
   if (addresses.length) {
@@ -33,7 +34,7 @@ export async function inspectGuard(guard: string): Promise<GuardOverview> {
       if (v.owner !== programId) return;
       try {
         const a = decodeActionAccount(Uint8Array.from(Buffer.from(v.data[0], "base64")));
-        actions.push({ address: addresses[i], index: a.index, status: a.status, scheduledAt: a.scheduledAt, eta: a.eta, memo: a.memo, vetoedBy: a.vetoedBy, instructions: a.instructions.length });
+        actions.push({ address: addresses[i], index: a.index, status: a.status, scheduledAt: a.scheduledAt, eta: a.eta, neverExecutes: neverExecutes(a, loaded.account, now), memo: a.memo, vetoedBy: a.vetoedBy, instructions: a.instructions.length });
       } catch {
         // unreadable actions are not listed
       }
@@ -58,15 +59,16 @@ export async function inspectGuardAction(address: string, data?: Uint8Array): Pr
   const controlled = new Set([action.guard, guardSigner, ...(loaded.account ? [loaded.account.proposer] : [])]);
   const scheduled = await analyzeScheduledInstructions(action.guard, action.instructions, action.memo, `action #${action.index}`, controlled, new Set());
   const now = BigInt(Math.floor(Date.now() / 1000));
-  const risk = evaluateGuardAction(scheduled, action, now);
-  return { programId, guard: action.guard, guardSigner, guardAccount: loaded.account, address, action, scheduled, risk, gate: gateFor(risk.level, risk.status, risk.signals), now: now.toString(), cluster: getCluster(), inspectedAt: new Date().toISOString() };
+  const dead = neverExecutes(action, loaded.account, now);
+  const risk = evaluateGuardAction(scheduled, action, now, dead);
+  return { programId, guard: action.guard, guardSigner, guardAccount: loaded.account, address, action, scheduled, neverExecutes: dead, risk, gate: gateFor(risk.level, risk.status, risk.signals), now: now.toString(), cluster: getCluster(), inspectedAt: new Date().toISOString() };
 }
 
 /** Recognizes a Guard or Action account by discriminator; null when it is neither. */
 export function guardAccountKind(data: Uint8Array): "guard" | "action" | null {
   if (data.length < 8) return null;
   const d = hex(data.subarray(0, 8));
-  if (d === GUARD_ACCOUNT_DISCRIMINATOR.Guard) {
+  if (d === GUARD_ACCOUNT_DISCRIMINATOR.Guard || d === GUARD_ACCOUNT_DISCRIMINATOR.GuardV2) {
     try {
       decodeGuardAccount(data);
       return "guard";
@@ -74,5 +76,5 @@ export function guardAccountKind(data: Uint8Array): "guard" | "action" | null {
       return null;
     }
   }
-  return d === GUARD_ACCOUNT_DISCRIMINATOR.Action ? "action" : null;
+  return d === GUARD_ACCOUNT_DISCRIMINATOR.Action || d === GUARD_ACCOUNT_DISCRIMINATOR.ActionV2 ? "action" : null;
 }

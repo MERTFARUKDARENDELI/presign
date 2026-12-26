@@ -5,7 +5,8 @@ import { GUARD_ACCOUNT_DISCRIMINATOR, GUARD_IX_DISCRIMINATOR, guardSignerPda, ty
 /**
  * Borsh codec for Presign Guard accounts and instructions. Layouts mirror
  * guard/programs/presign-guard/src/lib.rs field by field; decoding is bounds
- * checked and never guesses.
+ * checked and never guesses. Accounts of version 1 (devnet) and version 2 are
+ * read, told apart by their discriminator; the instructions are the same.
  */
 
 export interface GuardAccountMetaData {
@@ -26,27 +27,38 @@ export interface GuardConfigData {
   delaySeconds: number;
 }
 
+export type GuardVersion = 1 | 2;
+
 export interface GuardAccountData extends GuardConfigData {
+  version: GuardVersion;
   createKey: string;
   actionCount: string;
+  /** Goes up with every configuration change; null in version 1. */
+  configVersion: string | null;
   bump: number;
   signerBump: number;
 }
 
-export type ActionStatusName = "Pending" | "Executed" | "Vetoed" | "Cancelled";
-const STATUSES: ActionStatusName[] = ["Pending", "Executed", "Vetoed", "Cancelled"];
+export type ActionStatusName = "Pending" | "Executed" | "Vetoed" | "Cancelled" | "Expired";
+const STATUSES: ActionStatusName[] = ["Pending", "Executed", "Vetoed", "Cancelled", "Expired"];
 
 export interface ActionAccountData {
+  version: GuardVersion;
   guard: string;
   index: string;
   proposer: string;
   rentPayer: string;
   scheduledAt: string;
   eta: string;
+  /** Never executes from this moment on; null in version 1, where an action does not expire. */
+  expiresAt: string | null;
+  /** The guard's configuration version it was scheduled under; null in version 1. */
+  configVersion: string | null;
   status: ActionStatusName;
   vetoedBy: string | null;
   executedAt: string;
   memo: string;
+  /** Empty once a version 2 action is closed: the account then only records the outcome. */
   instructions: GuardInstructionData[];
 }
 
@@ -60,33 +72,58 @@ function readConfig(r: BorshReader): GuardConfigData {
   return { proposer: r.pubkey(), guardians: r.vec(() => r.pubkey()), delaySeconds: r.u32() };
 }
 
-function expect(data: Uint8Array, disc: string, name: string): BorshReader {
-  if (data.length < 8 || hex(data.subarray(0, 8)) !== disc) throw new TypeError(`Not a Guard ${name} account`);
-  return new BorshReader(data.subarray(8));
+function open(data: Uint8Array, name: "Guard" | "Action"): { r: BorshReader; version: GuardVersion } {
+  const disc = data.length < 8 ? "" : hex(data.subarray(0, 8));
+  const version = disc === GUARD_ACCOUNT_DISCRIMINATOR[name] ? 1 : disc === GUARD_ACCOUNT_DISCRIMINATOR[`${name}V2`] ? 2 : null;
+  if (version === null) throw new TypeError(`Not a Guard ${name} account`);
+  return { r: new BorshReader(data.subarray(8)), version };
 }
 
 export function decodeGuardAccount(data: Uint8Array): GuardAccountData {
-  const r = expect(data, GUARD_ACCOUNT_DISCRIMINATOR.Guard, "Guard");
+  const { r, version } = open(data, "Guard");
   const createKey = r.pubkey();
   const config = readConfig(r);
-  return { createKey, ...config, actionCount: r.u64().toString(), bump: r.u8(), signerBump: r.u8() };
+  const actionCount = r.u64().toString();
+  const configVersion = version === 2 ? r.u64().toString() : null;
+  return { version, createKey, ...config, actionCount, configVersion, bump: r.u8(), signerBump: r.u8() };
 }
 
 export function decodeActionAccount(data: Uint8Array): ActionAccountData {
-  const r = expect(data, GUARD_ACCOUNT_DISCRIMINATOR.Action, "Action");
+  const { r, version } = open(data, "Action");
   const guard = r.pubkey();
   const index = r.u64().toString();
   const proposer = r.pubkey();
   const rentPayer = r.pubkey();
   const scheduledAt = r.i64().toString();
   const eta = r.i64().toString();
+  const expiresAt = version === 2 ? r.i64().toString() : null;
+  const configVersion = version === 2 ? r.u64().toString() : null;
   const s = r.u8();
   const status = STATUSES[s];
-  if (!status) throw new RangeError(`Unknown action status ${s}`);
+  if (!status || (status === "Expired" && version === 1)) throw new RangeError(`Unknown action status ${s}`);
   const vetoedBy = r.option(() => r.pubkey());
   const executedAt = r.i64().toString();
   const memo = r.string().slice(0, 128);
-  return { guard, index, proposer, rentPayer, scheduledAt, eta, status, vetoedBy, executedAt, memo, instructions: r.vec(() => readInstruction(r)) };
+  return { version, guard, index, proposer, rentPayer, scheduledAt, eta, expiresAt, configVersion, status, vetoedBy, executedAt, memo, instructions: r.vec(() => readInstruction(r)) };
+}
+
+export type NeverExecutes = "expired" | "config-changed";
+
+/**
+ * How long after `expiresAt` Presign still treats an action as executable: the chain's clock can run behind the
+ * server's, and a guardian must not be told that a veto is unnecessary while the program would still execute.
+ */
+export const EXPIRY_MARGIN_SECONDS = 3_600n;
+
+/**
+ * Why a pending action can no longer execute; null while it can, or when that is not known (guard not loaded).
+ * Configuration versions only go up, so an action that was left behind stays behind.
+ */
+export function neverExecutes(action: Pick<ActionAccountData, "status" | "expiresAt" | "configVersion">, guard: Pick<GuardAccountData, "configVersion"> | null, nowSeconds: bigint, marginSeconds: bigint = EXPIRY_MARGIN_SECONDS): NeverExecutes | null {
+  if (action.status !== "Pending") return null;
+  if (action.configVersion !== null && guard?.configVersion != null && action.configVersion !== guard.configVersion) return "config-changed";
+  if (action.expiresAt !== null && nowSeconds >= BigInt(action.expiresAt) + marginSeconds) return "expired";
+  return null;
 }
 
 export type GuardIx =

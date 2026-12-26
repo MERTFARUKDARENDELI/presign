@@ -1,11 +1,10 @@
 import "server-only";
-import bs58 from "bs58";
 import { logger } from "@/lib/api/logger";
 import { TtlCache } from "@/lib/cache";
 import type { PrivilegedAction } from "@/lib/multisig/types";
 import { rpcCall } from "@/lib/solana/client";
 import { decodeGuardAccount } from "./codec";
-import { GUARD_ACCOUNT_DISCRIMINATOR, guardProgramId, guardSignerPda } from "./constants";
+import { guardProgramId, guardSignerPda } from "./constants";
 
 /**
  * Handing an authority to a Presign Guard whose proposer is this multisig's
@@ -14,7 +13,7 @@ import { GUARD_ACCOUNT_DISCRIMINATOR, guardProgramId, guardSignerPda } from "./c
  * guard proposed by anyone else stays "outside".
  */
 
-/** Offset of `proposer` in a Guard account: discriminator (8) + create_key (32). */
+/** Offset of `proposer` in a Guard account of either version: discriminator (8) + create_key (32). */
 export const GUARD_PROPOSER_OFFSET = 40;
 
 export interface GuardHolder {
@@ -41,7 +40,8 @@ export async function guardsProposedBy(proposer: string): Promise<GuardHolder[] 
         {
           encoding: "base64",
           commitment: "confirmed",
-          filters: [{ memcmp: { offset: 0, bytes: bs58.encode(Buffer.from(GUARD_ACCOUNT_DISCRIMINATOR.Guard, "hex")) } }, { memcmp: { offset: GUARD_PROPOSER_OFFSET, bytes: proposer } }],
+          // Both account versions; the decoder below refuses anything that is not a Guard account.
+          filters: [{ memcmp: { offset: GUARD_PROPOSER_OFFSET, bytes: proposer } }],
         },
       ]);
       const out: GuardHolder[] = [];

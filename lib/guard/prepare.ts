@@ -7,7 +7,7 @@ import { rpcCall } from "@/lib/solana/client";
 import { messageHashOfTx, verifyTransactionSignatures } from "@/lib/wallet/signing";
 import { bytesToBase64 } from "@/lib/transaction/input";
 import { fetchGuardProgramAccount, loadGuard } from "./analyze";
-import { decodeActionAccount, decodeGuardInstruction, executeInstruction, vetoInstruction, type ActionAccountData, type GuardAccountData } from "./codec";
+import { decodeActionAccount, decodeGuardInstruction, executeInstruction, neverExecutes, vetoInstruction, type ActionAccountData, type GuardAccountData } from "./codec";
 import { guardProgramId } from "./constants";
 
 /**
@@ -75,7 +75,7 @@ export async function verifyPreparedForSubmit(preparedToken: string, signedTrans
 /**
  * Mirrors the program's veto rule: a guardian cannot veto an action whose single instruction is an update_config
  * that removes that guardian and weakens nothing else (same proposer, delay not shortened, the new guardians exactly
- * the current ones minus that guardian — none added).
+ * the current ones minus that guardian — none added). Version 2 adds that two guardians must remain.
  */
 export function removesOnlyGuardian(action: ActionAccountData, guard: GuardAccountData, guardian: string, programId: string): boolean {
   if (action.instructions.length !== 1) return false;
@@ -88,6 +88,7 @@ export function removesOnlyGuardian(action: ActionAccountData, guard: GuardAccou
     !next.guardians.includes(guardian) &&
     next.proposer === guard.proposer &&
     next.delaySeconds >= guard.delaySeconds &&
+    (guard.version === 1 || next.guardians.length >= 2) &&
     next.guardians.length + 1 === guard.guardians.length &&
     next.guardians.every((k) => guard.guardians.includes(k)) &&
     guard.guardians.every((k) => k === guardian || next.guardians.includes(k))
@@ -121,6 +122,12 @@ export async function prepareGuardTransaction(kind: "veto" | "execute", actionAd
     summary = `Veto action #${action.index} of guard ${action.guard}. It will never execute.`;
   } else {
     if (now < BigInt(action.eta)) throw new AppError("INVALID_INPUT", "The delay has not passed yet; this action cannot be executed.");
+    if (action.version === 2) {
+      const guard = await loadGuard(action.guard);
+      if (!guard.account) throw new AppError("RPC_ERROR", "The guard account could not be loaded.");
+      const dead = neverExecutes(action, guard.account, now, 0n);
+      if (dead) throw new AppError("INVALID_INPUT", `${dead === "expired" ? "The time to execute this action has passed" : "The guard's configuration changed after this action was scheduled"}; the program refuses it. It has to be scheduled again.`);
+    }
     ix = executeInstruction(programId, { guard: action.guard, action: { ...action, address: actionAddress } });
     summary = `Execute action #${action.index} of guard ${action.guard} (${action.instructions.length} instruction(s)).`;
   }

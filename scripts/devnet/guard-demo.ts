@@ -17,7 +17,7 @@
  * Run inside WSL/Linux (devnet must be reachable):
  *   node --experimental-transform-types --import ./scripts/devnet/register.mjs scripts/devnet/guard-demo.ts <step>
  * Env: SOLANA_RPC_URL (default devnet), GUARD_PROGRAM_ID (default guard/Anchor.toml's),
- * PRESIGN_PUBLIC_URL (for links), GUARD_DELAY_SECONDS (default 600), DEMO_PAYER (keypair file),
+ * PRESIGN_PUBLIC_URL (for links), GUARD_DELAY_SECONDS (default 600; version 2 refuses less than 3600), DEMO_PAYER (keypair file),
  * PRESIGN_DEMO_DIR (keys and state; default ~/.presign-demo — use another one for a local-validator rehearsal).
  * Keys and state stay in ~/.presign-demo, never in the repository. Devnet only.
  */

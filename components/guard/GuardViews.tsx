@@ -37,7 +37,10 @@ export function GuardActionReport({ inspection, onChanged }: { inspection: Guard
   const now = useNow();
   const { action, risk, scheduled } = inspection;
   const eta = Number(action.eta);
-  const pending = action.status === "Pending";
+  const dead = inspection.neverExecutes ?? null;
+  const pending = action.status === "Pending" && !dead;
+  // Version 2 keeps the outcome of a closed action and drops its instructions.
+  const closed = action.instructions.length === 0;
   return (
     <div className="space-y-4">
       <section className={cn("rounded-2xl border bg-zinc-900/60 p-5", risk.level === "CRITICAL" ? "border-red-500/50" : "border-sky-500/30")}>
@@ -47,16 +50,17 @@ export function GuardActionReport({ inspection, onChanged }: { inspection: Guard
           <StatusBadge status={risk.status} />
         </div>
         <h2 className="text-lg font-semibold text-zinc-50">
-          {pending ? (now < eta ? "Scheduled — any one guardian can still veto it." : "The delay has passed — anyone can execute it now.") : `This action was ${action.status.toLowerCase()}.`}
+          {pending ? (now < eta ? "Scheduled — any one guardian can still veto it." : "The delay has passed — anyone can execute it now.") : dead ? "This action can no longer execute." : action.status === "Expired" ? "This action never executed and no longer can." : `This action was ${action.status.toLowerCase()}.`}
         </h2>
         <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-zinc-300">
-          <span className="inline-flex items-center gap-1.5"><Timer className="size-4" aria-hidden /> Executes no earlier than {utc(action.eta)}</span>
+          <span className="inline-flex items-center gap-1.5"><Timer className="size-4" aria-hidden /> Executes no earlier than {utc(action.eta)}{action.expiresAt ? ` and before ${utc(action.expiresAt)}` : ""}</span>
           {pending && <span className={cn("font-mono", now < eta ? "text-sky-200" : "text-amber-200")}>{remaining(eta - now)}</span>}
           {action.vetoedBy && <span>vetoed by <Address value={action.vetoedBy} n={6} /></span>}
         </p>
         {action.memo && <p className="mt-2 text-sm text-zinc-400">Memo (untrusted): “{action.memo}”</p>}
 
-        <h3 className="mt-4 mb-2 text-sm font-semibold text-zinc-200">If it executes</h3>
+        <h3 className="mt-4 mb-2 text-sm font-semibold text-zinc-200">{closed ? "Closed" : "If it executes"}</h3>
+        {closed && <p className="text-sm text-zinc-400">Only the outcome is still on chain. What the action would do is in the transaction that scheduled it.</p>}
         <ol className="space-y-2">
           {scheduled.decoded.instructions.map((ix) => {
             const p = scheduled.privileged.find((v) => v.origin.endsWith(`instruction ${ix.index}`) && v.programId === ix.programId);
@@ -120,8 +124,8 @@ export function GuardOverviewView({ overview, onInspect }: { overview: GuardOver
               <li key={a.address}>
                 <button type="button" onClick={() => onInspect(a.address)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2.5 text-left text-sm hover:bg-zinc-900">
                   <span className="w-10 font-mono text-zinc-400">#{a.index}</span>
-                  <span className="min-w-24 font-medium">{a.status}</span>
-                  <span className="text-xs text-zinc-500">{a.status === "Pending" ? (now < Number(a.eta) ? remaining(Number(a.eta) - now) : "executable now") : utc(a.eta)}</span>
+                  <span className="min-w-24 font-medium">{a.neverExecutes ? "Cannot execute" : a.status}</span>
+                  <span className="text-xs text-zinc-500">{a.neverExecutes ? (a.neverExecutes === "expired" ? "its time has passed" : "configuration changed") : a.status === "Pending" ? (now < Number(a.eta) ? remaining(Number(a.eta) - now) : "executable now") : utc(a.eta)}</span>
                   <span className="hidden max-w-80 truncate text-xs text-zinc-400 sm:inline">{a.memo}</span>
                   <ChevronRight className="ml-auto size-4 text-zinc-500" aria-hidden />
                 </button>

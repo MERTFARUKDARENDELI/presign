@@ -51,7 +51,7 @@ const adminTo = (newAuthority: string | null, control: PrivilegedAction["control
 });
 
 function scheduled(over: Partial<ScheduledActions> = {}): ScheduledActions {
-  return { guard: GUARD, guardSigner: GUARD_SIGNER, guardAccount: { proposer: VAULT, guardians: [TREASURY], delaySeconds: 86_400, createKey: key(45).toBase58(), actionCount: "0", bump: 1, signerBump: 1 }, guardStatus: "OK", memo: "", origin: "proposal #7, instruction 0", decoded: decoded({ instructions: [ix(DRIFT)] }), privileged: [], ...over };
+  return { guard: GUARD, guardSigner: GUARD_SIGNER, guardAccount: { version: 1, configVersion: null, proposer: VAULT, guardians: [TREASURY], delaySeconds: 86_400, createKey: key(45).toBase58(), actionCount: "0", bump: 1, signerBump: 1 }, guardStatus: "OK", memo: "", origin: "proposal #7, instruction 0", decoded: decoded({ instructions: [ix(DRIFT)] }), privileged: [], ...over };
 }
 
 const subject = (over: Partial<PolicySubject> = {}): PolicySubject => ({ mode: "proposal", multisig: MS, account: account(), controlled: controlledAddresses(MS), payloads: [], configActions: [], usesDurableNonce: false, ...over });
