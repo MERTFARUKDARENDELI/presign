@@ -14,4 +14,4 @@ export function publicOrigin(): URL | null {
 export const isSearchable = () => deploymentEnvironment() === "production";
 
 /** The pages search engines are told about, besides the published legal texts. */
-export const SITEMAP_PAGES = ["/", "/verify", "/transaction", "/trade-guard", "/dashboard", "/demo", "/demo/sign", "/case/drift", "/docs", "/rules", "/your-data"];
+export const SITEMAP_PAGES = ["/", "/verify", "/transaction", "/private", "/trade-guard", "/dashboard", "/demo", "/demo/sign", "/case/drift", "/docs", "/rules", "/your-data"];

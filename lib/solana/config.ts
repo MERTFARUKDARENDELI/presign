@@ -1,6 +1,6 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
-import { type Cluster, PUBLIC_RPC, parseClusterName } from "@/lib/solana/cluster";
+import { type Cluster, isSharedPublicEndpoint, PUBLIC_RPC, parseClusterName } from "@/lib/solana/cluster";
 
 export type { Cluster } from "@/lib/solana/cluster";
 
@@ -13,16 +13,6 @@ export interface RpcProvider {
   supportsDas: boolean;
   /** Solana's own shared endpoint: no contract covers what it does with a request (see PAYLOAD_METHODS in client.ts). */
   sharedPublicEndpoint: boolean;
-}
-
-/** True for any *.solana.com host, also when an operator names it in SOLANA_FALLBACK_RPC_URL; an unreadable URL counts as public. */
-function isSharedPublicEndpoint(url: string): boolean {
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host === "solana.com" || host.endsWith(".solana.com");
-  } catch {
-    return true;
-  }
 }
 
 /**

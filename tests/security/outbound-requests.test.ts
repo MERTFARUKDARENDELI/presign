@@ -60,7 +60,7 @@ describe("outbound requests (plan A3-10)", () => {
     expect(read("watchtower/io.ts")).toMatch(/fetch\(`https:\/\/api\.telegram\.org\/bot\$\{cfg\.token\}\//);
   });
 
-  it("an IDL stored on chain as a URL is refused, not fetched (a program could point it at a private address)", () => {
+  it("an IDL stored on chain as a URL is refused, not fetched (a program could point it at a private address)", async () => {
     const program = Keypair.generate().publicKey;
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const account = (source: number, body: string) => {
@@ -76,8 +76,8 @@ describe("outbound requests (plan A3-10)", () => {
       data.write(body, 96);
       return new Uint8Array(data);
     };
-    expect(parseMetadataIdl(account(0, JSON.stringify({ instructions: [] })), program.toBase58()).instructions).toEqual([]);
-    for (const source of [1, 2]) expect(() => parseMetadataIdl(account(source, "http://169.254.169.254/latest/meta-data/"), program.toBase58())).toThrow(/Unsupported metadata form/);
+    expect((await parseMetadataIdl(account(0, JSON.stringify({ instructions: [] })), program.toBase58())).instructions).toEqual([]);
+    for (const source of [1, 2]) await expect(parseMetadataIdl(account(source, "http://169.254.169.254/latest/meta-data/"), program.toBase58())).rejects.toThrow(/Unsupported metadata form/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

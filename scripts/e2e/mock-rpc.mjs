@@ -94,7 +94,13 @@ export function startMockRpc({ port = 0, log } = {}) {
       return { jsonrpc: "2.0", id: req?.id ?? null, error: { code: -32602, message: `mock RPC: ${error.message}` } };
     }
   };
+  // CORS like a provider that serves web pages: private mode (scripts/e2e/private-mode.mjs) calls this from the browser.
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
   const server = createServer((req, res) => {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, cors).end();
+      return;
+    }
     let body = "";
     req.on("data", (d) => (body += d));
     req.on("end", () => {
@@ -105,7 +111,7 @@ export function startMockRpc({ port = 0, log } = {}) {
         res.writeHead(400).end();
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(200, { "content-type": "application/json", ...cors });
       res.end(JSON.stringify(Array.isArray(parsed) ? parsed.map(answer) : answer(parsed)));
     });
   });

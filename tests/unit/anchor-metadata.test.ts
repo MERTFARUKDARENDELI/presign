@@ -43,23 +43,23 @@ beforeEach(() => {
 });
 
 describe("Anchor IDLs published through the Program Metadata program", () => {
-  it("reads the real devnet IDL of the Presign Guard program from its canonical address", () => {
+  it("reads the real devnet IDL of the Presign Guard program from its canonical address", async () => {
     expect(real.owner).toBe(PROGRAM_METADATA_ID);
     expect(metadataIdlAddress(real.program)).toBe(real.address);
-    const idl = parseMetadataIdl(realData(), real.program) as unknown as { address: string; metadata: { name: string }; instructions: Array<{ name: string }> };
+    const idl = (await parseMetadataIdl(realData(), real.program)) as unknown as { address: string; metadata: { name: string }; instructions: Array<{ name: string }> };
     expect(idl.address).toBe(real.program);
     expect(idl.metadata.name).toBe("presign_guard");
     expect(idl.instructions.map((i) => i.name)).toEqual(expect.arrayContaining(["schedule", "veto", "execute", "update_config"]));
   });
 
-  it("rejects metadata that is not the program's own canonical, directly stored JSON", () => {
+  it("rejects metadata that is not the program's own canonical, directly stored JSON", async () => {
     const other = key(90).toBase58();
-    expect(() => parseMetadataIdl(realData(), other)).toThrow(/another program/);
+    await expect(parseMetadataIdl(realData(), other)).rejects.toThrow(/another program/);
     const nonCanonical = realData();
     nonCanonical[66] = 0;
-    expect(() => parseMetadataIdl(nonCanonical, real.program)).toThrow(/canonical/);
-    expect(() => parseMetadataIdl(metadataAccount(other, { instructions: [] }, { source: 1 }), other)).toThrow(/Unsupported/);
-    expect(parseMetadataIdl(metadataAccount(other, { instructions: [] }, { compression: 0 }), other)).toEqual({ instructions: [] });
+    await expect(parseMetadataIdl(nonCanonical, real.program)).rejects.toThrow(/canonical/);
+    await expect(parseMetadataIdl(metadataAccount(other, { instructions: [] }, { source: 1 }), other)).rejects.toThrow(/Unsupported/);
+    expect(await parseMetadataIdl(metadataAccount(other, { instructions: [] }, { compression: 0 }), other)).toEqual({ instructions: [] });
   });
 
   it("prefers the legacy IDL account, falls back to the metadata account, and ignores one owned by anything else", async () => {

@@ -321,9 +321,9 @@ describe("Anchor IDL decoding", () => {
     expect(d.args).toEqual([{ name: "new_authority", type: "Option<publicKey>", value: "None" }]);
   });
 
-  it("round-trips the on-chain IDL account layout and rejects a truncated one", () => {
-    expect(parseIdlAccount(idlAccount(DRIFT_IDL)).instructions).toHaveLength(3);
-    expect(() => parseIdlAccount(idlAccount(DRIFT_IDL).subarray(0, 50))).toThrow();
+  it("round-trips the on-chain IDL account layout and rejects a truncated one", async () => {
+    expect((await parseIdlAccount(idlAccount(DRIFT_IDL))).instructions).toHaveLength(3);
+    await expect(parseIdlAccount(idlAccount(DRIFT_IDL).subarray(0, 50))).rejects.toThrow();
   });
 
   it("an IDL account not owned by the program is ignored", async () => {

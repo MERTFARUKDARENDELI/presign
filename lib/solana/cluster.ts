@@ -33,3 +33,19 @@ export function parseClusterName(raw: string | undefined | null): Cluster | null
 export function clusterLabel(cluster: string): string {
   return cluster === "mainnet-beta" ? "mainnet" : cluster;
 }
+
+/** The first block's hash names the cluster an RPC endpoint serves, whatever its address says. */
+export const GENESIS_HASH: Readonly<Record<Cluster, string>> = {
+  "mainnet-beta": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+};
+
+/** True for any *.solana.com host, also when an operator names it in SOLANA_FALLBACK_RPC_URL; an unreadable URL counts as public. */
+export function isSharedPublicEndpoint(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "solana.com" || host.endsWith(".solana.com");
+  } catch {
+    return true;
+  }
+}

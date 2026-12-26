@@ -42,6 +42,9 @@ incomplete), set `OTTERSEC_DISABLED=true` (the address of a program being upgrad
 proposal that upgrades a program is then reported as incomplete), and leave the AI keys unset. `GET /api/health` shows
 the three settings as `publicRpcFallback`, `rugcheck` and `verifiedBuilds`.
 
+`/private` works on your own instance too: its checks run in the browser, through an RPC address the user enters. The
+rest of the site uses the RPC configured above.
+
 ## The browser extension against a self-hosted Presign
 
 The published extension trusts only Presign's own origins and the approval keys pinned in its build (plan A2-04). A

@@ -101,6 +101,28 @@ describe("received-token (honeypot) check", () => {
     expect(out.degraded).toBe(true);
   });
 
+  it("a lookup that did not run is not a clean one: no RugCheck answer, or no token names, makes the analysis PARTIAL (plan 2.1)", async () => {
+    const scan = async () => receivedTokenSignals(asAnalysis(effects({ tokenChanges: [credit(MINT.toBase58())] })), W);
+    const rugcheckSays = (detail: string, status: "OK" | "FAILED" | "UNSUPPORTED") => {
+      const r = tokenReport(MINT.toBase58(), []);
+      r.risk.sources.push({ source: "RUGCHECK", status, detail });
+      vi.mocked(analyzeTokensBatch).mockResolvedValue(new Map([[MINT.toBase58(), r]]));
+    };
+    rugcheckSays("RugCheck unavailable", "FAILED");
+    const down = await scan();
+    expect(down.degraded).toBe(true);
+    expect(down.sources).toContainEqual(expect.objectContaining({ source: "RUGCHECK", status: "FAILED" }));
+    // An answer is not a gap: a report, "no report on this token", or a cluster RugCheck does not cover.
+    for (const [detail, status] of [["RugCheck summary report", "OK"], ["Token not indexed by RugCheck", "FAILED"], ["RugCheck indexes mainnet only; not used on this cluster", "UNSUPPORTED"]] as const) {
+      rugcheckSays(detail, status);
+      expect((await scan()).degraded, detail).toBeFalsy();
+    }
+    vi.mocked(getTokenMetadataBatch).mockRejectedValue(new AppError("NOT_CONFIGURED", "no helius"));
+    const unnamed = await scan();
+    expect(unnamed.degraded).toBe(true);
+    expect(unnamed.sources).toContainEqual(expect.objectContaining({ source: "HELIUS_DAS", status: "NOT_CONFIGURED" }));
+  });
+
   it("end to end: a swap into a honeypot requires the user's review, and the finding is shown", async () => {
     vi.mocked(simulateTransaction).mockResolvedValue({ effects: effects({ tokenChanges: [credit(MINT.toBase58())] }), tokenAccountOwners: { [WALLET_ATA.toBase58()]: W }, tokenAccountMints: {}, effectsStatus: "COMPLETE", innerInstructions: null });
     vi.mocked(analyzeTokensBatch).mockResolvedValue(new Map([[MINT.toBase58(), tokenReport(MINT.toBase58(), [{ code: "TOKEN_FREEZE_AUTHORITY_ACTIVE", severity: "HIGH", title: "Freeze Authority active" }])]]));

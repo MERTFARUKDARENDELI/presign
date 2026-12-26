@@ -103,6 +103,10 @@ jobs:
       - run: node scripts/e2e/local.mjs
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      # Private mode (plan 2.1) in the same Chrome: records what reaches Presign while a transaction is checked.
+      - run: node scripts/e2e/private-mode.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
 
   self-host:
     name: Self-host image builds and starts (plan A3-20)

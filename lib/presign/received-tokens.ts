@@ -1,5 +1,6 @@
 import "server-only";
 import { isAppError } from "@/lib/api/errors";
+import { RUGCHECK_NOT_RUN } from "@/lib/security/rules/token";
 import { WSOL_MINT } from "@/lib/solana/constants";
 import { getTokenMetadataBatch } from "@/lib/solana/tokens";
 import { formatRawAmount } from "@/lib/token/amount";
@@ -16,7 +17,8 @@ import type { ContextFindings } from "./context-rules";
  * Each token the simulation credits to the wallet is scanned with the same
  * token rules as the token page; its HIGH/CRITICAL findings become signals of
  * the request. A scanner failure is reported (analysis becomes PARTIAL), never
- * read as "no risk".
+ * read as "no risk"; so is a lookup that did not run (RugCheck, token names),
+ * whether it failed or the operator switched it off.
  */
 
 /** Bounds RPC / RugCheck cost per request; extra mints are reported as not scanned. */
@@ -65,12 +67,14 @@ export async function receivedTokenSignals(a: Pick<TransactionAnalysis, "effects
 
   let n = 0;
   let unscanned = skipped;
+  let withoutRugcheck = 0;
   for (const mint of mints) {
     const report = reports.get(mint);
     if (!report || report.risk.status === "UNAVAILABLE" || report.risk.status === "INSUFFICIENT_DATA") {
       unscanned++;
       continue;
     }
+    if (report.risk.sources.some((s) => s.source === "RUGCHECK" && s.detail === RUGCHECK_NOT_RUN)) withoutRugcheck++;
     const serious = report.risk.signals.filter((s) => s.severity === "HIGH" || s.severity === "CRITICAL");
     if (serious.length === 0) continue;
     const { raw, decimals } = received.get(mint)!;
@@ -85,6 +89,9 @@ export async function receivedTokenSignals(a: Pick<TransactionAnalysis, "effects
     });
   }
   out.sources!.push({ source: "ONCHAIN_RPC", status: unscanned === 0 ? "OK" : "FAILED", detail: `received tokens scanned: ${mints.length - (unscanned - skipped)}/${received.size}` });
-  if (unscanned > 0) out.degraded = true;
+  // A token on another cluster than mainnet, or one RugCheck has no report on, is an answer; no answer is a missing check.
+  if (withoutRugcheck > 0) out.sources!.push({ source: "RUGCHECK", status: "FAILED", detail: `no RugCheck report could be read for ${withoutRugcheck} received token(s)` });
+  if (metadataStatus !== "OK") out.sources!.push({ source: "HELIUS_DAS", status: metadataStatus, detail: "names of received tokens could not be read: the check for copies of popular tokens is incomplete" });
+  if (unscanned > 0 || withoutRugcheck > 0 || metadataStatus !== "OK") out.degraded = true;
   return out;
 }

@@ -14,6 +14,7 @@
 !lib
 !public
 !extension/src
+!scripts/build-private-engine.mjs
 !docs/research/multisig-census.json
 # Secret-like files never, at any depth, even inside a directory listed above (later lines win).
 **/.env*

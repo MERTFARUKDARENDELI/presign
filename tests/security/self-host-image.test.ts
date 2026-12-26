@@ -30,7 +30,7 @@ describe("self-host image (plan A3-20)", () => {
     expect(lines[0]).toBe("*");
     const included = lines.filter((l) => l.startsWith("!")).map((l) => l.slice(1));
     // Each re-include is reviewed: build inputs only. No dotfile, no environment file, no key, no private note.
-    expect(included.sort()).toEqual(["app", "components", "docs/research/multisig-census.json", "extension/src", "lib", "next-env.d.ts", "next.config.ts", "package-lock.json", "package.json", "postcss.config.mjs", "proxy.ts", "public", "tsconfig.json"]);
+    expect(included.sort()).toEqual(["app", "components", "docs/research/multisig-census.json", "extension/src", "lib", "next-env.d.ts", "next.config.ts", "package-lock.json", "package.json", "postcss.config.mjs", "proxy.ts", "public", "scripts/build-private-engine.mjs", "tsconfig.json"]);
     // The secret-like patterns come after every re-include, so they win even inside an included directory.
     const lastInclude = Math.max(...lines.map((l, i) => (l.startsWith("!") ? i : -1)));
     for (const pattern of ["**/.env*", "**/*.pem", "**/*.key", "**/.vercel", "**/*.db"]) expect(lines.indexOf(pattern), pattern).toBeGreaterThan(lastInclude);

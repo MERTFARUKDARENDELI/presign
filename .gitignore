@@ -20,6 +20,8 @@
 # production
 /build
 /extension/dist/
+# private mode engine (npm run build:private, part of dev and build)
+/public/private-engine.js
 
 # misc
 .DS_Store
