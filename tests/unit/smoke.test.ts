@@ -11,14 +11,14 @@ const PAGES = script.PAGES as string[];
 // Plan A3-14: the post-deploy check fails a deployment that is misconfigured, broken or not yet the one deployed.
 const healthy = { cluster: "mainnet-beta", clusterError: null, presignSessionSecret: true, singleUse: "shared", approvalSigning: "configured", rpcCircuitsOpen: [], commit: "abcdef123456" };
 
-function site(health: Record<string, unknown> | (() => Record<string, unknown>), pages: Record<string, { status: number; body?: string }> = {}) {
+function site(health: Record<string, unknown> | (() => Record<string, unknown>), pages: Record<string, { status: number; body?: string; robots?: string }> = {}) {
   const asked: string[] = [];
   const fetchImpl = async (url: string) => {
     const p = new URL(url).pathname;
     asked.push(p);
     if (p === "/api/health") return new Response(JSON.stringify({ success: true, data: typeof health === "function" ? health() : health }));
     const page = pages[p] ?? { status: 200, body: "<title>Presign</title>" };
-    return new Response(page.body ?? "", { status: page.status });
+    return new Response(page.body ?? "<title>Presign</title>", { status: page.status, headers: page.robots ? { "x-robots-tag": page.robots } : {} });
   };
   return { fetchImpl, asked, sleep: async () => {} };
 }
@@ -33,6 +33,14 @@ describe("post-deploy check (plan A3-14)", () => {
   it("a deployment missing production configuration fails, naming each problem", async () => {
     const problems = await smoke("https://presign-app.vercel.app", site({ ...healthy, presignSessionSecret: false, singleUse: "refused", approvalSigning: "missing", cluster: "INVALID", clusterError: "x" }));
     expect(problems).toEqual(["cluster is \"INVALID\"", "presignSessionSecret is not set", "singleUse is \"refused\", not \"shared\"", "approvalSigning is \"missing\", not \"configured\""]);
+  });
+
+  it("a mainnet production site hidden from search fails, and so does any other deployment left open to it", async () => {
+    const check = (environment: string, robots?: string) => smoke("https://presign-app.vercel.app", site({ ...healthy, environment }, { "/": { status: 200, robots } }));
+    expect(await check("production")).toEqual([]);
+    expect(await check("devnet", "noindex")).toEqual([]);
+    expect(await check("production", "noindex")).toEqual(["/ is hidden from search engines (X-Robots-Tag) on production"]);
+    expect(await check("devnet")).toEqual(["/ is open to search engines (no X-Robots-Tag: noindex) on devnet"]);
   });
 
   it("a broken page fails it; an open RPC circuit (a provider outage) is only a warning", async () => {
