@@ -57,7 +57,7 @@ Versions are the ranges in `package.json`; "locked" is what `package-lock.json` 
 ### Infrastructure and tooling
 
 Vercel (two production projects, Git-connected to `main`), Railway (Watchtower, Docker, SQLite on a volume),
-Upstash Redis REST or Vercel KV (shared single-use store and rate limits), GitHub Actions (CI, CodeQL, post-deploy
+Upstash Redis REST or Vercel KV (shared single-use store and rate limits), GitHub Actions (CI, CodeQL, scheduled uptime check, post-deploy
 smoke, Dependabot), Claude Code (project hooks, skills and agents in `.claude/`).
 
 ---
@@ -448,7 +448,7 @@ concentration, age, metadata phishing; RugCheck as an external opinion, zero val
 | Slack / Discord webhooks | Watchtower, `lib/api/alerts.ts` | Alerts, operator alerts | Never tested live |
 | Vercel | hosting, Custom Metrics | Production deploys from `main` | — |
 | Railway | Watchtower hosting | Redeploys from `main` | Restarts on failure |
-| GitHub Actions | `.github/workflows/` | CI, CodeQL, post-deploy smoke, Dependabot | CI does not gate Vercel deploys |
+| GitHub Actions | `.github/workflows/` | CI, CodeQL, post-deploy smoke, scheduled uptime check, Dependabot | CI does not gate Vercel deploys |
 
 No server request takes its host from user input (`tests/security/outbound-requests.test.ts`).
 

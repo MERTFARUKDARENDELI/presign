@@ -47,6 +47,10 @@ Run `vc metrics schema <name>` first. The schema lists the aggregations and the 
   contradicted the verdict, and an RPC circuit opening. Each goes to `PRESIGN_ALERT_WEBHOOK_URL`, at most once per
   event per 10 minutes per instance, and names its environment (`docs/ops/environments.md`).
 - Watchtower: its own logs on Railway and its Telegram/webhook delivery.
+- Scheduled check (`.github/workflows/uptime.yml`): every 15 minutes, `scripts/ops/smoke.mjs` checks health,
+  configuration and the main pages of both production sites. A run that fails twice, a minute apart, fails and GitHub
+  notifies whoever last changed its schedule. It is a backstop and does not measure the uptime target: GitHub may delay
+  or drop scheduled runs, and disables them after 60 days without repository activity. It does not watch Watchtower.
 
 ## Owner setup
 
@@ -54,8 +58,9 @@ Run `vc metrics schema <name>` first. The schema lists the aggregations and the 
    costs nothing and shows nothing. Add the cost to `docs/internal/ops/provider-budgets.md`.
 2. **External uptime monitor** on `https://presign-app.vercel.app/api/health` and
    `https://presign-devnet.vercel.app/api/health`. Use a service outside Vercel, so it still sees Vercel down. Check
-   every minute and alert to the operator channel. Its public status page is the status page plan A3-13 asks for;
-   link it from the README and the Watchtower bot.
+   that the answer contains `"success":true`, every minute (every 5 minutes on a free plan is a fair start), and alert
+   to the operator channel. Its public status page is the status page plan A3-13 asks for; link it from the README and
+   the Watchtower bot. Until it exists, the scheduled check below is the only watch on both sites.
 3. **Error tracking for the browser (decision).** Server errors already reach logs and alerts. Browser errors (the
    review page, the extension's review window) reach no one today. Sentry, through the Vercel Marketplace, is the
    plan's choice; it needs an account and a privacy review (stage A4): no payloads, addresses or page text in events.

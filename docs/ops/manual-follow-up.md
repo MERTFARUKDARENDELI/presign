@@ -64,7 +64,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
     describes. Not done: needs Vercel admin access.
 16. **Observability (plan A3-13, `docs/ops/observability.md`).** Enable Vercel Observability Plus on both projects so
     the Custom Metrics Presign now emits can be queried. Set up an external uptime monitor on both sites'
-    `/api/health` (every minute, alerting the operator channel), and publish its status page. Decide on browser error
+    `/api/health` (every minute, alerting the operator channel), and publish its status page. A scheduled GitHub check
+    (`.github/workflows/uptime.yml`, every 15 minutes) covers the gap but does not replace it. Decide on browser error
     tracking (Sentry through the Vercel Marketplace, after the privacy review). Not done: needs accounts and a budget.
 17. **Post-deploy check and rollback (plan A3-14).** `.github/workflows/post-deploy.yml` runs once it is on `main`. After
     the first production deploy, check that its run checked the right domain: Vercel names the environments, and

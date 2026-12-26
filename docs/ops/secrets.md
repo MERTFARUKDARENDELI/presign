@@ -38,7 +38,9 @@ Everything else in `.env.example` is configuration, not a secret.
 ### `PRESIGN_SESSION_SECRET` (keeps users signed in)
 
 1. Generate at least 32 random characters (`openssl rand -base64 48`).
-2. Set `PRESIGN_SESSION_SECRET_PREVIOUS` = current value, then `PRESIGN_SESSION_SECRET` = new value; redeploy.
+2. Set `PRESIGN_SESSION_SECRET_PREVIOUS` = current value, then `PRESIGN_SESSION_SECRET` = new value; redeploy. Vercel
+   does not show a Sensitive value again: without a copy in a password manager, leave `_PREVIOUS` out. Open sessions
+   then end once and users connect again.
 3. Keep `_PREVIOUS` for **at least 12 hours**: the session lifetime (`SESSION_TTL_S`, 12 h) is the longest of the
    sealed tokens (analysis 5 min, approval 2 min, cleanup 5 min, connection 10 min). Then remove it and redeploy.
 4. On a suspected leak, skip `_PREVIOUS`: every session ends and users connect again. That is the point.
@@ -73,6 +75,21 @@ server, so our logs will not show it: check DNS and certificate-transparency ale
 ### `TELEGRAM_BOT_TOKEN`
 
 BotFather → `/revoke` → choose the bot → set the new token on Railway → redeploy → `/help` in the bot.
+
+## Calendar
+
+A period without a date is not kept. The dated calendar stays in the internal log, with one reminder per secret in
+both founders' calendars, a week before it is due.
+
+- **Where a date comes from:** the internal log. Without an entry, use the age in
+  `vercel env ls --environment production --project <project>` (secret values stay hidden). That is when the variable
+  was created: a value updated in place keeps its old age there, so write every rotation down.
+- **Order when several are due together:** `PRESIGN_SESSION_SECRET` first (no provider needed, users stay signed in),
+  then the provider keys one at a time, each verified before the old one is revoked.
+- **While a value is being rotated**, look at its environments as well: a production value on Preview is taken off there
+  first (`docs/ops/manual-follow-up.md` item 15). `vercel env update` writes the new value to every environment the
+  variable covers, so it would otherwise reach Preview too.
+- **Every quarter:** remove variables scoped to branches that no longer exist, and unused keys at the providers.
 
 ## When to rotate everything at once
 
