@@ -517,7 +517,7 @@ docs/                 adr/, api/, guides/, legal/, ops/, product/, research/, se
                       archive/hackathon/ (internal/ and colosseum/ are local-only)
 .claude/              hooks (secret guard, command guard, typecheck on stop), skills, review agents
 .github/              CI (ci.yml: web, audit, guard, extension-e2e, self-host), codeql.yml, post-deploy.yml,
-                      uptime.yml, CODEOWNERS, dependabot.yml
+                      CODEOWNERS, dependabot.yml
 proxy.ts              per-request CSP nonce, canonical-origin 308 redirect
 ```
 
