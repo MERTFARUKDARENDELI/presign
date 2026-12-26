@@ -7,8 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "npm run build:private && next dev",
+    "build": "npm run build:private && next build",
+    "build:private": "node scripts/build-private-engine.mjs",
     "start": "next start",
     "lint": "eslint app components lib tests watchtower mcp scripts extension/src",
     "typecheck": "next typegen && tsc --noEmit",

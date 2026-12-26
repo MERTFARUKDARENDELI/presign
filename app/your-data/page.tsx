@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { BRAND } from "@/lib/brand";
 import { publishedLegalText } from "@/lib/legal/documents";
 import { DATA_ITEM } from "@/lib/navigation";
+import { PRIVATE_PATH } from "@/lib/security/csp";
 
 export const metadata: Metadata = {
   title: `${DATA_ITEM.label} · Presign`,
@@ -121,7 +122,7 @@ export default function YourDataPage() {
       <Section id="browser" title="What stays in your browser">
         <List>
           <li>Two cookies, each for 12 hours. One ties a review to your browser session, the other remembers which wallet you proved is yours. Scripts on the page cannot read them.</li>
-          <li>Your team policy, if you save one. It is sent with each check and not stored on our server.</li>
+          <li>Your team policy, if you save one. It is sent with each check that our server runs and not stored there.</li>
           <li>The browser extension&apos;s settings and its last 50 decisions: the site, the type of request and the outcome. A request waiting for your review stays there too, for at most an hour or
             until you close the browser. Removing the extension removes it all.</li>
           <li>No analytics or advertising cookies, and no scripts from other companies.</li>
@@ -139,7 +140,8 @@ export default function YourDataPage() {
             write the transaction or message to them. Serious errors also go to our team&apos;s alert channel, with keys and tokens removed.
           </li>
           <li>
-            <strong className="font-medium text-zinc-100">There is no private mode yet.</strong> On this site, a check always sends us the transaction.
+            <strong className="font-medium text-zinc-100">Only the private check keeps a transaction from us.</strong> On <A href={PRIVATE_PATH}>that page</A> your browser runs the checks and asks the
+            blockchain provider you choose, which then sees the transaction. It does fewer checks and does not sign. Every other check on this site sends us the transaction.
           </li>
           <li>
             <strong className="font-medium text-zinc-100">No outside security firm has reviewed {BRAND.name}.</strong> The code is <A href={REPO}>open source</A>, so your own team can.

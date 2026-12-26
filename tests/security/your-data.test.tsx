@@ -11,7 +11,7 @@ import { LEGAL_TEXTS } from "@/lib/legal/texts.generated";
 import { CONNECTION_TTL_MS } from "@/lib/presign/connection";
 import { ANALYSIS_TTL_MS, APPROVAL_TTL_MS } from "@/lib/presign/signing";
 import { cookieHeader, SESSION_TTL_S } from "@/lib/presign/tokens";
-import { buildCsp } from "@/lib/security/csp";
+import { buildCsp, PRIVATE_PATH } from "@/lib/security/csp";
 import { getRpcProviders } from "@/lib/solana/config";
 import { PAYLOAD_METHODS } from "@/lib/solana/client";
 import { RESULT_TTL_MS } from "@/lib/transaction/submissions";
@@ -144,8 +144,11 @@ describe("what stays in the browser", () => {
 });
 
 describe("limits and self-hosting", () => {
-  it("says what is missing: a private mode, an outside review, the legal notice", () => {
-    expect(page()).toContain("There is no private mode yet");
+  it("says what is missing: what the private check does not cover, an outside review, the legal notice", () => {
+    // tests/security/private-mode.test.ts runs the private check and records where it connects.
+    expect(page()).toContain("Only the private check keeps a transaction from us.");
+    expect(page()).toContain("Every other check on this site sends us the transaction");
+    expect(html(<YourDataPage />)).toContain(`href="${PRIVATE_PATH}"`);
     expect(page()).toContain("No outside security firm has reviewed Presign");
     // The page never links a draft: /privacy is a 404 until it is final.
     const published = LEGAL_TEXTS.privacy?.status === "final";

@@ -11,15 +11,20 @@
  * cannot run code). The only other hosts are the public Solana RPC endpoints
  * the wallet adapter uses for cluster detection, and the local websocket of the
  * Android Mobile Wallet Adapter.
+ *
+ * `ownRpc` is for PRIVATE_PATH alone, where the person connects an RPC provider of their own: any https host, or a node on
+ * this computer. That page narrows it to the one provider before it takes a transaction (lib/client/private-lock.ts).
  */
-export function buildCsp(nonce: string, isDev: boolean): string {
+export const PRIVATE_PATH = "/private";
+
+export function buildCsp(nonce: string, isDev: boolean, ownRpc = false): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*",
+    "connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*" + (ownRpc ? " https: http://localhost:* http://127.0.0.1:*" : ""),
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",

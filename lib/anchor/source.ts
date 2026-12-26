@@ -1,5 +1,4 @@
 import "server-only";
-import { gunzipSync, inflateSync } from "node:zlib";
 import { PublicKey } from "@solana/web3.js";
 import { logger } from "@/lib/api/logger";
 import { TtlCache } from "@/lib/cache";
@@ -7,6 +6,7 @@ import { rpcCall } from "@/lib/solana/client";
 import { programInfo, undecodedTradingVenue } from "@/lib/solana/constants";
 import type { DecodedInstruction, DecodedTransaction } from "@/lib/transaction/types";
 import { decodeAnchorInstruction, idlName, indexIdl, type AnchorIdl, type IdlInstruction } from "./idl";
+import { inflate } from "./inflate";
 
 /**
  * Loads a program's Anchor IDL from chain — the legacy IDL account
@@ -40,12 +40,12 @@ export async function idlAddress(programId: string): Promise<string> {
 }
 
 /** Account layout: 8-byte discriminator, authority (32), u32 length, zlib-deflated JSON. */
-export function parseIdlAccount(data: Uint8Array): AnchorIdl {
+export async function parseIdlAccount(data: Uint8Array): Promise<AnchorIdl> {
   if (data.length < 44) throw new RangeError("IDL account too short");
   const len = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(40, true);
   if (len === 0 || 44 + len > data.length) throw new RangeError("IDL length out of range");
-  const json = inflateSync(data.subarray(44, 44 + len), { maxOutputLength: MAX_IDL_BYTES }).toString("utf8");
-  const idl = JSON.parse(json) as AnchorIdl;
+  const json = await inflate(data.subarray(44, 44 + len), "zlib", MAX_IDL_BYTES);
+  const idl = JSON.parse(Buffer.from(json).toString("utf8")) as AnchorIdl;
   if (!Array.isArray(idl.instructions)) throw new TypeError("Not an Anchor IDL");
   return idl;
 }
@@ -68,7 +68,7 @@ export function metadataIdlAddress(programId: string): string {
  * compression, format, data source, data length u32, padding (5), then the data. Accepts the canonical, directly
  * stored, UTF-8 JSON form (what Anchor writes); anything else is not read.
  */
-export function parseMetadataIdl(data: Uint8Array, programId: string): AnchorIdl {
+export async function parseMetadataIdl(data: Uint8Array, programId: string): Promise<AnchorIdl> {
   if (data.length < METADATA_HEADER || data[0] !== 2) throw new TypeError("Not a metadata account");
   if (new PublicKey(data.subarray(1, 33)).toBase58() !== programId) throw new TypeError("Metadata for another program");
   if (data[66] !== 1) throw new TypeError("Not the canonical metadata");
@@ -77,7 +77,7 @@ export function parseMetadataIdl(data: Uint8Array, programId: string): AnchorIdl
   const len = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(87, true);
   if (len === 0 || METADATA_HEADER + len > data.length) throw new RangeError("Metadata length out of range");
   const raw = data.subarray(METADATA_HEADER, METADATA_HEADER + len);
-  const bytes = compression === 0 ? raw : compression === 1 ? gunzipSync(raw, { maxOutputLength: MAX_IDL_BYTES }) : compression === 2 ? inflateSync(raw, { maxOutputLength: MAX_IDL_BYTES }) : null;
+  const bytes = compression === 0 ? raw : compression === 1 ? await inflate(raw, "gzip", MAX_IDL_BYTES) : compression === 2 ? await inflate(raw, "zlib", MAX_IDL_BYTES) : null;
   if (!bytes) throw new TypeError("Unsupported compression");
   const idl = JSON.parse(Buffer.from(bytes).toString("utf8")) as AnchorIdl;
   if (!Array.isArray(idl.instructions)) throw new TypeError("Not an Anchor IDL");
@@ -97,13 +97,13 @@ export async function loadIdl(programId: string): Promise<IdlLookup> {
       const legacy = await fetchAccount(address);
       // The IDL account must be owned by the program itself; anything else is not its IDL.
       if (legacy && legacy.owner === programId) {
-        const idl = parseIdlAccount(legacy.data);
+        const idl = await parseIdlAccount(legacy.data);
         return { status: "FOUND", idl: { address, idl, index: indexIdl(idl) } };
       }
       const metaAddress = metadataIdlAddress(programId);
       const meta = await fetchAccount(metaAddress);
       if (!meta || meta.owner !== PROGRAM_METADATA_ID) return { status: "NONE" };
-      const idl = parseMetadataIdl(meta.data, programId);
+      const idl = await parseMetadataIdl(meta.data, programId);
       return { status: "FOUND", idl: { address: metaAddress, idl, index: indexIdl(idl) } };
     } catch (error) {
       logger.warn("anchor.idl_unavailable", { program: programId, error: error instanceof Error ? error.name : "unknown" });

@@ -33,6 +33,15 @@ describe("Content Security Policy", () => {
     }
   });
 
+  it("only /private may reach an RPC provider the person names; no other directive changes, and no other page is widened (plan 2.1)", () => {
+    const connect = (path: string) => directive(proxy(new NextRequest(`https://presign-app.vercel.app${path}`)).headers.get("content-security-policy")!, "connect-src");
+    const normal = directive(buildCsp("n", false), "connect-src");
+    expect(connect("/private")).toBe(`${normal} https: http://localhost:* http://127.0.0.1:*`);
+    for (const p of ["/", "/transaction", "/privacy", "/private/x", "/privatex", "/your-data", "/extension/review"]) expect(connect(p), p).toBe(normal);
+    const others = (csp: string) => csp.split("; ").filter((d) => !d.startsWith("connect-src"));
+    expect(others(buildCsp("n", false, true))).toEqual(others(buildCsp("n", false)));
+  });
+
   it("every page response gets a fresh nonce, also handed to Next.js on the request", async () => {
     const a = proxy(new NextRequest("https://presign-app.vercel.app/verify"));
     const b = proxy(new NextRequest("https://presign-app.vercel.app/verify"));
