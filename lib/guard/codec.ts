@@ -117,11 +117,12 @@ export const EXPIRY_MARGIN_SECONDS = 3_600n;
 
 /**
  * Why a pending action can no longer execute; null while it can, or when that is not known (guard not loaded).
- * Configuration versions only go up, so an action that was left behind stays behind.
+ * Configuration versions only go up, so an action that was left behind stays behind. A guard OLDER than its action
+ * is a stale read (the two accounts come from separate requests), which proves nothing.
  */
 export function neverExecutes(action: Pick<ActionAccountData, "status" | "expiresAt" | "configVersion">, guard: Pick<GuardAccountData, "configVersion"> | null, nowSeconds: bigint, marginSeconds: bigint = EXPIRY_MARGIN_SECONDS): NeverExecutes | null {
   if (action.status !== "Pending") return null;
-  if (action.configVersion !== null && guard?.configVersion != null && action.configVersion !== guard.configVersion) return "config-changed";
+  if (action.configVersion !== null && guard?.configVersion != null && BigInt(action.configVersion) < BigInt(guard.configVersion)) return "config-changed";
   if (action.expiresAt !== null && nowSeconds >= BigInt(action.expiresAt) + marginSeconds) return "expired";
   return null;
 }

@@ -511,9 +511,13 @@ describe("Version 2 actions that can no longer execute", () => {
     expect(stale.risk.signals[0].description).toContain("configuration changed");
   });
 
-  it("stays live when that is not certain: just past the window, or when the guard cannot be read", async () => {
+  it("stays live when that is not certain: just past the window, or when the guard cannot be read or is a stale read", async () => {
     // The chain's clock can run behind: a guardian must not be told that no veto is needed.
     put({ eta: now() - 8n * DAY, expiresAt: now() - 60n });
+    expect(await look()).toMatchObject({ neverExecutes: null, risk: { level: "CRITICAL" } });
+
+    // The guard came from a node that has not seen the change the action was scheduled after.
+    put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: 2n });
     expect(await look()).toMatchObject({ neverExecutes: null, risk: { level: "CRITICAL" } });
 
     put({ eta: now() - DAY, expiresAt: now() + DAY, guardConfig: "missing" });
