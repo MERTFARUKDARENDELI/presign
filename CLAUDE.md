@@ -165,7 +165,7 @@ bare `tsc` in a fresh worktree.
 
 ## Protected surfaces (regression list)
 
-Pages: `/`, `/verify`, `/transaction`, `/case/drift`, `/docs`, `/rules`, `/dashboard`, `/demo`, `/demo/sign`,
+Pages: `/`, `/verify`, `/transaction`, `/case/drift`, `/docs`, `/rules`, `/your-data`, `/dashboard`, `/demo`, `/demo/sign`,
 `/connect`, `/extension/review`, `/terms`, `/privacy`, `/privacy/kvkk` (legal pages 404 until `status: final`).
 APIs (keep names and envelopes): `POST /api/transaction/analyze`, `POST /api/multisig/inspect`,
 `POST /api/guard/prepare`, `GET /api/token`, `GET /api/health`, `POST /api/transaction/submit`,

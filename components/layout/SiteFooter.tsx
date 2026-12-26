@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { publishedLegalLinks } from "@/lib/legal/documents";
-import { DEMO_ITEM, NAV_GROUPS } from "@/lib/navigation";
+import { DATA_ITEM, DEMO_ITEM, NAV_GROUPS } from "@/lib/navigation";
 
 /** Footer: the whole site map by problem (the same list as the menu) and what Presign does and does not do. */
 export function SiteFooter() {
@@ -30,6 +30,7 @@ export function SiteFooter() {
             <li><Link href="/#how-it-works" className="text-zinc-500 underline-offset-4 hover:text-zinc-200 hover:underline">How it works</Link></li>
             <li><Link href={DEMO_ITEM.href} className="text-zinc-500 underline-offset-4 hover:text-zinc-200 hover:underline">{DEMO_ITEM.label}</Link></li>
             <li><Link href="/connect" className="text-zinc-500 underline-offset-4 hover:text-zinc-200 hover:underline">Connect a wallet</Link></li>
+            <li><Link href={DATA_ITEM.href} className="text-zinc-500 underline-offset-4 hover:text-zinc-200 hover:underline">{DATA_ITEM.label}</Link></li>
           </ul>
         </div>
       </nav>
