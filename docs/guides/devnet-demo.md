@@ -81,6 +81,18 @@ From the repository root, in WSL. Each step prints Presign links. Keys and state
 | `npm run demo:guard -- execute-action` | The program refuses to execute a vetoed action | Mint authority still held by the guard |
 | `npm run demo:guard -- status` | Addresses, current mint authority, links | — |
 
+### Guardian swap (version 2)
+
+A compromised proposer tries to replace the independent guardian with its own key, and that guardian vetoes it — the veto
+version 1 refuses. Use a separate state folder and a delay of at least one hour:
+
+```bash
+export GUARD_PROGRAM_ID=2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46 PRESIGN_DEMO_DIR=~/.presign-demo-v2 GUARD_DELAY_SECONDS=3600
+for step in setup swap-propose attack-execute veto execute-action status; do npm run demo:guard -- $step; done
+```
+
+The program refuses the vetoed action with `NotPending`, and `status` shows the guardians unchanged.
+
 Presign must run against devnet with the guard configured:
 
 ```bash
