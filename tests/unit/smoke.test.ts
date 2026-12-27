@@ -35,6 +35,20 @@ describe("post-deploy check (plan A3-14)", () => {
     expect(problems).toEqual(["cluster is \"INVALID\"", "presignSessionSecret is not set", "singleUse is \"refused\", not \"shared\"", "approvalSigning is \"missing\", not \"configured\""]);
   });
 
+  it("the self-hosted profile wants the one-RPC setting, an RPC that answers, a session secret and one instance (plan 2.3)", async () => {
+    const own = { ...healthy, onlyRpc: "OK", singleUse: "memory", approvalSigning: "missing" };
+    const check = async (health: Record<string, unknown>, rpcDetail = "Mint account (spl-token)") => {
+      const s = site(health);
+      const token = new Response(JSON.stringify({ success: true, data: { risk: { sources: [{ source: "ONCHAIN_RPC", detail: rpcDetail }] } } }));
+      return smoke("https://presign.example.internal", { ...s, profile: "self-hosted", fetchImpl: async (url) => (url.endsWith("/api/token") ? token : s.fetchImpl(url)) });
+    };
+    expect(await check(own)).toEqual([]);
+    expect(await check({ ...own, onlyRpc: "OFF" })).toEqual([expect.stringContaining("may contact other services")]);
+    expect(await check({ ...own, onlyRpc: "INVALID" })).toEqual([expect.stringContaining("not a usable address")]);
+    expect(await check({ ...own, singleUse: "refused", approvalSigning: "test", presignSessionSecret: false })).toHaveLength(3);
+    expect(await check(own, "Mint account could not be fetched")).toEqual([expect.stringContaining("the RPC does not answer")]);
+  });
+
   it("a mainnet production site hidden from search fails, and so does any other deployment left open to it", async () => {
     const check = (environment: string, robots?: string) => smoke("https://presign-app.vercel.app", site({ ...healthy, environment }, { "/": { status: 200, robots } }));
     expect(await check("production")).toEqual([]);

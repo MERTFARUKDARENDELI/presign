@@ -1,5 +1,6 @@
 import "server-only";
 import { logger } from "@/lib/api/logger";
+import { onlyRpcMode } from "@/lib/outbound";
 
 /**
  * Backup provider for the pre-sign explanations: Google's Gemini API, asked only
@@ -23,6 +24,7 @@ const BLOCKED_FINISH = new Set(["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SP
  * key is held back: no backup, as if none were set.
  */
 export function geminiKey(): string | null {
+  if (onlyRpcMode()) return null;
   const key = process.env.GEMINI_API_KEY?.trim() || null;
   if (!key) return null;
   if (process.env.NODE_ENV === "production" && process.env.GEMINI_PAID_TIER !== "true") return null;
@@ -31,7 +33,7 @@ export function geminiKey(): string | null {
 
 /** A key is set but held back because production has not confirmed the paid tier (reported by /api/health). */
 export function geminiKeyHeldBack(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY?.trim()) && geminiKey() === null;
+  return !onlyRpcMode() && Boolean(process.env.GEMINI_API_KEY?.trim()) && geminiKey() === null;
 }
 
 export function geminiModel(): string {

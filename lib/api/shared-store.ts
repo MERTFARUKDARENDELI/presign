@@ -1,4 +1,5 @@
 import "server-only";
+import { onlyRpcMode } from "@/lib/outbound";
 
 /**
  * State shared by every server instance: Upstash Redis over its REST API (what
@@ -15,6 +16,7 @@ interface StoreConfig {
 }
 
 export function sharedStoreConfig(): StoreConfig | null {
+  if (onlyRpcMode()) return null;
   const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
   if (!url || !token || !url.startsWith("https://")) return null;

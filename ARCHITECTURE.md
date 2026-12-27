@@ -109,7 +109,7 @@ Live `/api/health` on 2026-12-04 (both sites, commit `cc309d9`): helius true, AI
 
 Configuration is environment variables only (`.env.example` lists every name; never commit values):
 cluster (`SOLANA_CLUSTER`, `NEXT_PUBLIC_SOLANA_CLUSTER`: `mainnet` | `mainnet-beta` | `devnet`), RPC (`HELIUS_API_KEY`,
-`SOLANA_FALLBACK_RPC_URL`, `SOLANA_DISABLE_PUBLIC_FALLBACK`), AI (`ANTHROPIC_API_KEY`, `AI_MODEL`, `GEMINI_API_KEY`,
+`SOLANA_FALLBACK_RPC_URL`, `SOLANA_DISABLE_PUBLIC_FALLBACK`; self-hosted: `PRESIGN_ONLY_RPC_URL`, one RPC and no other outside service, `lib/outbound.ts`), AI (`ANTHROPIC_API_KEY`, `AI_MODEL`, `GEMINI_API_KEY`,
 `GEMINI_MODEL`, `GEMINI_PAID_TIER`, `PRESIGN_AI_DAILY_LIMIT`), sessions and approvals (`PRESIGN_SESSION_SECRET`,
 `PRESIGN_SESSION_SECRET_PREVIOUS`, `PRESIGN_APPROVAL_SIGNING_KEY`, `PRESIGN_SINGLE_INSTANCE`), store
 (`UPSTASH_REDIS_REST_URL` / `_TOKEN`, or Vercel KV `KV_REST_API_URL`), origin (`PRESIGN_CANONICAL_ORIGIN`,

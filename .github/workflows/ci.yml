@@ -107,6 +107,8 @@ jobs:
       - run: node scripts/e2e/private-mode.mjs
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      # Self-hosting with PRESIGN_ONLY_RPC_URL (plan 2.3): the server must try to reach nothing but that RPC.
+      - run: node scripts/e2e/own-rpc-only.mjs
 
   self-host:
     name: Self-host image builds and starts (plan A3-20)

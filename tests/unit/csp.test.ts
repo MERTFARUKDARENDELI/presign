@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildCsp, newNonce } from "@/lib/security/csp";
 import { PUBLIC_RPC } from "@/lib/solana/cluster";
 import { config, proxy } from "@/proxy";
@@ -40,6 +40,17 @@ describe("Content Security Policy", () => {
     for (const p of ["/", "/transaction", "/privacy", "/private/x", "/privatex", "/your-data", "/extension/review"]) expect(connect(p), p).toBe(normal);
     const others = (csp: string) => csp.split("; ").filter((d) => !d.startsWith("connect-src"));
     expect(others(buildCsp("n", false, true))).toEqual(others(buildCsp("n", false)));
+  });
+
+  it("a server that connects to its own RPC only gives its pages no address but its own (plan 2.3)", () => {
+    const connect = (path: string) => directive(proxy(new NextRequest(`https://presign.example.internal${path}`)).headers.get("content-security-policy")!, "connect-src");
+    vi.stubEnv("PRESIGN_ONLY_RPC_URL", "https://rpc.example.internal/key-in-path");
+    try {
+      expect(connect("/transaction")).toBe("connect-src 'self' ws://localhost:*");
+      expect(connect("/private")).toBe("connect-src 'self' ws://localhost:* https: http://localhost:* http://127.0.0.1:*");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("every page response gets a fresh nonce, also handed to Next.js on the request", async () => {

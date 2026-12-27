@@ -6,7 +6,7 @@ import { formatLamports } from "@/lib/token/amount";
 import { isValidPublicKey } from "@/lib/validation/schemas";
 import type { WalletSnapshot } from "@/lib/wallet/types";
 import { rpcCall } from "./client";
-import { getCluster, isHeliusConfigured } from "./config";
+import { getCluster, isDasConfigured } from "./config";
 import type { DigitalAsset } from "./das";
 import { getAssetsByOwner, getTokenAccounts, getTokenMetadataBatch, groupTokenBalances } from "./tokens";
 
@@ -53,7 +53,7 @@ export async function getWalletData(walletAddress: string): Promise<WalletSnapsh
   let assets: DigitalAsset[] = [];
   let assetsTruncated = false;
 
-  if (!isHeliusConfigured()) {
+  if (!isDasConfigured()) {
     sources.push({ source: "HELIUS_DAS", status: "NOT_CONFIGURED", detail: "Token metadata and NFT/cNFT data unavailable" });
     statuses.push("PARTIAL");
   } else {

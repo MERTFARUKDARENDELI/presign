@@ -4,7 +4,7 @@ import { logger } from "@/lib/api/logger";
 import { computeConcentration, evaluateTokenRisk } from "@/lib/security/rules/token";
 import { getParsedAccounts } from "@/lib/solana/accounts";
 import { rpcCall } from "@/lib/solana/client";
-import { getCluster, isHeliusConfigured } from "@/lib/solana/config";
+import { getCluster, isDasConfigured } from "@/lib/solana/config";
 import { parseMintAccount } from "@/lib/solana/parsers";
 import { getTokenMetadata } from "@/lib/solana/tokens";
 import { combineTokenAge, observationFromRugcheck, unavailableAge, type TokenAge } from "./age";
@@ -54,11 +54,11 @@ export async function analyzeToken(mint: string): Promise<TokenSecurityReport> {
     logger.warn("token.mint_fetch_failed", { code: isAppError(error) ? error.code : "UNKNOWN" });
   }
 
-  const heliusOn = isHeliusConfigured();
+  const dasOn = isDasConfigured();
   const [rugcheck, largest, metadata, onchainAge] = await Promise.all([
     getRugcheckReport(mint, "full"),
     mintInfo ? largestAccounts(mint) : Promise.resolve(null),
-    heliusOn ? getTokenMetadata(mint).catch(() => undefined) : Promise.resolve(undefined),
+    dasOn ? getTokenMetadata(mint).catch(() => undefined) : Promise.resolve(undefined),
     mintInfo ? getOnchainTokenAgeObservation(mint) : Promise.resolve(null),
   ]);
   const cluster = getCluster();
@@ -76,7 +76,7 @@ export async function analyzeToken(mint: string): Promise<TokenSecurityReport> {
     concentration,
     concentrationStatus: !mintInfo ? "SKIPPED" : largest ? "OK" : "FAILED",
     metadata: metadata ?? null,
-    metadataStatus: !heliusOn ? "NOT_CONFIGURED" : metadata === undefined ? "FAILED" : "OK",
+    metadataStatus: !dasOn ? "NOT_CONFIGURED" : metadata === undefined ? "FAILED" : "OK",
     age,
   });
 

@@ -127,6 +127,13 @@ describe("the status pill", () => {
       cleanup();
     }
   });
+  it("a server on its own RPC only has no Helius on purpose: no warning; an unusable address says the analysis is off (plan 2.3)", async () => {
+    const own = { helius: false, rugcheck: false, ai: "NOT_CONFIGURED", onlyRpc: "OK" };
+    expect(await pill(own, /AI off/)).not.toMatch(/amber|red/);
+    expect(document.body.textContent).not.toContain("Helius missing");
+    cleanup();
+    expect(await pill({ ...own, onlyRpc: "INVALID" }, /RPC address misconfigured/)).toMatch(/red/);
+  });
 });
 
 describe("colors", () => {
