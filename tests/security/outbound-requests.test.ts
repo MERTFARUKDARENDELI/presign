@@ -26,13 +26,13 @@ const serverFiles = [...walk(path.join(ROOT, "lib"), /\.ts$/), ...walk(path.join
   .filter((f) => !f.startsWith("lib/client/"));
 
 /** Every server file that makes a request, how many call sites, and where the host comes from (reviewed). */
-const REVIEWED: Record<string, { calls: number; host: string }> = {
-  "lib/ai/gemini.ts": { calls: 2, host: "fixed: generativelanguage.googleapis.com" },
-  "lib/token/rugcheck.ts": { calls: 1, host: "fixed: api.rugcheck.xyz (the mint is a validated address in the path)" },
-  "lib/verify/upgrade.ts": { calls: 1, host: "fixed: verify.osec.io (the program id is URL-encoded in the path)" },
-  "lib/solana/client.ts": { calls: 1, host: "operator: Helius from HELIUS_API_KEY, SOLANA_FALLBACK_RPC_URL, or the public RPC" },
-  "lib/api/shared-store.ts": { calls: 1, host: "operator: UPSTASH_REDIS_REST_URL / KV_REST_API_URL" },
-  "lib/api/alerts.ts": { calls: 1, host: "operator: PRESIGN_ALERT_WEBHOOK_URL, https only" },
+const REVIEWED: Record<string, { calls: number; host: string; offWithOwnRpcOnly?: string }> = {
+  "lib/ai/gemini.ts": { calls: 2, host: "fixed: generativelanguage.googleapis.com", offWithOwnRpcOnly: "lib/ai/gemini.ts" },
+  "lib/token/rugcheck.ts": { calls: 1, host: "fixed: api.rugcheck.xyz (the mint is a validated address in the path)", offWithOwnRpcOnly: "lib/token/rugcheck.ts" },
+  "lib/verify/upgrade.ts": { calls: 1, host: "fixed: verify.osec.io (the program id is URL-encoded in the path)", offWithOwnRpcOnly: "lib/verify/upgrade.ts" },
+  "lib/solana/client.ts": { calls: 1, host: "operator: Helius from HELIUS_API_KEY, SOLANA_FALLBACK_RPC_URL, or the public RPC; PRESIGN_ONLY_RPC_URL alone when it is set" },
+  "lib/api/shared-store.ts": { calls: 1, host: "operator: UPSTASH_REDIS_REST_URL / KV_REST_API_URL", offWithOwnRpcOnly: "lib/api/shared-store.ts" },
+  "lib/api/alerts.ts": { calls: 1, host: "operator: PRESIGN_ALERT_WEBHOOK_URL, https only", offWithOwnRpcOnly: "lib/api/alerts.ts" },
   "watchtower/io.ts": { calls: 3, host: "operator: PRESIGN_API_URL and ALERT_WEBHOOK_URL; fixed: api.telegram.org" },
   "watchtower/main.ts": { calls: 1, host: "the injected fetch watchtower/io.ts uses" },
 };
@@ -47,6 +47,16 @@ describe("outbound requests (plan A3-10)", () => {
       if (n) found[f] = n;
     }
     expect(found).toEqual(Object.fromEntries(Object.entries(REVIEWED).map(([f, r]) => [f, r.calls])));
+  });
+
+  it("with PRESIGN_ONLY_RPC_URL, every request of the web server except the RPC's checks the setting (plan 2.3; own-rpc-only.test.ts runs them)", () => {
+    // Watchtower is its own process: it sends alerts where its operator tells it to.
+    const unchecked = Object.entries(REVIEWED).filter(([f, r]) => !r.offWithOwnRpcOnly && !f.startsWith("watchtower/")).map(([f]) => f);
+    expect(unchecked).toEqual(["lib/solana/client.ts"]);
+    for (const r of Object.values(REVIEWED)) if (r.offWithOwnRpcOnly) expect(read(r.offWithOwnRpcOnly), r.offWithOwnRpcOnly).toContain("onlyRpcMode()");
+    // Claude is reached through its SDK, which makes its own request.
+    expect(serverFiles.filter((f) => /from "@anthropic-ai\/sdk"/.test(read(f)) && /new Anthropic\(/.test(read(f)))).toEqual(["lib/ai/client.ts"]);
+    expect(read("lib/ai/client.ts")).toContain("if (onlyRpcMode()) return null;");
   });
 
   it("no other HTTP, socket or DNS client is used on the server", () => {

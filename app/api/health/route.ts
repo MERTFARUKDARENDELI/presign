@@ -6,6 +6,7 @@ import { deploymentEnvironment } from "@/lib/api/environment";
 import { ok } from "@/lib/api/response";
 import { sharedStoreStatus, singleUseMode } from "@/lib/api/shared-store";
 import { canonicalOrigin, proxyTrust } from "@/lib/api/trusted-proxy";
+import { onlyRpc, onlyRpcMode } from "@/lib/outbound";
 import { approvalSigningStatus } from "@/lib/presign/approval-signer";
 import { sessionSecretConfigured } from "@/lib/presign/tokens";
 import { openRpcCircuits } from "@/lib/solana/client";
@@ -27,9 +28,12 @@ export const GET = withApi({ name: "health", limit: 60, windowMs: 60_000 }, asyn
     helius: isHeliusConfigured(),
     // RPC providers this instance is skipping after repeated failures (plan A3-11): names only, never a URL or key.
     rpcCircuitsOpen: openRpcCircuits(),
-    publicRpcFallback: process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true",
+    publicRpcFallback: process.env.SOLANA_DISABLE_PUBLIC_FALLBACK !== "true" && !onlyRpcMode(),
+    // PRESIGN_ONLY_RPC_URL (plan 2.3): "OK" when the server connects to that RPC address and nothing else; "INVALID" when
+    // the value cannot be used (nothing is contacted, and nothing is analyzed); "OFF" when it is not set.
+    onlyRpc: onlyRpc().state,
     // RugCheck indexes mainnet only, so it is inactive on devnet.
-    rugcheck: process.env.RUGCHECK_DISABLED !== "true" && cluster === "mainnet-beta",
+    rugcheck: process.env.RUGCHECK_DISABLED !== "true" && !onlyRpcMode() && cluster === "mainnet-beta",
     // Program upgrades are compared with OtterSec's verified builds unless the operator turned it off (plan 2.4).
     verifiedBuilds: verifiedBuildsEnabled(),
     ai: getAiStatus(),

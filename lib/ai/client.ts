@@ -1,5 +1,6 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
+import { onlyRpcMode } from "@/lib/outbound";
 
 /**
  * Claude access for the AI layer. Server-only: the key never reaches the
@@ -15,6 +16,7 @@ export function aiModel(): string {
 }
 
 export function configuredKey(): string | null {
+  if (onlyRpcMode()) return null;
   return process.env.ANTHROPIC_API_KEY?.trim() || null;
 }
 

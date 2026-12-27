@@ -10,6 +10,8 @@ interface Health {
   cluster: string;
   helius: boolean;
   publicRpcFallback: boolean;
+  /** A self-hosted server that connects to its own RPC only (PRESIGN_ONLY_RPC_URL). */
+  onlyRpc: "OFF" | "OK" | "INVALID";
   rugcheck: boolean;
   ai: "NOT_CONFIGURED" | "CONFIGURED" | "READY" | "INVALID_KEY" | "UNAVAILABLE";
 }
@@ -65,6 +67,9 @@ export default function SystemStatus() {
   if (health.cluster === "INVALID" || !CLIENT_CLUSTER_VALID) {
     return <span title="SOLANA_CLUSTER and NEXT_PUBLIC_SOLANA_CLUSTER must each be mainnet (or mainnet-beta) or devnet." className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">Cluster misconfigured — analysis is off</span>;
   }
+  if (health.onlyRpc === "INVALID") {
+    return <span title="PRESIGN_ONLY_RPC_URL must be the http(s) address of your own RPC, without a user name and password." className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs text-red-300">RPC address misconfigured — analysis is off</span>;
+  }
   // Server analyzes/submits on SOLANA_CLUSTER; the wallet context uses NEXT_PUBLIC_SOLANA_CLUSTER.
   if (health.cluster !== CLIENT_CLUSTER) {
     return (
@@ -75,7 +80,8 @@ export default function SystemStatus() {
   }
 
   // Only a successful provider call counts as "ready"; a merely present key is shown as unverified.
-  const degraded = !health.helius || health.ai === "INVALID_KEY" || health.ai === "UNAVAILABLE";
+  const ownRpc = health.onlyRpc === "OK";
+  const degraded = (!health.helius && !ownRpc) || health.ai === "INVALID_KEY" || health.ai === "UNAVAILABLE";
   // An AI that no request has used yet, or that is switched off, is no fault: said in words, without a warning color.
   const quiet = !degraded && health.ai !== "READY";
   async function verifyAi() {
@@ -95,7 +101,7 @@ export default function SystemStatus() {
 
   const title = [
     `Cluster: ${clusterLabel(health.cluster)}`,
-    `Helius: ${health.helius ? "configured" : "missing (enhanced data unavailable)"}`,
+    ownRpc ? "RPC: your own; this server connects to nothing else" : `Helius: ${health.helius ? "configured" : "missing (enhanced data unavailable)"}`,
     `Public RPC fallback: ${health.publicRpcFallback ? "on" : "off"}`,
     `RugCheck: ${health.rugcheck ? "on" : "off"}`,
     `AI: ${AI_LABEL[health.ai]}`,
@@ -113,7 +119,7 @@ export default function SystemStatus() {
         <span className="mr-1.5">●</span>
         {clusterLabel(health.cluster)}
         <span key={`ai-${health.ai}`}>{AI_SUFFIX[health.ai]}</span>
-        {!health.helius && <span key="helius-missing"> · Helius missing</span>}
+        {!health.helius && !ownRpc && <span key="helius-missing"> · Helius missing</span>}
       </span>
       {OPERATOR_TOOLS && (health.ai === "CONFIGURED" || health.ai === "UNAVAILABLE") && (
         <button type="button" onClick={() => void verifyAi()} disabled={verifying} title="One lightweight check of the server's AI key (no tokens generated; cached for 10 minutes)." className="rounded-full border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-800 disabled:opacity-50">

@@ -14,6 +14,7 @@ values for every secret below (`docs/ops/environments.md`).
 | `PRESIGN_APPROVAL_SIGNING_KEY` | Vercel (both projects; Production only, Sensitive) | Signs the approval confirmations the extension accepts: whoever holds it can approve any request for extension users | Yearly; at once on suspicion (below) |
 | `HELIUS_API_KEY` | Vercel (both) | RPC, DAS, credits | Every 90 days; on suspicion |
 | `SOLANA_FALLBACK_RPC_URL` | Vercel (optional) | A second RPC; may embed a key | With its provider's key |
+| `PRESIGN_ONLY_RPC_URL` | Self-hosted servers only (`docs/self-host.md`) | The organization's RPC; may embed a key | With its provider's key |
 | `ANTHROPIC_API_KEY` | Vercel (both) | AI explanations, billing | Every 90 days; on suspicion |
 | `GEMINI_API_KEY` | Vercel (both) | Backup AI explanations | Every 90 days; on suspicion |
 | `RUGCHECK_API_KEY` | Vercel (optional) | RugCheck API | If used |

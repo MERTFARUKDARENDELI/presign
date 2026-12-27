@@ -25,3 +25,4 @@ export function getRpcProviders(): RpcProvider[] {
 }
 
 export const isHeliusConfigured = () => false;
+export const isDasConfigured = () => true;

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { canonicalOrigin } from "@/lib/api/trusted-proxy";
+import { onlyRpcMode } from "@/lib/outbound";
 import { buildCsp, newNonce, PRIVATE_PATH } from "@/lib/security/csp";
 import { isSearchable } from "@/lib/site";
 
@@ -21,7 +22,7 @@ export function proxy(request: NextRequest) {
   if (canonical && host && host !== canonical.host) {
     return NextResponse.redirect(new URL(`${request.nextUrl.pathname}${request.nextUrl.search}`, canonical), 308);
   }
-  const csp = buildCsp(newNonce(), process.env.NODE_ENV === "development", request.nextUrl.pathname === PRIVATE_PATH);
+  const csp = buildCsp(newNonce(), process.env.NODE_ENV === "development", request.nextUrl.pathname === PRIVATE_PATH, onlyRpcMode());
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("Content-Security-Policy", csp);
   const response = NextResponse.next({ request: { headers: requestHeaders } });

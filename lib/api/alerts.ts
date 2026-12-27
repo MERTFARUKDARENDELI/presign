@@ -6,6 +6,7 @@
  * error code and a redacted, truncated error message: never request bodies,
  * keys or headers. Without the variable nothing is sent.
  */
+import { onlyRpcMode } from "@/lib/outbound";
 import { deploymentEnvironment } from "./environment";
 
 /** Warnings worth waking someone for; every error-level event alerts too. */
@@ -16,6 +17,7 @@ const lastSent = new Map<string, { at: number; held: number }>();
 const pending = new Set<Promise<unknown>>();
 
 export function alertWebhook(): string | null {
+  if (onlyRpcMode()) return null;
   const value = process.env.PRESIGN_ALERT_WEBHOOK_URL?.trim();
   if (!value) return null;
   try {

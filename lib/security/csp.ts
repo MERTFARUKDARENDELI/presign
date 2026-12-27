@@ -14,17 +14,20 @@
  *
  * `ownRpc` is for PRIVATE_PATH alone, where the person connects an RPC provider of their own: any https host, or a node on
  * this computer. That page narrows it to the one provider before it takes a transaction (lib/client/private-lock.ts).
+ *
+ * `onlyOwnServer` is for a self-hosted Presign that connects to its own RPC only (PRESIGN_ONLY_RPC_URL): its pages may
+ * not reach Solana's public endpoints either. The wallet adapter reads the cluster from their name, without a request.
  */
 export const PRIVATE_PATH = "/private";
 
-export function buildCsp(nonce: string, isDev: boolean, ownRpc = false): string {
+export function buildCsp(nonce: string, isDev: boolean, ownRpc = false, onlyOwnServer = false): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self' https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com ws://localhost:*" + (ownRpc ? " https: http://localhost:* http://127.0.0.1:*" : ""),
+    `connect-src 'self'${onlyOwnServer ? "" : " https://api.mainnet.solana.com https://api.devnet.solana.com wss://api.mainnet.solana.com wss://api.devnet.solana.com"} ws://localhost:*` + (ownRpc ? " https: http://localhost:* http://127.0.0.1:*" : ""),
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",

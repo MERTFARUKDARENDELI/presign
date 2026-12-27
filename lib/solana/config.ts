@@ -1,5 +1,6 @@
 import "server-only";
 import { AppError } from "@/lib/api/errors";
+import { onlyRpc } from "@/lib/outbound";
 import { type Cluster, isSharedPublicEndpoint, PUBLIC_RPC, parseClusterName } from "@/lib/solana/cluster";
 
 export type { Cluster } from "@/lib/solana/cluster";
@@ -9,7 +10,7 @@ export interface RpcProvider {
   source: "HELIUS_RPC" | "PUBLIC_RPC";
   /** Contains the API key for Helius — never log or return to clients. */
   url: string;
-  /** Helius DAS (getAsset, getAssetsByOwner) is only available on Helius. */
+  /** Token names and assets (DAS: getAssetBatch, getAssetsByOwner): Helius has them, and some other providers. */
   supportsDas: boolean;
   /** Solana's own shared endpoint: no contract covers what it does with a request (see PAYLOAD_METHODS in client.ts). */
   sharedPublicEndpoint: boolean;
@@ -36,6 +37,11 @@ export function getCluster(): Cluster {
 
 export function getRpcProviders(): RpcProvider[] {
   const cluster = getCluster();
+  const only = onlyRpc();
+  if (only.state === "INVALID") throw new AppError("NOT_CONFIGURED", "PRESIGN_ONLY_RPC_URL is not a usable RPC address. Nothing was analyzed or sent.", { reason: "INVALID_ONLY_RPC" });
+  // DAS is asked for: a node without it answers "method not found", which is reported as a check that did not run.
+  if (only.state === "OK") return [{ name: "fallback", source: "PUBLIC_RPC", url: only.url, supportsDas: true, sharedPublicEndpoint: false }];
+
   const providers: RpcProvider[] = [];
   const key = process.env.HELIUS_API_KEY?.trim();
 
@@ -65,5 +71,10 @@ export function getRpcProviders(): RpcProvider[] {
 }
 
 export function isHeliusConfigured(): boolean {
-  return Boolean(process.env.HELIUS_API_KEY?.trim());
+  return onlyRpc().state === "OFF" && Boolean(process.env.HELIUS_API_KEY?.trim());
+}
+
+/** Whether token names and assets (DAS) can be asked for at all: from Helius, or from the organization's own RPC. */
+export function isDasConfigured(): boolean {
+  return isHeliusConfigured() || onlyRpc().state === "OK";
 }

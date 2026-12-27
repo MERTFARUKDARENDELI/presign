@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { logger } from "@/lib/api/logger";
 import { TtlCache } from "@/lib/cache";
+import { onlyRpcMode } from "@/lib/outbound";
 import { rpcCall } from "@/lib/solana/client";
 import { BPF_LOADER_UPGRADEABLE_ID } from "@/lib/solana/constants";
 import type { DecodedTransaction } from "@/lib/transaction/types";
@@ -52,7 +53,7 @@ const registryCache = new TtlCache<VerifiedBuildStatus | null>(10 * 60_000, 500)
 
 const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
 
-export const verifiedBuildsEnabled = () => process.env.OTTERSEC_DISABLED !== "true";
+export const verifiedBuildsEnabled = () => process.env.OTTERSEC_DISABLED !== "true" && !onlyRpcMode();
 
 export async function verifiedBuildStatus(program: string): Promise<VerifiedBuildStatus | null> {
   if (!verifiedBuildsEnabled()) return null;

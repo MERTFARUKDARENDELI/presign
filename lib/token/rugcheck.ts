@@ -1,6 +1,7 @@
 import "server-only";
 import { logger } from "@/lib/api/logger";
 import { TtlCache } from "@/lib/cache";
+import { onlyRpcMode } from "@/lib/outbound";
 import { getCluster } from "@/lib/solana/config";
 import { parseRugcheck, type RugcheckResult } from "./rugcheck-types";
 
@@ -46,7 +47,8 @@ async function fetchReport(mint: string, detail: "summary" | "full"): Promise<Ru
 }
 
 export async function getRugcheckReport(mint: string, detail: "summary" | "full" = "summary"): Promise<RugcheckResult> {
-  if (process.env.RUGCHECK_DISABLED === "true") return { ok: false, reason: "UNAVAILABLE" };
+  // The setting stays here, spelled out: private mode's build sets it, which drops the request from the browser bundle.
+  if (process.env.RUGCHECK_DISABLED === "true" || onlyRpcMode()) return { ok: false, reason: "UNAVAILABLE" };
   if (getCluster() !== "mainnet-beta") return { ok: false, reason: "UNSUPPORTED_CLUSTER" };
   const key = `${detail}:${mint}`;
   const result = await cache.getOrLoad(key, () => fetchReport(mint, detail));

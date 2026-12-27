@@ -1,6 +1,6 @@
 // Post-deploy check (plan A3-14; docs/ops/environments.md): is this deployment healthy enough to keep?
 //
-//   node scripts/ops/smoke.mjs https://presign-app.vercel.app [--profile production|basic] [--commit <sha>]
+//   node scripts/ops/smoke.mjs https://presign-app.vercel.app [--profile production|self-hosted|basic] [--commit <sha>]
 //
 // "production" (default) checks:
 // - /api/health answers;
@@ -15,10 +15,15 @@
 // check is about the new deployment, not the one before it. An open RPC circuit is printed as a warning only: it means
 // a provider outage, which rolling back would not fix.
 //
+// "self-hosted" is for your own server with PRESIGN_ONLY_RPC_URL (docs/self-host.md): the setting is in place and usable,
+// your RPC answers through Presign, the session secret is set, single use is held, and no published test key signs.
+//
 // "basic" checks only that the health route and the pages answer (a local or preview build without production secrets).
 // Exits 0 when every check passes, 1 with the failures listed otherwise. Prints statuses only, never a secret.
 import { pathToFileURL } from "node:url";
 
+/** A mint that exists on every cluster. */
+const WRAPPED_SOL = "So11111111111111111111111111111111111111112";
 export const PAGES = ["/", "/verify", "/transaction", "/case/drift", "/docs", "/dashboard", "/demo"];
 
 /** The failures in a /api/health body for a profile; [] when it is healthy. */
@@ -29,6 +34,13 @@ export function healthProblems(body, profile = "production") {
   const problems = [];
   if (d.clusterError || (d.cluster !== "mainnet-beta" && d.cluster !== "devnet")) problems.push(`cluster is ${JSON.stringify(d.cluster)}`);
   if (d.presignSessionSecret !== true) problems.push("presignSessionSecret is not set");
+  if (profile === "self-hosted") {
+    if (d.onlyRpc !== "OK") problems.push(d.onlyRpc === "INVALID" ? "PRESIGN_ONLY_RPC_URL is not a usable address" : "PRESIGN_ONLY_RPC_URL is not set: the server may contact other services");
+    if (d.singleUse !== "memory") problems.push(`singleUse is ${JSON.stringify(d.singleUse)}: set PRESIGN_SINGLE_INSTANCE=true and run one container`);
+    // "missing" is fine without the browser extension.
+    if (d.approvalSigning !== "configured" && d.approvalSigning !== "missing") problems.push(`approvalSigning is ${JSON.stringify(d.approvalSigning)}`);
+    return problems;
+  }
   if (d.singleUse !== "shared") problems.push(`singleUse is ${JSON.stringify(d.singleUse)}, not "shared"`);
   if (d.approvalSigning !== "configured") problems.push(`approvalSigning is ${JSON.stringify(d.approvalSigning)}, not "configured"`);
   return problems;
@@ -45,6 +57,7 @@ export async function smoke(base, { profile = "production", commit = null, fetch
     return ["not a URL"];
   }
   const get = (path) => fetchImpl(`${origin}${path}`, { redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { "user-agent": "presign-smoke" } });
+  const postToken = () => fetchImpl(`${origin}/api/token`, { method: "POST", signal: AbortSignal.timeout(60_000), headers: { "user-agent": "presign-smoke", "content-type": "application/json" }, body: JSON.stringify({ mint: WRAPPED_SOL }) });
   const problems = [];
   let environment;
   const health = async () => {
@@ -67,6 +80,15 @@ export async function smoke(base, { profile = "production", commit = null, fetch
     if (Array.isArray(body?.data?.rpcCircuitsOpen) && body.data.rpcCircuitsOpen.length) warn(`RPC circuits open (a provider outage, not this deployment): ${body.data.rpcCircuitsOpen.join(", ")}`);
   } catch (error) {
     problems.push(`/api/health did not answer (${error?.name ?? "error"})`);
+  }
+  if (profile === "self-hosted") {
+    try {
+      const res = await postToken();
+      const sources = (await res.json())?.data?.risk?.sources;
+      if (!Array.isArray(sources) || sources.some((s) => s.detail === "Mint account could not be fetched")) problems.push("the RPC does not answer Presign: check PRESIGN_ONLY_RPC_URL and that the server can reach it");
+    } catch (error) {
+      problems.push(`the RPC check did not finish (${error?.name ?? "error"})`);
+    }
   }
   for (const path of PAGES) {
     try {
@@ -92,8 +114,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const profile = pi >= 0 ? args[pi + 1] : "production";
   const ci = args.indexOf("--commit");
   const commit = ci >= 0 ? args[ci + 1] : null;
-  if (!base || (profile !== "production" && profile !== "basic") || (ci >= 0 && !/^[0-9a-f]{7,40}$/.test(commit ?? ""))) {
-    console.error("usage: node scripts/ops/smoke.mjs <https://deployment> [--profile production|basic] [--commit <sha>]");
+  if (!base || !["production", "self-hosted", "basic"].includes(profile) || (ci >= 0 && !/^[0-9a-f]{7,40}$/.test(commit ?? ""))) {
+    console.error("usage: node scripts/ops/smoke.mjs <https://deployment> [--profile production|self-hosted|basic] [--commit <sha>]");
     process.exit(2);
   }
   const problems = await smoke(base, { profile, commit, warn: (w) => console.warn(`warning: ${w}`) });
