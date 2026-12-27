@@ -40,8 +40,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
    renew `Expires` in security.txt every year.
 10. **Presign Guard on devnet (SOL-010).** Version 1, which holds the demo guards, still has the old veto rule.
     The owner deployed version 2 under its own program id (`2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`) on
-    2026-12-27. Waiting on the owner, each step separately: publishing its IDL, moving its upgrade authority to a
-    multisig, new guards, and `NEXT_PUBLIC_GUARD_PROGRAM_ID` on the sites (`guard/DESIGN.md`, "Version 2").
+    2026-12-27 and published its IDL. Waiting on the owner, each step separately: moving its upgrade authority to a
+    multisig, moving authorities to new guards, and `NEXT_PUBLIC_GUARD_PROGRAM_ID` on the sites (`guard/DESIGN.md`, "Version 2").
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
     points to and say so in the bot's description.
 12. **Releases (CI-006).** `npm run package:extension` builds `extension/release/presign-extension-<version>.zip` and

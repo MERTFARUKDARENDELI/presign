@@ -93,6 +93,16 @@ for step in setup swap-propose attack-execute veto execute-action status; do npm
 
 The program refuses the vetoed action with `NotPending`, and `status` shows the guardians unchanged.
 
+Run on devnet on 2026-12-27, read back from the chain:
+
+| What | Devnet address |
+|---|---|
+| Presign Guard version 2 (IDL published) | `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` |
+| Squads v4 multisig (2 of 3, no time lock) | `5yaupJFbcCHjC2W34aGgj4XdpAPZmzyEiHy3pn8hVnYa` |
+| Guard (proposer = vault, 3 guardians, 1-hour delay) | `J22qj1krDM7uS2Kr6Eq8t2ap7tnK9WQsv5bpMuP2B1sr` |
+| Guardian swap (vetoed) | `HdCa9TPSTkLapiZX2PV1kEAAJm39ujCppmhUXGnxuCST` |
+| Veto, signed by the guardian the swap would have replaced | `2A2nRVKaGMhigHt4yWC9KvaCfnZRz7inBTgmqKUqtna2CjQrjDQDbash6sNYwqwiyeTgfYqYgo8UcQEHqbv5wdWH` |
+
 Presign must run against devnet with the guard configured:
 
 ```bash

@@ -2,7 +2,7 @@
 
 Presign tells signers what a proposal does. **Presign Guard makes the dangerous ones wait, and lets any one honest signer stop them.**
 
-Status: the source is **version 2**, with its own program id `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`, and is **deployed on devnet since 2026-12-27** (slot 537607941; no guard uses it yet, IDL not published). It builds with Anchor 1.x as sBPF v3 (`cargo-build-sbf` 4.6.0); 19 LiteSVM tests cover the plan below; the IDL (`idl/presign_guard.json`) is checked against Presign's TypeScript codec in `tests/unit/guard-idl.test.ts`. Unaudited.
+Status: the source is **version 2**, with its own program id `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`, and is **deployed on devnet since 2026-12-27** (slot 537607941, IDL published; one demo guard). It builds with Anchor 1.x as sBPF v3 (`cargo-build-sbf` 4.6.0); 19 LiteSVM tests cover the plan below; the IDL (`idl/presign_guard.json`) is checked against Presign's TypeScript codec in `tests/unit/guard-idl.test.ts`. Unaudited.
 
 Devnet still runs **version 1**: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (IDL published through the Program Metadata program, kept here as `idl/presign_guard_v1.json`). Presign reads the accounts of both versions. Read [Version 2](#version-2) before deploying anything.
 
@@ -113,7 +113,7 @@ The instructions, their arguments and their accounts are unchanged. The two acco
 
 **Do not put this source over the version 1 program.** An upgrade in place would make every existing guard unreadable, and the authorities those guards hold would be stuck until the old program is put back. Version 2 therefore has a new program id, `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` (`declare_id!` and `Anchor.toml`; the owner created the key on 2026-12-27). What is left, each step with the owner's approval:
 
-1. Done on 2026-12-27: deployed to devnet. The bytes on chain are the tested sBPF v3 build of commit `6ce0ab7` (221,184 bytes, sha256 `0b1df6080cb79f5c00ecf5b8c9abe6e18747e88dce4154e6dd384276e6fc240d`); the upgrade authority is a single devnet wallet, `5XSWEAJ42LZMqcrKMF66Cj3s39174gMucNP9UtLMQbGq`. A v0 build was refused first: since SIMD-0500 devnet and mainnet accept no older format for a deploy or an upgrade, which also holds for any upgrade of version 1. Version 1 stays where it is and its guards keep working.
+1. Done on 2026-12-27: deployed to devnet. The bytes on chain are the tested sBPF v3 build of commit `6ce0ab7` (221,184 bytes, sha256 `0b1df6080cb79f5c00ecf5b8c9abe6e18747e88dce4154e6dd384276e6fc240d`); the upgrade authority is a single devnet wallet, `5XSWEAJ42LZMqcrKMF66Cj3s39174gMucNP9UtLMQbGq`. A v0 build was refused first: since SIMD-0500 devnet and mainnet accept no older format for a deploy or an upgrade, which also holds for any upgrade of version 1. Version 1 stays where it is and its guards keep working. The IDL is published, and the guardian swap that version 1 lets through was vetoed on devnet by the guardian being replaced (`docs/guides/devnet-demo.md`).
 2. Create new guards and move the authorities to them through the old guards.
 3. Set the Guard program id of the deployments (`NEXT_PUBLIC_GUARD_PROGRAM_ID`). A deployment knows one Guard program: after the switch it no longer recognizes guards of version 1.
 
