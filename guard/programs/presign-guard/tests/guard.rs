@@ -18,6 +18,8 @@ use {
 const DELAY: u32 = 7_200;
 const SOL: u64 = 1_000_000_000;
 
+const PROGRAM: &[u8] = include_bytes!(concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/presign_guard.so"));
+
 struct Env {
     svm: LiteSVM,
     payer: Keypair,
@@ -48,8 +50,7 @@ impl Env {
     /// A guard with `n` guardians and a two-hour delay; the guard signer holds 1 SOL.
     fn new(n: usize) -> Self {
         let mut svm = LiteSVM::new();
-        let bytes = include_bytes!(concat!(env!("CARGO_TARGET_TMPDIR"), "/../deploy/presign_guard.so"));
-        svm.add_program(presign_guard::id(), bytes).unwrap();
+        svm.add_program(presign_guard::id(), PROGRAM).unwrap();
         let payer = Keypair::new();
         let proposer = Keypair::new();
         let outsider = Keypair::new();
@@ -271,7 +272,7 @@ fn execute_waits_for_the_delay_then_anyone_can_run_it_once() {
 fn a_missing_account_fails_without_changing_state() {
     let mut env = Env::new(2);
     let recipient = Keypair::new().pubkey();
-    let i = env.schedule(vec![env.pay(recipient, 1_000)]).unwrap();
+    let i = env.schedule(vec![env.pay(recipient, SOL / 2)]).unwrap();
     env.warp(i64::from(DELAY));
     assert!(env.execute(i, Some(recipient)).unwrap_err().contains(&code(GuardError::MissingAccount)));
     assert_eq!(env.action(i).status, ActionStatus::Pending);
@@ -561,4 +562,15 @@ fn a_version_1_account_is_refused_not_misread() {
     // 3002: AccountDiscriminatorMismatch.
     assert!(env.veto(i, &g0).unwrap_err().contains("Custom(3002)"));
     assert!(env.execute(i, None).unwrap_err().contains("Custom(3002)"));
+}
+
+/// `add_program` skips the loader's checks. This one goes through the upgradeable loader with
+/// mainnet's feature gates, which since SIMD-0500 refuse every format older than sBPF v3
+/// (devnet refused a v0 build of this program on 2026-12-27).
+#[test]
+fn the_built_program_is_accepted_by_the_loader() {
+    let mut svm = LiteSVM::new();
+    let payer = Keypair::new();
+    svm.airdrop(&payer.pubkey(), 100 * SOL).unwrap();
+    litesvm_loader::deploy_upgradeable_program(&mut svm, &payer, &Keypair::new(), PROGRAM).unwrap();
 }

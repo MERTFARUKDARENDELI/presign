@@ -4,7 +4,7 @@ Runbook for the pitch scene "a guardian vetoes the takeover" and the technical d
 
 ## 0. Toolchain (once)
 
-Rust, Agave (Solana CLI) 3.1.10, Anchor 1.1.x, Node 24 — inside WSL/Linux. Program id: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
+Rust, Agave (Solana CLI) 4.5.2, `cargo install cargo-build-sbf --version 4.6.0 --locked` (sBPF v3; devnet refuses older formats), Anchor 1.2.x, Node 24 — inside WSL/Linux. Program id: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
 
 ## Deployed (2026-10-02)
 

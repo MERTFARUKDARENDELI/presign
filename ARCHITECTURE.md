@@ -49,9 +49,9 @@ Versions are the ranges in `package.json`; "locked" is what `package-lock.json` 
 
 | Technology | Version | Used for |
 |---|---|---|
-| Rust toolchain | `1.89.0` (`guard/rust-toolchain.toml`) | Program build |
+| Rust toolchain | `1.97.1` (`guard/rust-toolchain.toml`) | Program tests and tools; the program itself is built by the platform tools' Rust 1.95 |
 | anchor-lang | `"1.1.2"` in `Cargo.toml`, locked `1.2.0` (PR #12 to 1.2.2 open) | Program framework |
-| Agave / `cargo build-sbf` | 3.1.10 | SBF build (CI and WSL) |
+| `cargo-build-sbf` / Agave CLI | 4.6.0 / 4.5.2 | sBPF v3 build (CI and WSL) / deploy (WSL) |
 | litesvm | `0.10.0` (+ solana-message / -transaction / -signer / -keypair 3.x) | In-process program tests. PRs #13/#14 (solana-message 6, solana-keypair 4) fail the Guard CI job |
 
 ### Infrastructure and tooling
@@ -377,7 +377,7 @@ can veto**. The multisig keeps its routine authorities and stays fast.
 | `update_config(config)` | guard signer only | New proposer / guardians / delay, which invalidates every older action; reachable only through a scheduled, delayed, vetoable action |
 | `close_action()` | anyone | Finished or no longer executable: releases contents and rent (only to its payer), keeps the outcome |
 
-Security mechanisms (invariants, each covered by one of the 18 LiteSVM tests in `tests/guard.rs`): the guard signer
+Security mechanisms (invariants, each covered by one of the 19 LiteSVM tests in `tests/guard.rs`): the guard signer
 signs only in `execute` for a Pending, past-eta, never vetoed/cancelled action; a scheduled instruction may require
 exactly one signer, the guard signer (no smuggled authority); the only self-call allowed is `update_config`; a
 guardian cannot veto only the action that removes exactly itself and nothing else (no key added, delay not
@@ -393,7 +393,7 @@ end to end (`docs/guides/devnet-demo.md`, `scripts/devnet/guard-demo.ts`).
 **Known gap:** the deployed devnet binary predates the 2026-10-18 tightening of the veto rule (invariant 4): on it a
 compromised proposer can swap a guardian for its own key without that guardian being able to veto (on a
 single-guardian guard nobody can). Upgrading it needs the owner's approval. Before mainnet (plan stage A15):
-release version 2, independent audit, sBPFv3 build (A5-05).
+release version 2, independent audit.
 
 TypeScript side: `lib/guard/codec.ts` (instruction / account codec, IDL-checked), `analyze.ts` (decode scheduled
 instructions and classify them like immediate ones; one level lower only when delay and veto are verified
@@ -556,6 +556,6 @@ Most critical functions (change only with tests and the matching skill loaded):
 - Drift fixtures are real mainnet bytes; Squads and Guard discriminators are recomputed from names in tests.
 - Extension e2e in real Chrome (`scripts/extension-e2e.mjs`, isolated by `scripts/e2e/local.mjs` with a mock RPC and
   fake wallets): 96/96 checks locally on 2026-12-01; a CI job runs it headless.
-- Guard: 18 LiteSVM tests (`cargo test -p presign-guard`), IDL checked against the TS codec.
+- Guard: 19 LiteSVM tests (`cargo test -p presign-guard`), IDL checked against the TS codec.
 - Mutation testing (Stryker, `npm run test:mutation`, not in CI) over `lib/security/**` and `lib/agent/gate.ts`;
   property tests (fast-check), e.g. on the CPI call tree.

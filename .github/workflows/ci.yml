@@ -67,21 +67,14 @@ jobs:
             ~/.cargo/git
             ~/.cache/solana
             guard/target
-          key: guard-${{ runner.os }}-${{ hashFiles('guard/Cargo.lock', 'guard/rust-toolchain.toml') }}
-      # The release archive itself, checked against the SHA-256 GitHub publishes for the v3.1.10 asset,
-      # instead of piping an install script into sh.
-      - name: Install Agave (Solana CLI) 3.1.10, checksum verified
-        env:
-          AGAVE_URL: https://github.com/anza-xyz/agave/releases/download/v3.1.10/solana-release-x86_64-unknown-linux-gnu.tar.bz2
-          AGAVE_SHA256: a7205ff29bcf0f7199740225ecae2b85a28ea9668892d5ec21bd9749882984a1
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/agave.tar.bz2" "$AGAVE_URL"
-          echo "$AGAVE_SHA256  $RUNNER_TEMP/agave.tar.bz2" | sha256sum -c -
-          tar -xjf "$RUNNER_TEMP/agave.tar.bz2" -C "$HOME"
-          echo "$HOME/solana-release/bin" >> "$GITHUB_PATH"
-      # rust-toolchain.toml pins the host toolchain; cargo build-sbf uses the Agave platform tools.
-      - run: cargo build-sbf --manifest-path programs/presign-guard/Cargo.toml
-      - run: cargo test -p presign-guard
+          key: guard-sbf4.6.0-${{ runner.os }}-${{ hashFiles('guard/Cargo.lock', 'guard/rust-toolchain.toml') }}
+      # Since Agave 4.4 the builder is its own package. From 4.4.0 it builds sBPF v3 by default, the only format devnet and
+      # mainnet accept for a deploy or an upgrade (SIMD-0500, plan A5-05). crates.io checksums verify the source.
+      - name: Install cargo-build-sbf 4.6.0
+        run: cargo install cargo-build-sbf --version 4.6.0 --locked --root "$RUNNER_TEMP/sbf" && echo "$RUNNER_TEMP/sbf/bin" >> "$GITHUB_PATH"
+      # rust-toolchain.toml pins the host toolchain; cargo build-sbf uses its own platform tools (v1.58).
+      - run: cargo build-sbf --manifest-path programs/presign-guard/Cargo.toml -- --locked
+      - run: cargo test -p presign-guard --locked
 
   extension-e2e:
     name: Extension end-to-end (headless Chrome, local mock RPC)
