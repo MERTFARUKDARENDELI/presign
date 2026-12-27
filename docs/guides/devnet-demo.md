@@ -4,7 +4,7 @@ Runbook for the pitch scene "a guardian vetoes the takeover" and the technical d
 
 ## 0. Toolchain (once)
 
-Rust, Agave (Solana CLI) 4.5.2, `cargo install cargo-build-sbf --version 4.6.0 --locked` (sBPF v3; devnet refuses older formats), Anchor 1.2.x, Node 24 — inside WSL/Linux. Program id: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
+Rust, Agave (Solana CLI) 4.5.2, `cargo install cargo-build-sbf --version 4.6.0 --locked` (sBPF v3; devnet refuses older formats), Anchor 1.2.x, Node 24 — inside WSL/Linux. Version 1 program id, used by this demo: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
 
 ## Deployed (2026-10-02)
 
@@ -45,9 +45,9 @@ solana address
 
 ## 2. Build, test and deploy the program
 
-> **The source is version 2; devnet runs version 1.** Do not put this source over
+> **The source is version 2; this demo runs on version 1.** Do not put this source over
 > `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`: existing guards would become unreadable and the authorities they
-> hold stuck. Version 2 has its own program id; read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first.
+> hold stuck. Version 2 is on devnet under its own program id since 2026-12-27; read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first.
 > The scenario below runs against the version 1 program on devnet, and `demo:guard` now defaults to the version 2
 > id: set `GUARD_PROGRAM_ID=A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` for every step. Version 2 refuses a delay under one hour, so the local rehearsal above
 > (120 seconds) needs the version 1 source, commit `ce6340c`.

@@ -38,10 +38,10 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
    `gh api -X PUT repos/MERTFARUKDARENDELI/presign/private-vulnerability-reporting`), otherwise the link leads nowhere.
    Confirm or change the stated response times (3 business days to acknowledge, 10 to a first assessment), and
    renew `Expires` in security.txt every year.
-10. **Presign Guard on devnet (SOL-010).** The deployed program still has the old veto rule. Upgrading it is a devnet
-    transaction signed by the upgrade authority — the owner's decision; nothing was deployed. The
-    source is now version 2, which must not replace the devnet program in place. It has its own program id
-    (`2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`); deploying it is waiting on the owner (`guard/DESIGN.md`, "Version 2").
+10. **Presign Guard on devnet (SOL-010).** Version 1, which holds the demo guards, still has the old veto rule.
+    The owner deployed version 2 under its own program id (`2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`) on
+    2026-12-27. Waiting on the owner, each step separately: publishing its IDL, moving its upgrade authority to a
+    multisig, new guards, and `NEXT_PUBLIC_GUARD_PROGRAM_ID` on the sites (`guard/DESIGN.md`, "Version 2").
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
     points to and say so in the bot's description.
 12. **Releases (CI-006).** `npm run package:extension` builds `extension/release/presign-extension-<version>.zip` and

@@ -353,8 +353,8 @@ public key in `extension/src/lib/approval-keys.ts`. Build: `npm run build:extens
 Source `guard/programs/presign-guard/src/lib.rs` (Anchor), design `guard/DESIGN.md`, IDL `guard/idl/presign_guard.json`.
 Program ids: version 2 `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` (`declare_id!`, `Anchor.toml` devnet + localnet),
 version 1 `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`.
-**Deployed on devnet only, unaudited.** The source is version 2 and is not deployed; devnet runs version 1 (IDL
-`guard/idl/presign_guard_v1.json`). `lib/guard/` reads both. Differences and deployment rules: "Version 2" in
+**Deployed on devnet only, unaudited.** The source is version 2, on devnet since 2026-12-27 (slot 537607941) with no guards
+yet; the demo guards are on version 1, which stays deployed (IDL `guard/idl/presign_guard_v1.json`). `lib/guard/` reads both. Differences and deployment rules: "Version 2" in
 `guard/DESIGN.md`. The tables below describe version 2.
 
 Purpose: critical authorities (protocol admin, program upgrade authority, mint / freeze authority) are handed to a
@@ -390,10 +390,10 @@ Devnet state: demo multisig `4o3HbAWnHJXQQhvd5uzsAv4uGwCMKKMWu532m9WFJUyo`, guar
 `9fXtKYAQ3CQpjrWxgPpZmMYnT3qFHPDxKgtaGsTnQdsJ`; the full schedule → CRITICAL → veto → refused execute scenario ran
 end to end (`docs/guides/devnet-demo.md`, `scripts/devnet/guard-demo.ts`).
 
-**Known gap:** the deployed devnet binary predates the 2026-10-18 tightening of the veto rule (invariant 4): on it a
+**Known gap:** the version 1 program on devnet predates the 2026-10-18 tightening of the veto rule (invariant 4): on it a
 compromised proposer can swap a guardian for its own key without that guardian being able to veto (on a
-single-guardian guard nobody can). Upgrading it needs the owner's approval. Before mainnet (plan stage A15):
-release version 2, independent audit.
+single-guardian guard nobody can). Version 2 has the current rule. Before mainnet (plan stage A15): move the guards to
+version 2, independent audit.
 
 TypeScript side: `lib/guard/codec.ts` (instruction / account codec, IDL-checked), `analyze.ts` (decode scheduled
 instructions and classify them like immediate ones; one level lower only when delay and veto are verified
