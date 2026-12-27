@@ -47,22 +47,25 @@ solana address
 
 > **The source is version 2; devnet runs version 1.** Do not put this source over
 > `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`: existing guards would become unreadable and the authorities they
-> hold stuck. Read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first. The scenario below still runs
-> against the version 1 program on devnet. Version 2 refuses a delay under one hour, so the local rehearsal above
+> hold stuck. Version 2 has its own program id; read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first.
+> The scenario below runs against the version 1 program on devnet, and `demo:guard` now defaults to the version 2
+> id: set `GUARD_PROGRAM_ID=A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` for every step. Version 2 refuses a delay under one hour, so the local rehearsal above
 > (120 seconds) needs the version 1 source, commit `ce6340c`.
 
 ```bash
 cd guard && anchor build && cargo test -p presign-guard
 ```
 
+Name the program's own key explicitly (the build writes a random one next to the binary):
+
 ```bash
-anchor deploy --provider.cluster devnet
+solana program deploy --url devnet --program-id <program key file> <built presign_guard.so>
 ```
 
 Optional, so explorers and other tools can decode it:
 
 ```bash
-anchor idl init --provider.cluster devnet --filepath target/idl/presign_guard.json A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS
+anchor idl init --provider.cluster devnet --filepath target/idl/presign_guard.json 2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46
 ```
 
 ## 3. Run the scenario

@@ -351,7 +351,8 @@ public key in `extension/src/lib/approval-keys.ts`. Build: `npm run build:extens
 ## 11. Presign Guard (on-chain program)
 
 Source `guard/programs/presign-guard/src/lib.rs` (Anchor), design `guard/DESIGN.md`, IDL `guard/idl/presign_guard.json`.
-Program id `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (`declare_id!`, `Anchor.toml` devnet + localnet).
+Program ids: version 2 `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` (`declare_id!`, `Anchor.toml` devnet + localnet),
+version 1 `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`.
 **Deployed on devnet only, unaudited.** The source is version 2 and is not deployed; devnet runs version 1 (IDL
 `guard/idl/presign_guard_v1.json`). `lib/guard/` reads both. Differences and deployment rules: "Version 2" in
 `guard/DESIGN.md`. The tables below describe version 2.

@@ -9,14 +9,15 @@
 //! Version 2: an action expires, a configuration change invalidates every action
 //! scheduled before it, and a closed action leaves its outcome on chain. The
 //! accounts have new names (`GuardV2`, `ActionV2`), so version 1 accounts are
-//! refused, never misread. Do not deploy this over version 1: see DESIGN.md.
+//! refused, never misread. It has its own program id; do not deploy it over
+//! version 1: see DESIGN.md.
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_lang::Discriminator;
 
-declare_id!("A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS");
+declare_id!("2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46");
 
 pub const GUARD_SEED: &[u8] = b"guard";
 pub const SIGNER_SEED: &[u8] = b"signer";

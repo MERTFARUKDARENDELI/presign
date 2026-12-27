@@ -2,7 +2,7 @@
 
 Presign tells signers what a proposal does. **Presign Guard makes the dangerous ones wait, and lets any one honest signer stop them.**
 
-Status: the source is **version 2** and is **not deployed**. It builds with Anchor 1.x (Agave 3.1.10); 18 LiteSVM tests cover the plan below; the IDL (`idl/presign_guard.json`) is checked against Presign's TypeScript codec in `tests/unit/guard-idl.test.ts`. Unaudited.
+Status: the source is **version 2**, with its own program id `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`, and is **not deployed**. It builds with Anchor 1.x (Agave 3.1.10); 18 LiteSVM tests cover the plan below; the IDL (`idl/presign_guard.json`) is checked against Presign's TypeScript codec in `tests/unit/guard-idl.test.ts`. Unaudited.
 
 Devnet still runs **version 1**: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (IDL published through the Program Metadata program, kept here as `idl/presign_guard_v1.json`). Presign reads the accounts of both versions. Read [Version 2](#version-2) before deploying anything.
 
@@ -111,10 +111,11 @@ What changed, and why. Each version 1 behaviour was reproduced in LiteSVM first.
 
 The instructions, their arguments and their accounts are unchanged. The two accounts have new names (`GuardV2`, `ActionV2`) and therefore new discriminators, so version 1 accounts are refused instead of being misread.
 
-**Do not put this source over the version 1 program.** `declare_id!` still names the devnet program, because a new id needs a key that only the owner should create. An upgrade in place would make every existing guard unreadable, and the authorities those guards hold would be stuck until the old program is put back. Two ways, both the owner's decision:
+**Do not put this source over the version 1 program.** An upgrade in place would make every existing guard unreadable, and the authorities those guards hold would be stuck until the old program is put back. Version 2 therefore has a new program id, `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` (`declare_id!` and `Anchor.toml`; the owner created the key on 2026-12-27). What is left, each step with the owner's approval:
 
-1. **A new program id (recommended).** Create the program key, put its address in `declare_id!`, `Anchor.toml` and the Guard program id setting of the deployments, deploy, create new guards and move the authorities to them through the old guards.
-2. **In place**, only after every authority has been moved out of the version 1 guards.
+1. Deploy it to devnet. Version 1 stays where it is and its guards keep working.
+2. Create new guards and move the authorities to them through the old guards.
+3. Set the Guard program id of the deployments (`NEXT_PUBLIC_GUARD_PROGRAM_ID`). A deployment knows one Guard program: after the switch it no longer recognizes guards of version 1.
 
 ## Before mainnet
 
