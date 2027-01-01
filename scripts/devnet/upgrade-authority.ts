@@ -5,14 +5,17 @@
  *   key                           new member key in the file MEMBER_KEY; prints only its address
  *   create <threshold> <member>…  new multisig without a config authority; the wallet running this must be a member
  *   propose                       proposal: upgrade authority → the multisig's vault, left for the OTHER members to approve
- *   approve [multisig] [number]   approval with the key file in MEMBER_KEY; a member on another computer names the proposal
- *   execute                       executes the approved proposal; signs as member and as the current authority
+ *   approve [multisig number] [sha256]  approval with the key file in MEMBER_KEY; a member on another computer names the
+ *                                 proposal, and an upgrade needs the hash of the build that member checked
+ *   execute [sha256]              executes the approved proposal; signs as member and as the current authority
  *   propose-upgrade <buffer>      proposal: upgrade the program from a buffer the vault already owns
  *   status                        current authority, multisig, last proposal
  *
  * The move uses the loader's SetAuthorityChecked INSIDE the multisig's proposal: the vault has to sign it, which it only
  * does after the threshold approved. An address the multisig does not control can therefore never become the authority,
  * and in a 2 of 3 all three members have signed something before the single wallet loses its control.
+ *
+ * `approve` and `execute` read the proposal from the chain first and sign only these two actions, nothing else.
  *
  * Env: SOLANA_RPC_URL (default devnet), DEMO_PAYER (keypair file), GUARD_PROGRAM_ID (default guard/Anchor.toml's),
  * UPGRADE_STATE (state file, addresses only; default ~/.presign-upgrade-authority.json). Devnet or a local validator only.
@@ -162,21 +165,50 @@ async function proposeUpgrade(args: string[]) {
   );
 }
 
+/** Reads the proposal from the chain and throws unless it is exactly the authority move or an upgrade to the build `sha256`. */
+async function checkProposal(index: bigint, sha256?: string) {
+  const { multisigPda, vault, account } = await squad();
+  const refuse = (why: string): never => {
+    throw new Error(`Not signed: ${why}`);
+  };
+  if (!account.configAuthority.equals(PublicKey.default)) refuse("the multisig has a config authority, which can change its members alone.");
+  if (account.threshold < 2 || account.threshold >= account.members.length) refuse(`the multisig is ${account.threshold} of ${account.members.length}.`);
+  const tx = await multisig.accounts.VaultTransaction.fromAccountAddress(conn, multisig.getTransactionPda({ multisigPda, index })[0]);
+  const { accountKeys, instructions, addressTableLookups } = tx.message;
+  if (tx.vaultIndex !== 0 || instructions.length !== 1 || addressTableLookups.length) refuse("the proposal is not a single instruction of the multisig's first vault.");
+  const [ix] = instructions;
+  const keys = Array.from(ix.accountIndexes, (i) => accountKeys[i].toBase58());
+  const is = (tag: number, expected: (PublicKey | string)[]) => accountKeys[ix.programIdIndex].equals(LOADER) && Buffer.from(ix.data).equals(Buffer.from([tag, 0, 0, 0])) && keys.length === expected.length && expected.every((k, i) => k.toString() === keys[i]);
+  const { authority } = await authorityOf(PROGRAM_DATA, "programData");
+  console.log(`multisig ${multisigPda.toBase58()}: ${account.threshold} of ${account.members.length}, members ${account.members.map((m) => m.key.toBase58()).join(", ")}`);
+  if (authority && is(7, [PROGRAM_DATA, authority, vault])) return console.log(`proposal #${index}: move the upgrade authority of ${PROGRAM.toBase58()} from ${authority} to this multisig's vault ${vault.toBase58()}`);
+  if (!is(3, [PROGRAM_DATA, PROGRAM, keys[2], keys[3], SYSVAR_RENT_PUBKEY, SYSVAR_CLOCK_PUBKEY, vault])) refuse("the proposal is neither the authority move nor an upgrade of this program.");
+  const buffer = await authorityOf(new PublicKey(keys[2]), "buffer");
+  const actual = createHash("sha256").update(buffer.code).digest("hex");
+  console.log(`proposal #${index}: upgrade ${PROGRAM.toBase58()} from buffer ${keys[2]}, sha256 ${actual}; the buffer's rent goes to ${keys[3]}`);
+  if (buffer.authority !== vault.toBase58()) refuse("the buffer is not owned by the vault, so its owner can still change it.");
+  if (sha256 !== actual) refuse("add the sha256 of the build you checked yourself; it must equal the buffer's.");
+}
+
 async function approve(args: string[]) {
+  const sha256 = args.length % 2 ? args.at(-1) : undefined;
+  args = args.slice(0, args.length - (args.length % 2));
   if (args.length === 2 && !load().multisig) save({ multisig: new PublicKey(args[0]).toBase58(), proposal: BigInt(args[1]).toString() });
   if (args.length && (args[0] !== load().multisig || args[1] !== load().proposal)) throw new Error(`${STATE} records another proposal.`);
   if (!process.env.MEMBER_KEY) throw new Error("Set MEMBER_KEY to the member's keypair file.");
   const member = keyFile(process.env.MEMBER_KEY);
   const { s, multisigPda } = await squad();
   if (!s.proposal) throw new Error("There is no proposal.");
+  await checkProposal(BigInt(s.proposal), sha256);
   await send([multisig.instructions.proposalApprove({ multisigPda, transactionIndex: BigInt(s.proposal), member: member.publicKey })], [member]);
   console.log(`approved by ${member.publicKey.toBase58()}`);
   await status();
 }
 
-async function execute() {
+async function execute(args: string[]) {
   const { s, multisigPda } = await squad();
   if (!s.proposal) throw new Error("There is no proposal.");
+  await checkProposal(BigInt(s.proposal), args[0]);
   const { instruction } = await multisig.instructions.vaultTransactionExecute({ connection: conn, multisigPda, transactionIndex: BigInt(s.proposal), member: payer().publicKey });
   console.log(`executed: ${await send([instruction], [payer()])}`);
   await status();
@@ -197,7 +229,7 @@ async function status() {
 const local = /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(RPC);
 if (!local && (await conn.getGenesisHash()) !== DEVNET_GENESIS) throw new Error("This script runs on devnet or a local validator only.");
 const [step = "status", ...args] = process.argv.slice(2);
-const steps: Record<string, () => Promise<void>> = { key, create: () => create(args), propose: proposeMove, approve: () => approve(args), execute, "propose-upgrade": () => proposeUpgrade(args), status };
+const steps: Record<string, () => Promise<void>> = { key, create: () => create(args), propose: proposeMove, approve: () => approve(args), execute: () => execute(args), "propose-upgrade": () => proposeUpgrade(args), status };
 if (!steps[step]) {
   console.error(`Unknown step "${step}". Steps: ${Object.keys(steps).join(", ")}`);
   process.exit(1);

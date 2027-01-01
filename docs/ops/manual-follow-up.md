@@ -53,7 +53,8 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
        the multisig does not control cannot become the authority, and all three keys have signed before it moves.
 
     Afterwards an upgrade needs a buffer owned by the vault (`solana program set-buffer-authority`) and
-    `… propose-upgrade <buffer>`, one more approval and `… execute`. Losing two of the three keys locks the program.
+    `… propose-upgrade <buffer>`, one more approval and `… execute`, both with the sha256 of the build
+    that member checked. `approve` and `execute` decode the proposal and sign nothing but these two actions. Losing two of the three keys locks the program.
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
     points to and say so in the bot's description.
 12. **Releases (CI-006).** `npm run package:extension` builds `extension/release/presign-extension-<version>.zip` and
