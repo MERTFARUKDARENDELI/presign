@@ -38,8 +38,24 @@ owner's accounts (GitHub, Vercel, Railway, Upstash) or the owner's decision. Eac
    `gh api -X PUT repos/MERTFARUKDARENDELI/presign/private-vulnerability-reporting`), otherwise the link leads nowhere.
    Confirm or change the stated response times (3 business days to acknowledge, 10 to a first assessment), and
    renew `Expires` in security.txt every year.
-10. **Presign Guard on devnet (SOL-010).** The deployed program still has the old veto rule. Upgrading it is a devnet
-    transaction signed by the upgrade authority — the owner's decision; nothing was deployed.
+10. **Presign Guard on devnet (SOL-010).** Version 1, which holds the demo guards, still has the old veto rule.
+    The owner deployed version 2 under its own program id (`2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46`) on
+    2026-12-27 and published its IDL. Waiting on the owner, each step separately: moving its upgrade authority to a
+    multisig, moving authorities to new guards, and `NEXT_PUBLIC_GUARD_PROGRAM_ID` on the sites (`guard/DESIGN.md`, "Version 2").
+
+    **Upgrade authority → 2 of 3 multisig** (`npm run guard:authority -- <step>`, rehearsed on a local validator with
+    Squads v4 cloned from devnet; not run on devnet yet). Keep the three keys on different devices.
+    1. Members 2 and 3, each on their own computer: `MEMBER_KEY=<file> … key`. Only the printed address is shared.
+    2. Owner: `… create 2 <owner> <member 2> <member 3>`, then `… propose`.
+    3. Members 2 and 3 read the proposal in Presign (`/verify` on the devnet site, multisig address and `#1`), then
+       `MEMBER_KEY=<file> … approve <multisig> 1`.
+    4. Owner: `… execute`, then `… status`. The vault signs the change itself (`SetAuthorityChecked`), so an address
+       the multisig does not control cannot become the authority, and all three keys have signed before it moves.
+
+    Afterwards an upgrade needs a buffer owned by the vault (`solana program set-buffer-authority`) and
+    `… propose-upgrade <buffer>`, one more approval and `… execute`, both with the sha256 of the build
+    that member checked. `approve` and `execute` decode the proposal and sign nothing but these two actions. An upgrade
+    is refused while another proposal is open; close leftovers with `… reject <number>` (two members). Losing two of the three keys locks the program.
 11. **Watchtower target network (WATCHTOWER-ENV-001).** Confirm which instance the public bot's `PRESIGN_API_URL`
     points to and say so in the bot's description.
 12. **Releases (CI-006).** `npm run package:extension` builds `extension/release/presign-extension-<version>.zip` and

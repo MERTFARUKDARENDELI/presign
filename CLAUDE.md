@@ -115,7 +115,7 @@ npm run test:mutation          # Stryker (slow)
 npm run watchtower             # Telegram / webhook watcher (reads .env.local); -- --once for one cycle
 npm run mcp                    # MCP server on stdio (PRESIGN_API_URL)
 npm run demo:guard             # devnet Guard demo script (needs a devnet keypair; a human approves devnet txs)
-# Guard program (Linux/WSL, Rust 1.89.0, Anchor 1.x, Agave 3.1.10):
+# Guard program (Linux/WSL, Rust 1.97.1, Anchor 1.x, cargo-build-sbf 4.6.0, Agave CLI 4.5.2):
 cd guard && anchor build && cargo test -p presign-guard
 ```
 

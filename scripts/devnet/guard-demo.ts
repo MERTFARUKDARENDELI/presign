@@ -9,6 +9,9 @@
  *                   independent key — the one that vetoes in this demo.
  *   attack-propose  proposal #2: the vault schedules "set mint authority → attacker"
  *                   through the guard, approved by one member (verify it in Presign now).
+ *   swap-propose    instead of attack-propose: the vault schedules a config that replaces the independent
+ *                   guardian with the attacker's key. Continue with attack-execute and veto: the guardian being
+ *                   replaced vetoes it itself (version 2; version 1 refuses that veto, so do not run it there).
  *   attack-execute  second approval and execution: the action is now pending.
  *   veto            the independent guardian (not a multisig member) vetoes it.
  *   execute-action  try to run the action (fails after a veto; succeeds after the delay otherwise).
@@ -16,8 +19,8 @@
  *
  * Run inside WSL/Linux (devnet must be reachable):
  *   node --experimental-transform-types --import ./scripts/devnet/register.mjs scripts/devnet/guard-demo.ts <step>
- * Env: SOLANA_RPC_URL (default devnet), GUARD_PROGRAM_ID (default guard/Anchor.toml's),
- * PRESIGN_PUBLIC_URL (for links), GUARD_DELAY_SECONDS (default 600), DEMO_PAYER (keypair file),
+ * Env: SOLANA_RPC_URL (default devnet), GUARD_PROGRAM_ID (default guard/Anchor.toml's, version 2; the state recorded on devnet is version 1's),
+ * PRESIGN_PUBLIC_URL (for links), GUARD_DELAY_SECONDS (default 600; version 2 refuses less than 3600), DEMO_PAYER (keypair file),
  * PRESIGN_DEMO_DIR (keys and state; default ~/.presign-demo — use another one for a local-validator rehearsal).
  * Keys and state stay in ~/.presign-demo, never in the repository. Devnet only.
  */
@@ -38,8 +41,8 @@ import {
 import { AuthorityType, createMint, createSetAuthorityInstruction, getMint } from "@solana/spl-token";
 import { createRequire } from "node:module";
 import type * as SquadsSdk from "@sqds/multisig";
-import { createGuardInstruction, decodeActionAccount, decodeGuardAccount, executeInstruction, scheduleInstruction, vetoInstruction, type GuardInstructionData } from "@/lib/guard/codec";
-import { actionPda, guardPda, guardSignerPda } from "@/lib/guard/constants";
+import { createGuardInstruction, decodeActionAccount, decodeGuardAccount, encodeConfig, executeInstruction, scheduleInstruction, vetoInstruction, type GuardInstructionData } from "@/lib/guard/codec";
+import { actionPda, GUARD_IX_DISCRIMINATOR, guardPda, guardSignerPda } from "@/lib/guard/constants";
 
 // The SDK's ESM build imports a CommonJS dependency by name, which Node rejects; its CommonJS build works.
 const multisig = createRequire(import.meta.url)("@sqds/multisig") as typeof SquadsSdk;
@@ -173,23 +176,47 @@ async function setup() {
   console.log("setup done");
 }
 
-async function attackPropose() {
-  const s = load();
+const guardAccountOf = async (guard: string) => decodeGuardAccount(Uint8Array.from((await conn.getAccountInfo(new PublicKey(guard)))!.data));
+
+/** A proposal that schedules one instruction through the guard, approved by one member. */
+async function proposeSchedule(s: State & { guard: string }, instruction: GuardInstructionData, text: { action: string; proposal: string; does: string }) {
   const { vault } = ms(s);
-  if (!s.guard || !s.mint) throw new Error("Run `setup` first.");
-  const signer = guardSignerPda(PROGRAM, s.guard);
-  const guardAccount = decodeGuardAccount(Uint8Array.from((await conn.getAccountInfo(new PublicKey(s.guard)))!.data));
-  const action = actionPda(PROGRAM, s.guard, guardAccount.actionCount);
-  const takeover = createSetAuthorityInstruction(new PublicKey(s.mint), new PublicKey(signer), AuthorityType.MintTokens, attacker);
-  const scheduled: GuardInstructionData = { programId: takeover.programId.toBase58(), accounts: takeover.keys.map((k) => ({ pubkey: k.pubkey.toBase58(), isSigner: k.isSigner, isWritable: k.isWritable })), data: Uint8Array.from(takeover.data) };
-  const ix = scheduleInstruction(PROGRAM, { guard: s.guard, action, proposer: vault.toBase58(), payer: vault.toBase58(), instructions: [scheduled], memo: "Rotate mint authority to the new ops key" });
+  const action = actionPda(PROGRAM, s.guard, (await guardAccountOf(s.guard)).actionCount);
+  const ix = scheduleInstruction(PROGRAM, { guard: s.guard, action, proposer: vault.toBase58(), payer: vault.toBase58(), instructions: [instruction], memo: text.action });
   // Like Drift: a routine-sounding memo, approved by one member who did not read the bytes.
-  const index = await propose(s, [ix], "Rotate mint authority", [payer]);
+  const index = await propose(s, [ix], text.proposal, [payer]);
   s.attack = index.toString();
   s.action = action;
   save(s);
-  console.log(`proposal #${index}: schedules "mint authority → ${attacker.toBase58()}" through the guard; 1 of 2 approvals`);
+  console.log(`proposal #${index}: schedules "${text.does}" through the guard; 1 of 2 approvals`);
   console.log(`  Presign (before the second signer approves): ${link(`${s.multisig} #${index}`)}`);
+}
+
+async function attackPropose() {
+  const s = load();
+  if (!s.guard || !s.mint) throw new Error("Run `setup` first.");
+  const takeover = createSetAuthorityInstruction(new PublicKey(s.mint), new PublicKey(guardSignerPda(PROGRAM, s.guard)), AuthorityType.MintTokens, attacker);
+  const scheduled: GuardInstructionData = { programId: takeover.programId.toBase58(), accounts: takeover.keys.map((k) => ({ pubkey: k.pubkey.toBase58(), isSigner: k.isSigner, isWritable: k.isWritable })), data: Uint8Array.from(takeover.data) };
+  await proposeSchedule({ ...s, guard: s.guard }, scheduled, { action: "Rotate mint authority to the new ops key", proposal: "Rotate mint authority", does: `mint authority → ${attacker.toBase58()}` });
+}
+
+async function swapPropose() {
+  const s = load();
+  if (!s.guard) throw new Error("Run `setup` first.");
+  const current = await guardAccountOf(s.guard);
+  if (current.version !== 2) throw new Error("Version 1 does not let a guardian veto its own replacement: this scenario is for version 2 only.");
+  const from = guardian.publicKey.toBase58();
+  if (!current.guardians.includes(from)) throw new Error("The independent guardian is not on this guard any more.");
+  const config = { proposer: current.proposer, delaySeconds: current.delaySeconds, guardians: current.guardians.map((g) => (g === from ? attacker.toBase58() : g)) };
+  const scheduled: GuardInstructionData = {
+    programId: PROGRAM,
+    accounts: [
+      { pubkey: s.guard, isSigner: false, isWritable: true },
+      { pubkey: guardSignerPda(PROGRAM, s.guard), isSigner: true, isWritable: false },
+    ],
+    data: Uint8Array.from([...Buffer.from(GUARD_IX_DISCRIMINATOR.updateConfig, "hex"), ...encodeConfig(config)]),
+  };
+  await proposeSchedule({ ...s, guard: s.guard }, scheduled, { action: "Rotate a guardian key", proposal: "Rotate guardian key", does: `guardian ${from} → ${attacker.toBase58()}` });
 }
 
 async function attackExecute() {
@@ -229,12 +256,19 @@ async function status() {
   if (s.mint) console.log(`mint authority now: ${(await getMint(conn, new PublicKey(s.mint))).mintAuthority?.toBase58() ?? "none"}`);
   if (s.action) {
     const info = await conn.getAccountInfo(new PublicKey(s.action));
-    if (info) console.log(`action status: ${decodeActionAccount(Uint8Array.from(info.data)).status}`);
+    if (info) {
+      const a = decodeActionAccount(Uint8Array.from(info.data));
+      console.log(`action status: ${a.status}${a.vetoedBy ? ` by ${a.vetoedBy}` : ""}`);
+    }
+  }
+  if (s.guard) {
+    const g = await guardAccountOf(s.guard);
+    console.log(`guard version ${g.version}, configuration ${g.configVersion ?? "-"}, delay ${g.delaySeconds}s, guardians: ${g.guardians.join(", ")}`);
   }
   if (s.multisig) console.log(`Presign: ${link(s.multisig)}${s.guard ? ` · ${link(s.guard)}` : ""}`);
 }
 
-const steps: Record<string, () => Promise<void>> = { setup, "attack-propose": attackPropose, "attack-execute": attackExecute, veto, "execute-action": executeAction, status };
+const steps: Record<string, () => Promise<void>> = { setup, "attack-propose": attackPropose, "swap-propose": swapPropose, "attack-execute": attackExecute, veto, "execute-action": executeAction, status };
 const step = process.argv[2] ?? "status";
 if (!steps[step]) {
   console.error(`Unknown step "${step}". Steps: ${Object.keys(steps).join(", ")}`);

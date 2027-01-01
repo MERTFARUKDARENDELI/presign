@@ -5,10 +5,10 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-presign_guard = "A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS"
+presign_guard = "2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46"
 
 [programs.localnet]
-presign_guard = "A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS"
+presign_guard = "2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46"
 
 [provider]
 cluster = "devnet"

@@ -4,7 +4,7 @@ Runbook for the pitch scene "a guardian vetoes the takeover" and the technical d
 
 ## 0. Toolchain (once)
 
-Rust, Agave (Solana CLI) 3.1.10, Anchor 1.1.x, Node 24 — inside WSL/Linux. Program id: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
+Rust, Agave (Solana CLI) 4.5.2, `cargo install cargo-build-sbf --version 4.6.0 --locked` (sBPF v3; devnet refuses older formats), Anchor 1.2.x, Node 24 — inside WSL/Linux. Version 1 program id, used by this demo: `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` (its keypair stays outside the repository, in `~/.config/solana/presign_guard-program-keypair.json` on the build machine).
 
 ## Deployed (2026-10-02)
 
@@ -45,18 +45,27 @@ solana address
 
 ## 2. Build, test and deploy the program
 
+> **The source is version 2; this demo runs on version 1.** Do not put this source over
+> `A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS`: existing guards would become unreadable and the authorities they
+> hold stuck. Version 2 is on devnet under its own program id since 2026-12-27; read "Version 2" in [`guard/DESIGN.md`](../../guard/DESIGN.md) first.
+> The scenario below runs against the version 1 program on devnet, and `demo:guard` now defaults to the version 2
+> id: set `GUARD_PROGRAM_ID=A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS` for every step. Version 2 refuses a delay under one hour, so the local rehearsal above
+> (120 seconds) needs the version 1 source, commit `ce6340c`.
+
 ```bash
 cd guard && anchor build && cargo test -p presign-guard
 ```
 
+Name the program's own key explicitly (the build writes a random one next to the binary):
+
 ```bash
-anchor deploy --provider.cluster devnet
+solana program deploy --url devnet --program-id <program key file> <built presign_guard.so>
 ```
 
 Optional, so explorers and other tools can decode it:
 
 ```bash
-anchor idl init --provider.cluster devnet --filepath target/idl/presign_guard.json A8cpj1d7zxF3T9kZzVn2wkEueGxqGVgd9VaqBA54EDRS
+anchor idl init --provider.cluster devnet --filepath target/idl/presign_guard.json 2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46
 ```
 
 ## 3. Run the scenario
@@ -71,6 +80,28 @@ From the repository root, in WSL. Each step prints Presign links. Keys and state
 | `npm run demo:guard -- veto` | An independent guardian vetoes (or use the veto button in `/verify` with that key in a devnet wallet) | Action status Vetoed |
 | `npm run demo:guard -- execute-action` | The program refuses to execute a vetoed action | Mint authority still held by the guard |
 | `npm run demo:guard -- status` | Addresses, current mint authority, links | — |
+
+### Guardian swap (version 2)
+
+A compromised proposer tries to replace the independent guardian with its own key, and that guardian vetoes it — the veto
+version 1 refuses. Use a separate state folder and a delay of at least one hour:
+
+```bash
+export GUARD_PROGRAM_ID=2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46 PRESIGN_DEMO_DIR=~/.presign-demo-v2 GUARD_DELAY_SECONDS=3600
+for step in setup swap-propose attack-execute veto execute-action status; do npm run demo:guard -- $step; done
+```
+
+The program refuses the vetoed action with `NotPending`, and `status` shows the guardians unchanged.
+
+Run on devnet on 2026-12-27, read back from the chain:
+
+| What | Devnet address |
+|---|---|
+| Presign Guard version 2 (IDL published) | `2NF84U8aK88vZDTCe1Pn2w1wNBBkgvdtCe3vbuynjw46` |
+| Squads v4 multisig (2 of 3, no time lock) | `5yaupJFbcCHjC2W34aGgj4XdpAPZmzyEiHy3pn8hVnYa` |
+| Guard (proposer = vault, 3 guardians, 1-hour delay) | `J22qj1krDM7uS2Kr6Eq8t2ap7tnK9WQsv5bpMuP2B1sr` |
+| Guardian swap (vetoed) | `HdCa9TPSTkLapiZX2PV1kEAAJm39ujCppmhUXGnxuCST` |
+| Veto, signed by the guardian the swap would have replaced | `2A2nRVKaGMhigHt4yWC9KvaCfnZRz7inBTgmqKUqtna2CjQrjDQDbash6sNYwqwiyeTgfYqYgo8UcQEHqbv5wdWH` |
 
 Presign must run against devnet with the guard configured:
 

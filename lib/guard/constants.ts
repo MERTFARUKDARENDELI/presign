@@ -17,9 +17,12 @@ export function guardProgramId(): string | null {
   }
 }
 
+/** `Guard` and `Action` are version 1 (what runs on devnet); version 2 has its own account names. */
 export const GUARD_ACCOUNT_DISCRIMINATOR = {
   Guard: "36bb5489c00f4af8",
   Action: "90f169db4a88cbb0",
+  GuardV2: "53e5f2fe410ef350",
+  ActionV2: "04360d79b5bb0fe5",
 } as const;
 
 export const GUARD_IX_DISCRIMINATOR = {
@@ -47,7 +50,8 @@ export const GUARD_IX_ACCOUNTS: Record<GuardIxName, string[]> = {
 
 export const GUARD_SEED = { guard: "guard", signer: "signer", action: "action" } as const;
 
-export const GUARD_LIMITS = { maxGuardians: 10, minDelaySeconds: 60, maxDelaySeconds: 30 * 24 * 60 * 60, maxInstructions: 4, maxAccounts: 24, maxData: 900, maxMemo: 128 } as const;
+/** Version 2 of the program. Version 1 accepts a delay from 60 seconds and has no execution window. */
+export const GUARD_LIMITS = { maxGuardians: 10, minDelaySeconds: 60 * 60, executionWindowSeconds: 7 * 24 * 60 * 60, maxDelaySeconds: 30 * 24 * 60 * 60, maxInstructions: 4, maxAccounts: 24, maxData: 900, maxMemo: 128 } as const;
 
 export function guardPda(programId: string, createKey: string): string {
   return PublicKey.findProgramAddressSync([new TextEncoder().encode(GUARD_SEED.guard), new PublicKey(createKey).toBytes()], new PublicKey(programId))[0].toBase58();

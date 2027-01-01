@@ -327,13 +327,13 @@ export function formatInspectSummary(r: InspectResult, baseUrl: string, nowSecon
   }
   if (r.kind === "guard") {
     const g = r.overview;
-    const pending = g.actions.filter((a) => a.status === "Pending");
+    const pending = g.actions.filter((a) => a.status === "Pending" && !a.neverExecutes);
     return [`Presign Guard ${short(g.guard)} — delay ${formatDuration(g.account.delaySeconds)}, ${g.account.guardians.length} guardian(s)`, `${pending.length} pending action(s)`, `<a href="${escapeHtml(verifyLink(baseUrl, g.guard))}">Open</a>`].join("\n");
   }
   const a = r.inspection;
   return [
     `${VERDICT_ICON[a.risk.level] ?? "❔"} Guard action #${escapeHtml(a.action.index)} — <b>${escapeHtml(a.risk.level)}</b> · ${escapeHtml(a.action.status)}`,
-    a.action.status === "Pending" ? `Executes in ${formatDuration(Number(a.action.eta) - nowSeconds)} unless vetoed.` : "",
+    a.neverExecutes ? "It can no longer execute." : a.action.status === "Pending" ? `Executes in ${formatDuration(Number(a.action.eta) - nowSeconds)} unless vetoed.` : "",
     `<a href="${escapeHtml(verifyLink(baseUrl, a.address))}">Details</a>`,
   ].filter(Boolean).join("\n");
 }

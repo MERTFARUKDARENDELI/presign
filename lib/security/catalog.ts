@@ -88,6 +88,7 @@ export const RULE_CATALOG: RuleEntry[] = [
   { code: "GUARD_SCHEDULED", family: "guard", severity: "LOW", when: "The proposal schedules actions through Presign Guard." },
   { code: "GUARD_SCHEDULED_UNDECODED", family: "guard", severity: "HIGH", when: "A proposal schedules instructions through Presign Guard that cannot be decoded (unknown program, an unverified IDL, unresolved lookup tables or an unreadable schedule). The proposal is rated from incomplete data." },
   { code: "GUARD_ACTION_PENDING", family: "guard", severity: "LOW", when: "The action is waiting and can still be vetoed." },
+  { code: "GUARD_ACTION_DEAD", family: "guard", severity: "LOW", when: "A pending action can no longer execute: its execution window passed, or the guard's configuration changed after it was scheduled (version 2 of the program)." },
   { code: "GUARD_PROPOSER_IS_GUARDIAN", family: "guard", severity: "LOW", when: "The proposer is also a guardian." },
 
   // Team policy

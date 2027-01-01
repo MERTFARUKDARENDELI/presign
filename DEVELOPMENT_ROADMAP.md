@@ -63,7 +63,7 @@ In order. P0 items block users or production safety.
 | A5-02 | CPI depth 4 → 8 (SIMD-0268), call tree, `TX_CPI_DEPTH_UNVERIFIED` | TAMAMLA | `lib/transaction/inner.ts` | **Done, in `main`** (`3e143b5`, PR #21) |
 | A5-03 | Transaction v1 (SIMD-0385) 4,096 bytes, account / signature / instruction limits | TAMAMLA | `lib/transaction/input.ts`, `limits.ts` | **Done, in `main`** (`026703a`, PR #21). The 64 → 96 account limit mentioned in research is unconfirmed; code uses 64 |
 | A5-04 | 200 ms slots / Alpenglow: blockhash lifetime on the review screen, approval TTL from measurement, review-latency metric | GÜNCELLE | `lib/presign/flow.ts`, `app/extension/review` | Touches UI (Lane B) and flow (Lane A) |
-| A5-05 | sBPFv3 (SIMD-0500) build chain for Guard | GÜNCELLE | `.github/workflows/ci.yml`, `guard/rust-toolchain.toml` | Required for new deploys once the gate is active |
+| A5-05 | sBPFv3 (SIMD-0500) build chain for Guard | GÜNCELLE | `.github/workflows/ci.yml`, `guard/rust-toolchain.toml` | The gate is active on devnet and mainnet: only sBPF v3 deploys or upgrades. The build and CI produce v3 with the version 2 pull request |
 | A5-06 | Show the sBPF version on the program page | YENİ | `lib/verify/upgrade.ts` | |
 | A5-07 | Weekly network watch (solana.com/upgrades, SIMDs, Agave / Firedancer, feature gates) | YENİ | `docs/ops/network-watch.md` (new) | Also tracks SIMD-0268 activation |
 | A5-08 | Advisory tracking (RustSec, Solana changelog, OSV); `cargo audit` in CI | YENİ | CI | |
