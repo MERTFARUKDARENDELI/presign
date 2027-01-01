@@ -121,4 +121,4 @@ The instructions, their arguments and their accounts are unchanged. The two acco
 
 **The version 1 program on devnet does not have the current veto rule.** It was built before 2026-10-18, when invariant 4 was tightened: the deployed rule exempts a config that drops the vetoing guardian without checking that no key is added, so a compromised proposer can swap a guardian for its own key without that guardian being able to veto — and on a single-guardian guard nobody else can either, so the swap executes after the delay. It also has every version 1 behaviour in the table above. Use two or more guardians on devnet and veto any such swap from another guardian. To fix only the veto rule within version 1, build commit `ce6340c`, not this source.
 
-Still open before mainnet: an independent audit, a verifiable build, fuzz and mainnet-fork tests, and the program's upgrade authority in a multisig.
+Still open before mainnet: an independent audit, a verifiable build, fuzz and mainnet-fork tests, and the program's upgrade authority in a multisig (on devnet prepared, not moved yet: `scripts/devnet/upgrade-authority.ts`, `docs/ops/manual-follow-up.md` item 10).
