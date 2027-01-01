@@ -9,6 +9,7 @@
  *                                 proposal, and an upgrade needs the hash of the build that member checked
  *   execute [sha256]              executes the approved proposal; signs as member and as the current authority
  *   propose-upgrade <buffer>      proposal: upgrade the program from a buffer the vault already owns
+ *   reject <number>               votes against an open proposal, or to cancel an approved one; MEMBER_KEY or this wallet
  *   status                        current authority, multisig, last proposal
  *
  * The move uses the loader's SetAuthorityChecked INSIDE the multisig's proposal: the vault has to sign it, which it only
@@ -140,7 +141,9 @@ async function proposeMove() {
 
 async function proposeUpgrade(args: string[]) {
   const buffer = new PublicKey(args[0]);
-  const { vault } = await squad();
+  const { vault, multisigPda, account } = await squad();
+  const open = await openProposals(multisigPda, BigInt(account.transactionIndex.toString()));
+  if (open.length) throw new Error(`Proposal ${open.map((i) => `#${i}`).join(", ")} is still open; execute or \`reject\` it first.`);
   const [program, source] = [await authorityOf(PROGRAM_DATA, "programData"), await authorityOf(buffer, "buffer")];
   if (program.authority !== vault.toBase58()) throw new Error("The multisig's vault is not the upgrade authority.");
   if (source.authority !== vault.toBase58()) throw new Error("Give the buffer to the vault first: whoever owns it can change it after the members approved.");
@@ -165,6 +168,20 @@ async function proposeUpgrade(args: string[]) {
   );
 }
 
+/** Proposals that can still be approved or executed, except `index`. Squads executes an approved one at any later time. */
+async function openProposals(multisigPda: PublicKey, last: bigint, index?: bigint): Promise<bigint[]> {
+  const others = Array.from({ length: Number(last) }, (_, i) => BigInt(i + 1)).filter((i) => i !== index);
+  const open: bigint[] = [];
+  for (let at = 0; at < others.length; at += 100) {
+    const slice = others.slice(at, at + 100);
+    const infos = await conn.getMultipleAccountsInfo(slice.map((transactionIndex) => multisig.getProposalPda({ multisigPda, transactionIndex })[0]));
+    infos.forEach((info, i) => {
+      if (info && !["Rejected", "Executed", "Cancelled"].includes(multisig.accounts.Proposal.fromAccountInfo(info)[0].status.__kind)) open.push(slice[i]);
+    });
+  }
+  return open;
+}
+
 /** Reads the proposal from the chain and throws unless it is exactly the authority move or an upgrade to the build `sha256`. */
 async function checkProposal(index: bigint, sha256?: string) {
   const { multisigPda, vault, account } = await squad();
@@ -187,6 +204,10 @@ async function checkProposal(index: bigint, sha256?: string) {
   const actual = createHash("sha256").update(buffer.code).digest("hex");
   console.log(`proposal #${index}: upgrade ${PROGRAM.toBase58()} from buffer ${keys[2]}, sha256 ${actual}; the buffer's rent goes to ${keys[3]}`);
   if (buffer.authority !== vault.toBase58()) refuse("the buffer is not owned by the vault, so its owner can still change it.");
+  // An upgrade closes its buffer. Whoever holds the buffer's key can then create it again with other code, and a second
+  // approved proposal for the same address would install that. So only one proposal may be open at a time.
+  const open = await openProposals(multisigPda, BigInt(account.transactionIndex.toString()), index);
+  if (open.length) refuse(`proposal ${open.map((i) => `#${i}`).join(", ")} is still open; execute or \`reject\` it first.`);
   if (sha256 !== actual) refuse("add the sha256 of the build you checked yourself; it must equal the buffer's.");
 }
 
@@ -203,6 +224,17 @@ async function approve(args: string[]) {
   await send([multisig.instructions.proposalApprove({ multisigPda, transactionIndex: BigInt(s.proposal), member: member.publicKey })], [member]);
   console.log(`approved by ${member.publicKey.toBase58()}`);
   await status();
+}
+
+async function reject(args: string[]) {
+  const { multisigPda } = await squad();
+  const transactionIndex = BigInt(args[0]);
+  const member = process.env.MEMBER_KEY ? keyFile(process.env.MEMBER_KEY) : payer();
+  const { status: state } = await multisig.accounts.Proposal.fromAccountAddress(conn, multisig.getProposalPda({ multisigPda, transactionIndex })[0]);
+  const vote = state.__kind === "Approved" ? multisig.instructions.proposalCancel : multisig.instructions.proposalReject;
+  await send([vote({ multisigPda, transactionIndex, member: member.publicKey })], [member]);
+  const after = await multisig.accounts.Proposal.fromAccountAddress(conn, multisig.getProposalPda({ multisigPda, transactionIndex })[0]);
+  console.log(`proposal #${transactionIndex}: ${after.status.__kind}, ${after.rejected.length} against, ${after.cancelled.length} to cancel`);
 }
 
 async function execute(args: string[]) {
@@ -229,7 +261,7 @@ async function status() {
 const local = /^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(RPC);
 if (!local && (await conn.getGenesisHash()) !== DEVNET_GENESIS) throw new Error("This script runs on devnet or a local validator only.");
 const [step = "status", ...args] = process.argv.slice(2);
-const steps: Record<string, () => Promise<void>> = { key, create: () => create(args), propose: proposeMove, approve: () => approve(args), execute: () => execute(args), "propose-upgrade": () => proposeUpgrade(args), status };
+const steps: Record<string, () => Promise<void>> = { key, create: () => create(args), propose: proposeMove, approve: () => approve(args), reject: () => reject(args), execute: () => execute(args), "propose-upgrade": () => proposeUpgrade(args), status };
 if (!steps[step]) {
   console.error(`Unknown step "${step}". Steps: ${Object.keys(steps).join(", ")}`);
   process.exit(1);
